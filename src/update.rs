@@ -1,12 +1,19 @@
-//! Asks GitHub whether a newer release of Katlendar is out. Only the list of
-//! releases is fetched; nothing about the person or their data is sent.
+//! Asks whether a newer release of Katlendar is out: first the release list
+//! on katlendar.date, then GitHub's if the site can't be reached. Only the
+//! list of releases is fetched; nothing about the person or their data is
+//! sent.
 
 use serde::Deserialize;
 
 /// The repository releases are published from.
 pub const REPO: &str = "kud3n013/katlendar";
-/// The page every release is listed on.
-pub const RELEASES_PAGE: &str = "https://github.com/kud3n013/katlendar/releases";
+/// The page the downloads are on. Every copy shipped keeps this address, so
+/// it stays on Katlendar's own domain wherever the files live.
+pub const RELEASES_PAGE: &str = "https://katlendar.date/download";
+/// The release list on Katlendar's own site, in the shape of GitHub's API
+/// (tag_name, html_url, draft, prerelease). Asked first, because GitHub
+/// answers only 60 unsigned requests an hour from one address.
+pub const FEED: &str = "https://katlendar.date/releases.json";
 
 /// The version this program is.
 pub fn current() -> &'static str {
@@ -48,16 +55,23 @@ struct Listed {
 /// Blocks on the network, so it runs on a background thread.
 pub fn newest(current: &str) -> Result<Option<Release>, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(20))).build().into();
-    let url = format!("https://api.github.com/repos/{REPO}/releases?per_page=30");
+    let list = match fetch(&agent, FEED, current) {
+        Ok(list) => list,
+        Err(_) => fetch(&agent, &format!("https://api.github.com/repos/{REPO}/releases?per_page=30"), current)?,
+    };
+    Ok(pick(current, &list))
+}
+
+/// One release list, read.
+fn fetch(agent: &ureq::Agent, url: &str, current: &str) -> Result<Vec<Listed>, String> {
     let mut resp = agent
-        .get(&url)
+        .get(url)
         .header("Accept", "application/vnd.github+json")
         .header("User-Agent", &format!("katlendar/{}", current))
         .call()
         .map_err(|e| e.to_string())?;
     let text = resp.body_mut().read_to_string().map_err(|e| e.to_string())?;
-    let list: Vec<Listed> = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    Ok(pick(current, &list))
+    serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 
 /// Reads a tag such as "v0.2.0-beta.1".
@@ -113,6 +127,15 @@ mod tests {
     }
 
     #[test]
+    fn the_feed_reads_like_githubs_list() {
+        // what katlendar.date/releases.json serves; GitHub's list has more fields
+        let text = r#"[{"tag_name":"v0.2.0","html_url":"https://github.com/kud3n013/katlendar/releases/tag/v0.2.0","draft":false,"prerelease":false,"name":"x"}]"#;
+        let list: Vec<Listed> = serde_json::from_str(text).unwrap();
+        assert_eq!(pick("0.1.0", &list).map(|r| r.version), Some("0.2.0".into()));
+        assert!(FEED.starts_with("https://katlendar.date/") && RELEASES_PAGE.starts_with("https://katlendar.date/"));
+    }
+
+    #[test]
     fn this_version_reads() {
         assert!(version(current()).is_some());
     }
@@ -128,7 +151,7 @@ use eframe::egui::{self, Align2, Margin, RichText, Stroke};
 const RECHECK_S: f64 = 12.0 * 3600.0;
 
 impl App {
-    /// Asks GitHub for a newer release in the background.
+    /// Asks for a newer release in the background.
     pub fn check_for_update(&mut self, ctx: &egui::Context) {
         if self.update == Check::Running {
             return;

@@ -134,7 +134,7 @@ fn main() {
                 }
                 return;
             }
-            // test aid: ask GitHub whether a newer release is out
+            // test aid: ask whether a newer release is out
             "--check-update" => {
                 match update::newest(update::current()) {
                     Ok(Some(r)) => println!("{} is out (this is {}): {}", r.version, update::current(), r.url),

@@ -2327,8 +2327,10 @@ mod tests {
     }
 }
 
-const GUIDE_GOOGLE: &str = "https://github.com/kud3n013/katlendar/blob/main/docs/connect-google-and-microsoft.md#google-calendar";
-const GUIDE_MICROSOFT: &str = "https://github.com/kud3n013/katlendar/blob/main/docs/connect-google-and-microsoft.md#microsoft-365-and-outlookcom";
+// Addresses on Katlendar's own site, which send on to wherever the guide
+// lives; every copy shipped keeps them.
+const GUIDE_GOOGLE: &str = "https://katlendar.date/help/google";
+const GUIDE_MICROSOFT: &str = "https://katlendar.date/help/microsoft";
 
 /// A row of small links to the pages a sign-in has to be set up on.
 fn setup_links(ui: &mut egui::Ui, links: &[(&str, &str)]) {
