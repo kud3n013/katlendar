@@ -34,3 +34,13 @@ KATLENDAR_SHOW_SETTINGS=lists cargo run -q -- --screenshot /tmp/lists.png
 ```
 
 A picture uses sample data and saves nothing, so it runs beside the user's open copy. `src/testaid.rs` lists every `KATLENDAR_*` aid (open editors, menus, pages, window size, theme).
+
+## Web addresses
+
+The app links only to addresses on `katlendar.date`, served by the site repo (`kud3n013/katlendar-site`). Shipped copies keep them forever, so they never change or go away; the site sends each on to wherever its page lives:
+
+- `https://katlendar.date/releases.json`: the release list the update check reads (GitHub's API is its fallback), `update::FEED`
+- `https://katlendar.date/download`: the downloads page, `update::RELEASES_PAGE`
+- `https://katlendar.date/help/google`, `https://katlendar.date/help/microsoft`: the sign-in setup guides, in `src/settings.rs`
+
+A new link in the app gets a new address here and in the site repo's README. A change people see in the app also needs its page in the site repo updated.
