@@ -443,18 +443,8 @@ impl App {
 impl App {
     /// Plans open tasks, or only those of one list; says what came of it.
     pub fn plan(&mut self, ctx: &egui::Context, list: Option<u64>) {
-        self.snapshot();
-        let (made, left) = self.data.plan_tasks_in(Self::now(), list);
-        self.commit();
-        let planned = trn(made, "Planned 1 session", "Planned {} sessions", &[&made]);
-        let msg = if made == 0 && left == 0 {
-            tr("Nothing to plan").to_string()
-        } else if left > 0 {
-            trf("{}; {} did not fit in the next {} days", &[&planned, &trn(left, "1 task", "{} tasks", &[&left]), &PLAN_SPAN_DAYS])
-        } else {
-            planned
-        };
-        self.say(ctx, msg, made > 0);
+        let r = self.act(crate::api::Command::Plan { list });
+        self.tell(ctx, &r);
     }
 }
 
