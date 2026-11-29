@@ -7,44 +7,32 @@ license = "GPL-2.0-only"
 repository = "https://github.com/kud3n013/katlendar"
 homepage = "https://katlendar.date"
 
+[workspace]
+members = ["crates/katlendar-core"]
+# a plain `cargo test` or `cargo build` at the root covers the core too
+default-members = [".", "crates/katlendar-core"]
+
 [dependencies]
+katlendar-core = { path = "crates/katlendar-core" }
 eframe = { version = "=0.37.0", default-features = false, features = ["default_fonts", "system_fonts", "glow", "x11", "wayland", "clipboard"] }
 chrono = { version = "0.4", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = "3"
-chrono-tz = "0.10"
 image = { version = "0.25", default-features = false, features = ["png"] }
-roxmltree = "0.21.2"
-keyring-core = "1.0.1"
 semver = "1"
-sha2 = "0.11"
-pgp = "0.21.1"
-bcrypt = "0.19.3"
-num-bigint = "0.5.1"
-base64 = "0.23.1"
-getrandom = "0.4.3"
 rand = "0.8"
 epaint = { version = "=0.37.0", features = ["color_fonts"] }
 fontique = "0.11"
 
-# Each desktop's own keyring: Secret Service (KWallet, GNOME Keyring) on
-# Linux, Credential Manager on Windows, the Keychain on macOS.
 [target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]
-zbus-secret-service-keyring-store = { version = "1.0.1", features = ["crypto-rust"] }
 # the tray icon: a StatusNotifierItem over D-Bus (KDE, and GNOME with the
 # AppIndicator extension), with no GTK to install
 ksni = { version = "0.3.8", default-features = false, features = ["async-io", "blocking"] }
 
-[target.'cfg(windows)'.dependencies]
-windows-native-keyring-store = "1.1.0"
-
 # the tray icon on Windows and macOS
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 tray-icon = { version = "0.27.0", default-features = false }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-apple-native-keyring-store = { version = "1.0.2", features = ["keychain"] }
 
 # headless egui for the layout tests: no GPU, it reads where widgets landed
 [dev-dependencies]

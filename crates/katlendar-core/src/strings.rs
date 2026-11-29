@@ -181,7 +181,9 @@ mod tests {
     #[test]
     fn catalogs_match_the_code() {
         let mut code = String::new();
-        let mut dirs = vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")];
+        // the core's code and the app's, at the repository root
+        let core = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let mut dirs = vec![core.join("src"), core.join("../../src")];
         while let Some(d) = dirs.pop() {
             for e in std::fs::read_dir(d).unwrap().flatten() {
                 let p = e.path();

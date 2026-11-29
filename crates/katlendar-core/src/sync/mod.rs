@@ -176,7 +176,7 @@ pub enum PushResult {
 }
 
 /// A name for a new event that no other event has.
-pub(crate) fn new_uid() -> String {
+pub fn new_uid() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static N: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
@@ -291,7 +291,7 @@ pub fn push(p: &mut dyn Provider, cal: &RemoteCalendar, jobs: &[PushJob], stamp:
 /// For the tests' stand-in servers: reads one HTTP request and returns its
 /// head and body, the body read as far as `Content-Length` says.
 #[cfg(test)]
-pub(crate) fn read_request(s: &mut impl std::io::Read) -> (String, String) {
+pub fn read_request(s: &mut impl std::io::Read) -> (String, String) {
     let mut all = vec![];
     let mut buf = [0u8; 8192];
     loop {

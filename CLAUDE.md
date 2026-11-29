@@ -2,6 +2,15 @@
 
 A desktop calendar and task planner in Rust and egui.
 
+## Layout
+
+A Cargo workspace of two packages; `docs/architecture.md` explains why and says where new code goes.
+
+- `crates/katlendar-core`: everything that is not drawing, with no egui: `model/` (the data and its rules, the planner, quick-add, repeats), `sync/` (one `Provider` per service), `ics`, `tz`, `strings` (`tr`, `trf`, `trn`), `secrets`, `platform`, `icons`, `worker`. A command line or MCP server will use it the way the window does. `cargo tree -p katlendar-core` must show no egui.
+- The root package `katlendar` (`src/`): the egui app, the window's state and its drawing. `src/main.rs` re-exports the core's modules, so app code writes `crate::model::Task` as before.
+
+Code that changes data takes `now` as an argument and returns what happened; the app shows the toast, takes the undo step and saves around the call.
+
 ## Siblings
 
 Most features come in pairs that do one job for events and for tasks. Before changing either half of a pair, open its **sibling** and match it: placement, row order, spacing, label and tooltip wording, and the helper it is built with. A change is finished when a picture of each sibling shows the same layout (see Checks).
@@ -29,7 +38,7 @@ The guide at katlendar.date/guide/ explains every feature; its pages live in the
 
 ## Checks
 
-`cargo test` passes. `settings::tests::calendars_and_task_lists_pages_line_up` draws sibling pages headless and fails when their rows are out of order or at different heights; each new sibling page goes into it.
+`cargo test` passes; at the root it tests both packages. `settings::tests::calendars_and_task_lists_pages_line_up` draws sibling pages headless and fails when their rows are out of order or at different heights; each new sibling page goes into it.
 
 To look at the UI, take a picture and read the PNG:
 

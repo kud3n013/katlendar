@@ -3,31 +3,25 @@
 // a release build on Windows opens no console window beside the app
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-mod ics;
-mod icons;
+// the core: data, rules, planner and sync, with no egui; re-exported so
+// `crate::model::Task` and the like read the same as before the split
+pub use katlendar_core::{icons, ics, model, platform, secrets, strings, sync, tz, worker};
+pub use katlendar_core::{later, tr, trf, trn};
 mod ids;
 mod maps;
-mod model;
 mod testaid;
 mod theme;
 mod tray;
 pub use theme::{mix, rgb, Palette};
 mod motion;
 mod panel;
-mod platform;
-mod secrets;
 mod settings;
-mod strings;
-pub use strings::{later, tr, trf, trn};
-mod sync;
-mod tz;
 mod update;
 mod dialogs;
 mod repeat_ui;
 mod fonts;
 mod guide;
 mod views;
-mod worker;
 
 /// Window class (Wayland app_id). A debug build gets its own, so the window manager can tell
 /// it from the installed app (Hyprland sends `katlendar` to the agenda overlay).

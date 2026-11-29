@@ -2346,28 +2346,40 @@ dependencies = [
 name = "katlendar"
 version = "0.1.0-beta.3"
 dependencies = [
+ "chrono",
+ "eframe",
+ "egui_kittest",
+ "epaint",
+ "fontique",
+ "image",
+ "katlendar-core",
+ "ksni",
+ "rand",
+ "semver",
+ "serde",
+ "serde_json",
+ "tray-icon",
+ "ureq",
+]
+
+[[package]]
+name = "katlendar-core"
+version = "0.1.0-beta.3"
+dependencies = [
  "apple-native-keyring-store",
  "base64 0.23.1",
  "bcrypt",
  "chrono",
  "chrono-tz",
- "eframe",
- "egui_kittest",
- "epaint",
- "fontique",
  "getrandom 0.4.3",
- "image",
  "keyring-core",
- "ksni",
  "num-bigint 0.5.1",
  "pgp",
  "rand",
  "roxmltree",
- "semver",
  "serde",
  "serde_json",
  "sha2 0.11.1",
- "tray-icon",
  "ureq",
  "windows-native-keyring-store",
  "zbus-secret-service-keyring-store",
