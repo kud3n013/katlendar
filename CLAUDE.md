@@ -43,4 +43,6 @@ The app links only to addresses on `katlendar.date`, served by the site repo (`k
 - `https://katlendar.date/download`: the downloads page, `update::RELEASES_PAGE`
 - `https://katlendar.date/help/google`, `https://katlendar.date/help/microsoft`: the sign-in setup guides, in `src/settings.rs`
 
+This repo's `site/` only sends visitors of the old GitHub Pages address on to katlendar.date; the website and the sign-in guide are edited in the site repo.
+
 A new link in the app gets a new address here and in the site repo's README. A change people see in the app also needs its page in the site repo updated.
