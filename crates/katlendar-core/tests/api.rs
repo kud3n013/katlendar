@@ -93,3 +93,97 @@ fn a_store_saves_each_change_and_keeps_one_writer() {
     drop(again);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn plain_event(d: &Data) -> Event {
+    d.events.iter().find(|e| e.task_id.is_none() && e.series.is_none() && d.locked(e).is_none() && !e.all_day).unwrap().clone()
+}
+
+#[test]
+fn a_new_repeating_event_is_laid_out_as_one_series() {
+    let mut d = Data::sample(day());
+    let event = Event { id: d.new_id(), title: "Standup".into(), start: at(9, 0), end: at(9, 0), calendar: d.first_own_calendar(), ..Default::default() };
+    let id = event.id;
+    let r = d.run(Command::AddEvent { event, repeat: Repeat::Daily, ends: Ends::After(3) }, at(8, 0));
+    assert_eq!(r, Ok(Outcome::EventsAdded { event: id, count: 3 }));
+    assert_eq!(r.unwrap().message().as_deref(), Some("Added 3 events"));
+    let added = d.event(id).unwrap().clone();
+    assert_eq!(added.end - added.start, chrono::Duration::minutes(d.prefs.snap_min), "an empty block gets the snap length");
+    let series: Vec<_> = d.events.iter().filter(|e| e.series.is_some() && e.series == added.series).collect();
+    assert_eq!(series.len(), 3);
+}
+
+#[test]
+fn a_drawn_task_block_makes_its_task() {
+    let mut d = Data::sample(day());
+    let event = Event { id: d.new_id(), start: at(14, 0), end: at(15, 0), ..Default::default() };
+    let id = event.id;
+    let Ok(Outcome::TaskScheduled { event, ask_due: None }) =
+        d.run(Command::AddTaskBlock { event, task: Task::default(), due: None, repeat: Repeat::None, ends: Ends::Never }, at(8, 0))
+    else {
+        panic!()
+    };
+    assert_eq!(event, id);
+    let block = d.event(id).unwrap();
+    let task = d.task(block.task_id.unwrap()).unwrap();
+    assert_eq!((task.title.as_str(), task.duration_min), ("New task", Some(60)));
+    assert_eq!(block.calendar, d.task_calendar());
+}
+
+#[test]
+fn the_event_editor_saves_through_a_command() {
+    let mut d = Data::sample(day());
+    let mut ev = plain_event(&d);
+    let base = ev.clone();
+    ev.title = "Renamed".into();
+    let save = |ev: Event, repeat| Command::SaveEvent { event: ev, task: None, repeat, ends: Ends::After(2), scope: None, base: Some(base.clone()) };
+    assert_eq!(d.run(save(ev.clone(), Repeat::None), at(8, 0)), Ok(Outcome::EventSaved { event: ev.id, copies: 0, ask_due: None }));
+    assert_eq!(d.event(ev.id).unwrap().title, "Renamed");
+    // a repeat set in the editor lays out copies beside it
+    let Ok(o @ Outcome::EventSaved { copies: 1, .. }) = d.run(save(ev.clone(), Repeat::Weekly), at(8, 0)) else { panic!() };
+    assert_eq!(o.message().as_deref(), Some("Added 1 event"));
+    assert_eq!(d.series_others(ev.id), 1);
+}
+
+#[test]
+fn a_locked_event_keeps_all_but_its_side_notes() {
+    let mut d = Data::sample(day());
+    let mut ev = plain_event(&d);
+    let cal = ev.calendar;
+    d.calendars.iter_mut().find(|c| c.id == cal).unwrap().url = Some("https://example.com/feed.ics".into());
+    let save = |ev: &Event| Command::SaveEvent { event: ev.clone(), task: None, repeat: Repeat::None, ends: Ends::Never, scope: None, base: None };
+    assert_eq!(d.run(save(&ev), at(8, 0)), Ok(Outcome::Unchanged));
+    assert!(!Outcome::Unchanged.changed(), "the window takes no undo step for it");
+    ev.title = "Not mine to rename".into();
+    ev.side_notes = "bring the slides".into();
+    assert_eq!(d.run(save(&ev), at(8, 0)), Ok(Outcome::SideNotesSaved));
+    let kept = d.event(ev.id).unwrap();
+    assert_ne!(kept.title, ev.title);
+    assert_eq!(kept.side_notes, "bring the slides");
+}
+
+#[test]
+fn a_task_saved_after_it_was_deleted_comes_back() {
+    let mut d = Data::sample(day());
+    let mut task = d.task(open_task(&d)).unwrap().clone();
+    d.run(Command::DeleteTask { id: task.id }, at(8, 0)).unwrap();
+    task.title = "Still wanted".into();
+    assert_eq!(d.run(Command::SaveTask { task: task.clone() }, at(8, 0)), Ok(Outcome::TaskSaved));
+    assert_eq!(d.task(task.id).unwrap().title, "Still wanted");
+    assert_eq!(d.run(Command::SetDue { task: task.id, due: Some(day()) }, at(8, 0)), Ok(Outcome::DueSet));
+    assert_eq!(d.task(task.id).unwrap().due, Some(day()));
+}
+
+#[test]
+fn a_frame_needs_a_day_and_one_of_ones_own_calendars() {
+    let mut d = Data::sample(day());
+    let id = d.new_id();
+    let frame = Frame { id, days: 0, calendar: 999_999, ..Default::default() };
+    assert_eq!(d.run(Command::SaveFrame { frame: frame.clone() }, at(8, 0)), Err(Refusal::NoDays));
+    assert_eq!(Refusal::NoDays.message().as_deref(), Some("Pick at least one day"));
+    assert_eq!(d.run(Command::SaveFrame { frame: Frame { days: 1, ..frame } }, at(8, 0)), Ok(Outcome::FrameSaved { frame: id }));
+    let saved = d.frame(id).unwrap();
+    assert_eq!((saved.name.as_str(), saved.calendar), ("Frame", d.first_own_calendar()));
+    let Ok(o) = d.run(Command::DeleteFrame { id }, at(8, 0)) else { panic!() };
+    assert_eq!(o.message().as_deref(), Some("Frame deleted"));
+    assert_eq!(d.run(Command::DeleteFrame { id }, at(8, 0)), Err(Refusal::NotFound));
+}
