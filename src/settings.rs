@@ -5,6 +5,7 @@ use crate::ids;
 use crate::motion;
 use crate::theme;
 use crate::icons;
+use crate::api::Command;
 use crate::model::*;
 use crate::{bind_label, ics, mix, parse_bind, rgb, secrets, App, Cmd, KeyBind, COMMANDS};
 use eframe::egui::Key;
@@ -1101,7 +1102,8 @@ impl App {
                 let cals: Vec<(u64, String)> = app.data.calendars.iter().filter(|c| c.writable()).map(|c| (c.id, c.name.clone())).collect();
                 row(ui, tr("Default calendar"), tr("A block drawn on the calendar and a new event start in this calendar"), |ui| combo(ui, "defcal", &mut default, &cals));
                 if default != was {
-                    app.data.prefs.default_calendar = Some(default);
+                    // a default is no undo step
+                    let _ = app.data.run(Command::SetDefaultCalendar { id: default }, App::now());
                     app.commit();
                 }
             },
@@ -1112,11 +1114,7 @@ impl App {
                     subscribe = ui.add(egui::Button::new(RichText::new(tr("Subscribe by link…")).size(theme::size::UI)).corner_radius(theme::RADIUS)).clicked();
                 });
                 if let Some(name) = added {
-                    app.snapshot();
-                    let n = app.data.calendars.len();
-                    let id = app.data.new_id();
-                    app.data.calendars.push(Calendar { id, name, color: EVENT_COLORS[(n * 3 + 1) % EVENT_COLORS.len()].0, visible: true, ..Default::default() });
-                    app.commit();
+                    let _ = app.act(Command::AddCalendar { name });
                 }
                 if subscribe {
                     app.settings_page = Page::Calendars;
@@ -1196,14 +1194,11 @@ impl App {
             self.confirm_remove = a;
         }
         if let Some(id) = remove {
-            self.snapshot();
-            let name = self.data.calendar(id).map(|c| c.name.clone()).unwrap_or_default();
-            self.drop_calendar(id);
+            let r = self.drop_calendar(id);
             self.confirm_remove = None;
             self.selected = None;
             self.editor = None;
-            self.commit();
-            self.say(&ctx, trf("Calendar \"{}\" removed", &[&name]), true);
+            self.tell(&ctx, &r);
         }
     }
 
@@ -1321,14 +1316,14 @@ impl App {
                     std::iter::once(0).chain(app.data.lists.iter().filter(|l| !l.read_only).map(|l| l.id)).map(|id| (id, app.data.list_title(id))).collect();
                 row(ui, tr("Default task list"), tr("A new task goes to this list unless you pick another"), |ui| combo(ui, "deflist", &mut default, &lists));
                 if default != was {
-                    app.data.prefs.default_list = Some(default).filter(|id| *id != 0);
+                    // a default is no undo step
+                    let _ = app.data.run(Command::SetDefaultList { id: default }, App::now());
                     app.commit();
                 }
             },
             |app, ui| {
                 if let Some(name) = add_row(ui, &mut app.new_list_name, tr("New list name"), tr("+ Add list"), app.pal.accent, |_| {}) {
-                    app.snapshot();
-                    app.new_list(&name);
+                    let _ = app.act(Command::AddList { name });
                 }
             },
         );
@@ -1383,8 +1378,7 @@ impl App {
             ui.painter().rect_filled(r, 0.0, border);
         }
         if let Some(id) = remove {
-            self.snapshot();
-            self.data.remove_own_list(id);
+            let _ = self.act(Command::RemoveList { id });
         }
     }
 
@@ -1514,21 +1508,13 @@ impl App {
             self.warn(&ctx, tr("A tag is one word, with no spaces"));
         }
         if let Some((from, to)) = apply {
-            self.snapshot();
-            let n = match &to {
-                Some(to) => self.data.rename_tags(&from, to),
-                None => self.data.remove_tags(&from),
-            };
-            let what = match (&to, from.len()) {
-                (Some(to), 1) => trf("Renamed #{} to #{}", &[&from[0], to]),
-                (Some(to), k) => trf("Merged {} tags into #{}", &[&k, to]),
-                (None, 1) => trf("Removed #{}", &[&from[0]]),
-                (None, k) => trf("Removed {} tags", &[&k]),
-            };
-            self.say(&ctx, format!("{what} · {}", trn(n, "1 task changed", "{} tasks changed", &[&n])), true);
+            let r = self.act(match to {
+                Some(to) => Command::RenameTags { from, to },
+                None => Command::RemoveTags { from },
+            });
+            self.tell(&ctx, &r);
             self.tag_sel.clear();
             self.tag_to.clear();
-            self.commit();
         }
     }
 
@@ -1976,9 +1962,7 @@ impl App {
             self.sync_feed(ctx, id);
         }
         if let Some(i) = remove {
-            self.snapshot();
-            self.drop_calendar(i);
-            self.commit();
+            let _ = self.drop_calendar(i);
         }
         self.accounts_section(ui, ctx);
     }

@@ -187,7 +187,8 @@ a one-person data set that fits in memory).
 
 Each stage is one PR, keeps behaviour and visible text unchanged, and
 passes `cargo test` (including the sibling layout test) and a before/after
-screenshot comparison. Stages 1 and 2 landed in #43, stage 3 in #44.
+screenshot comparison. Stages 1 and 2 landed in #43, stage 3 in #44,
+stage 4 in #47 (editors) and #48 (settings).
 
 1. **This document.**
 2. **Workspace and core crate.** Move the egui-free modules (`model`,
@@ -204,7 +205,16 @@ screenshot comparison. Stages 1 and 2 landed in #43, stage 3 in #44.
 4. **Editors through the API.** The event, task and frame editors and the
    new block window save through `Command::SaveEvent` / `SaveTask` /
    `SaveFrame` / `AddEvent` / `AddTaskBlock` instead of writing `Data`
-   fields directly; calendar, list and tag changes in settings likewise.
+   fields directly. Settings adds and removes calendars and lists, sets
+   the default calendar and list, and renames or removes tags through
+   `AddCalendar` / `RemoveCalendar` / `AddList` / `RemoveList` /
+   `SetDefaultCalendar` / `SetDefaultList` / `RenameTags` / `RemoveTags`.
+   A field typed into or toggled on a settings page (a name, a colour, a
+   show box, a preference) still writes `Data` directly; the page saves
+   when its prefs, calendars, frames or lists changed. Those edits are
+   one value each and need no rule, so a `Command` per keystroke would
+   add a variant without moving any logic. A command line sets them with
+   a general `SetPref` when it needs to (stage 7).
 5. **Later: sync orchestration in the core.** The work in `syncing/run.rs`
    and `take.rs` that is not about the window (applying a pulled delta,
    backoff, the outbox) becomes a core `SyncEngine` that reports through a

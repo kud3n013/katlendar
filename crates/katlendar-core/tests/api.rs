@@ -187,3 +187,44 @@ fn a_frame_needs_a_day_and_one_of_ones_own_calendars() {
     assert_eq!(o.message().as_deref(), Some("Frame deleted"));
     assert_eq!(d.run(Command::DeleteFrame { id }, at(8, 0)), Err(Refusal::NotFound));
 }
+
+#[test]
+fn calendars_and_lists_come_and_go_alike() {
+    let mut d = Data::sample(day());
+    let Ok(Outcome::CalendarAdded { id: cal }) = d.run(Command::AddCalendar { name: "Garden".into() }, at(8, 0)) else { panic!() };
+    let Ok(Outcome::ListAdded { id: list }) = d.run(Command::AddList { name: "Errands".into() }, at(8, 0)) else { panic!() };
+    assert!(d.calendar(cal).is_some_and(|c| c.visible && c.is_local()));
+    assert_eq!(d.list_title(list), "Errands");
+
+    d.run(Command::SetDefaultCalendar { id: cal }, at(8, 0)).unwrap();
+    d.run(Command::SetDefaultList { id: list }, at(8, 0)).unwrap();
+    assert_eq!((d.default_calendar(), d.default_list()), (cal, list));
+
+    let task = open_task(&d);
+    d.task_mut(task).unwrap().list = list;
+    assert_eq!(d.run(Command::RemoveList { id: list }, at(8, 0)), Ok(Outcome::ListRemoved));
+    assert_eq!(d.task(task).unwrap().list, 0, "its tasks go to the Inbox when it was the default");
+    assert_eq!(d.run(Command::RemoveList { id: list }, at(8, 0)), Err(Refusal::NotFound));
+
+    let r = d.run(Command::RemoveCalendar { id: cal }, at(8, 0));
+    assert_eq!(r, Ok(Outcome::CalendarRemoved { name: "Garden".into(), forget_link: false }));
+    assert_eq!(r.unwrap().message().as_deref(), Some("Calendar \"Garden\" removed"));
+    assert!(d.calendar(cal).is_none());
+}
+
+#[test]
+fn tags_are_renamed_merged_and_removed_on_every_task() {
+    let mut d = Data::sample(day());
+    let (a, b) = (d.tasks[0].id, d.tasks[1].id);
+    d.task_mut(a).unwrap().tags = vec!["home".into()];
+    d.task_mut(b).unwrap().tags = vec!["house".into(), "home".into()];
+    let tag = |d: &Data, id| d.task(id).unwrap().tags.clone();
+
+    let Ok(o) = d.run(Command::RenameTags { from: vec!["home".into(), "house".into()], to: "chores".into() }, at(8, 0)) else { panic!() };
+    assert_eq!(o.message().as_deref(), Some("Merged 2 tags into #chores · 2 tasks changed"));
+    assert_eq!((tag(&d, a), tag(&d, b)), (vec!["chores".to_string()], vec!["chores".to_string()]));
+
+    let Ok(o) = d.run(Command::RemoveTags { from: vec!["chores".into()] }, at(8, 0)) else { panic!() };
+    assert_eq!(o.message().as_deref(), Some("Removed #chores · 2 tasks changed"));
+    assert!(tag(&d, a).is_empty() && tag(&d, b).is_empty());
+}
