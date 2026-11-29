@@ -193,6 +193,11 @@ fn color_button(ui: &mut egui::Ui, hover: Color32) -> (egui::Rect, egui::Respons
     (r, resp)
 }
 
+/// Makes the (i) of the rows drawn next open the guide page of `page`.
+fn guide_at(ui: &egui::Ui, page: Page) {
+    ui.data_mut(|d| d.insert_temp(ids::guide_page(), crate::guide::of_settings(page)));
+}
+
 /// One settings line: the name on the left, its control in a wide box on the right.
 fn row(ui: &mut egui::Ui, label: &str, tip: &str, add: impl FnOnce(&mut egui::Ui)) {
     if !shown(ui, &[label, tip]) {
@@ -211,7 +216,8 @@ fn row(ui: &mut egui::Ui, label: &str, tip: &str, add: impl FnOnce(&mut egui::Ui
         let name = ui.add(egui::Label::new(RichText::new(label).size(theme::size::TITLE)).truncate().sense(egui::Sense::hover()));
         if !tip.is_empty() {
             name.on_hover_text(tip);
-            ui.add(egui::Label::new(RichText::new(icons::INFO).size(theme::size::UI).weak()).sense(egui::Sense::hover())).on_hover_cursor(egui::CursorIcon::Help).on_hover_text(tip);
+            let page = ui.data(|d| d.get_temp::<&'static str>(ids::guide_page())).unwrap_or(crate::guide::page::SETTINGS_GENERAL);
+            crate::guide::info(ui, tip, page, crate::strings::english(label));
         }
     };
     let control = |ui: &mut egui::Ui| control_box(ui, cw, add);
@@ -577,6 +583,7 @@ impl App {
                         self.search_results(ui, &ctx, words);
                         return;
                     }
+                    guide_at(ui, self.settings_page);
                     match self.settings_page {
                         Page::General => self.page_general(ui),
                         Page::Appearance => self.page_appearance(ui),
@@ -607,6 +614,7 @@ impl App {
         for (page, name) in SEARCH_ORDER {
             let name = tr(name);
             ui.data_mut(|d| d.get_temp_mut_or_default::<Find>(find_id()).head = Some((page, name)));
+            guide_at(ui, page);
             ui.push_id(("found", page as u8), |ui| match page {
                 Page::General => self.page_general(ui),
                 Page::Appearance => self.page_appearance(ui),
@@ -1796,7 +1804,8 @@ impl App {
                     4 => {
                         help(ui, tr("katlendar has no registration of its own with Google, so you bring one: in the Google Cloud console, make a project, switch on the CalDAV API, set up the sign-in screen, choose Publish app under Audience, and make an OAuth client ID of the type \"Desktop app\". Paste its client ID and client secret here, or the whole JSON file it lets you download. Google then says the app isn't verified, because it hasn't reviewed a project you made yourself; go on through Advanced. A project left in Testing asks you to sign in again every 7 days."));
                         field(ui, &mut self.g_email, tr("Your Google address"), false);
-                        setup_links(ui, &[(tr("Step-by-step guide"), GUIDE_GOOGLE), (tr("Google Cloud console"), "https://console.cloud.google.com/auth/clients")]);
+                        let guide = crate::guide::url(crate::guide::page::GOOGLE, "");
+                        setup_links(ui, &[(tr("Step-by-step guide"), &guide), (tr("Google Cloud console"), "https://console.cloud.google.com/auth/clients")]);
                         field(ui, &mut self.g_client_id, tr("Client ID, ending in .apps.googleusercontent.com"), false);
                         // the client file Google offers for download fills both fields
                         if self.g_client_id.trim_start().starts_with('{') {
@@ -1847,7 +1856,8 @@ impl App {
                     _ => {
                         help(ui, tr("For Microsoft 365 and Outlook.com. katlendar has no registration of its own with Microsoft, so you bring one: in the Microsoft Entra admin center, register an app for accounts in any organisation and personal accounts, add the platform \"Mobile and desktop applications\" with the redirect address http://localhost, and allow the delegated Graph permission Calendars.ReadWrite. Paste its Application (client) ID here; there is no secret."));
                         field(ui, &mut self.ms_email, tr("Your Microsoft address"), false);
-                        setup_links(ui, &[(tr("Step-by-step guide"), GUIDE_MICROSOFT), (tr("App registrations"), "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade")]);
+                        let guide = crate::guide::url(crate::guide::page::MICROSOFT, "");
+                        setup_links(ui, &[(tr("Step-by-step guide"), &guide), (tr("App registrations"), "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade")]);
                         field(ui, &mut self.ms_client_id, tr("Application (client) ID"), false);
                         if go(ui, tr("Sign in with Microsoft…"), !waiting) {
                             self.connect_microsoft(ctx);
@@ -2329,8 +2339,6 @@ mod tests {
 
 // Addresses on Katlendar's own site, which send on to wherever the guide
 // lives; every copy shipped keeps them.
-const GUIDE_GOOGLE: &str = "https://katlendar.date/help/google";
-const GUIDE_MICROSOFT: &str = "https://katlendar.date/help/microsoft";
 
 /// A row of small links to the pages a sign-in has to be set up on.
 fn setup_links(ui: &mut egui::Ui, links: &[(&str, &str)]) {

@@ -23,6 +23,10 @@ Build settings rows from the helpers in `src/settings.rs`: `heading`, `row` (a n
 
 A text a person reads goes through `tr`, or `trf` when values are filled in. A text that counts something goes through `trn`, so 1 reads as one ("1 open task", not "1 open tasks").
 
+## Guide
+
+The guide at katlendar.date/guide/ explains every feature; its pages live in the site repo's `guide/`. A feature that works in an unusual way gets an (i) beside its name, built with `guide::info` (or `info_sized` on a smaller line). Hovering it shows a short note and clicking it opens the guide at the heading that explains it. Settings rows get theirs from `row` without extra work. A new (i) or settings row needs its heading on the guide page, and the heading goes into `REQUIRED` in the site's `scripts/build-guide.mjs`.
+
 ## Checks
 
 `cargo test` passes. `settings::tests::calendars_and_task_lists_pages_line_up` draws sibling pages headless and fails when their rows are out of order or at different heights; each new sibling page goes into it.
@@ -41,7 +45,9 @@ The app links only to addresses on `katlendar.date`, served by the site repo (`k
 
 - `https://katlendar.date/releases.json`: the release list the update check reads (GitHub's API is its fallback), `update::FEED`
 - `https://katlendar.date/download`: the downloads page, `update::RELEASES_PAGE`
-- `https://katlendar.date/help/google`, `https://katlendar.date/help/microsoft`: the sign-in setup guides, in `src/settings.rs`
+- `https://katlendar.date/help/google`, `https://katlendar.date/help/microsoft`: the sign-in setup guides of older copies; the site sends them to the guide
+- `https://katlendar.date/guide/`: the guide, opened by the book button beside the settings cog (`guide::HOME`)
+- `https://katlendar.date/guide/<page>/#<heading>`: a guide page at a heading, opened by each (i) (`guide::url`; the pages are in `guide::page`). A settings row's (i) opens the heading named like the row in English, so a page named there is never renamed and its headings keep their words. The site's build fails when one goes missing.
 
 This repo's `site/` only sends visitors of the old GitHub Pages address on to katlendar.date; the website and the sign-in guide are edited in the site repo.
 

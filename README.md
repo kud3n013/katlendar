@@ -6,7 +6,7 @@ A fast desktop calendar and task planner for Linux, Windows and macOS,
 written in Rust with [egui](https://github.com/emilk/egui). Everything is
 local: one binary, one JSON data file, no account.
 
-**Katlendar is in beta.** Website: <https://katlendar.date>
+**Katlendar is in beta.** Website: <https://katlendar.date> · Guide: <https://katlendar.date/guide/>
 
 ## Download
 
@@ -53,7 +53,8 @@ time. `SHA256SUMS.txt` on each release lists the files' checksums.
 - **Accounts**: two-way sync with Google, Microsoft 365 / Outlook.com,
   Nextcloud, CalDAV servers and Proton. Google and Microsoft need a
   sign-in registration of your own; see
-  [Connecting Google and Microsoft](https://katlendar.date/help/google).
+  [Google Calendar](https://katlendar.date/guide/google-calendar/) and
+  [Microsoft 365](https://katlendar.date/guide/microsoft-365/) in the guide.
 - **Comfort**: command bar (Ctrl+K), search, undo with a grace toast,
   light/dark themes, a task panel that can sit on the left or the right,
   and a full keyboard shortcut set (press `.`). Every shortcut can be

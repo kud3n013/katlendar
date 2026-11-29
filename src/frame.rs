@@ -143,6 +143,7 @@ impl eframe::App for App {
                 "appearance" => Page::Appearance,
                 "info" => Page::Info,
                 "maps" => Page::Maps,
+                "quick" | "quickadd" => Page::QuickAdd,
                 _ => Page::General,
             };
             if let Some(q) = &aid.settings_query {
