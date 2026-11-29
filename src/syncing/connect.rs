@@ -195,14 +195,19 @@ impl App {
         });
     }
 
-    /// Signs in to Microsoft through its page in the browser, with the
-    /// client ID of the app registration the person brought.
+    /// Signs in to Microsoft through its page in the browser, as
+    /// katlendar's app registration or the one the person brought.
     pub fn connect_microsoft(&mut self, ctx: &egui::Context) {
-        let (email, client_id) = (self.ms_email.trim().to_string(), self.ms_client_id.trim().to_string());
-        if !email.contains('@') || client_id.is_empty() {
-            self.acct_error = Some(tr("Fill in your Microsoft address and the client ID of your app registration.").into());
+        let email = self.ms_email.trim().to_string();
+        let client_id = sync::graph::client_id(&self.ms_client_id);
+        let Some(client_id) = client_id.filter(|_| email.contains('@')) else {
+            self.acct_error = Some(if sync::graph::CLIENT_ID.is_empty() {
+                tr("Fill in your Microsoft address and the client ID of your app registration.")
+            } else {
+                tr("Fill in your Microsoft address.")
+            }.into());
             return;
-        }
+        };
         if self.shot.is_some() || self.nextcloud_wait.is_some() {
             return;
         }
