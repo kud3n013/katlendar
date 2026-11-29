@@ -254,7 +254,8 @@ impl Book {
 pub struct Lookups {
     book: Mutex<Book>,
     wake: Condvar,
-    ctx: egui::Context,
+    /// the window's context; a window opened again from the tray has a new one
+    ctx: Mutex<egui::Context>,
     started: Mutex<bool>,
 }
 
@@ -262,7 +263,14 @@ static LOOKUPS: OnceLock<Arc<Lookups>> = OnceLock::new();
 
 /// The app's one place for questions to Photon and Google.
 pub fn lookups(ctx: &egui::Context) -> Arc<Lookups> {
-    LOOKUPS.get_or_init(|| Arc::new(Lookups { book: Mutex::default(), wake: Condvar::new(), ctx: ctx.clone(), started: Mutex::new(false) })).clone()
+    LOOKUPS.get_or_init(|| Arc::new(Lookups { book: Mutex::default(), wake: Condvar::new(), ctx: Mutex::new(ctx.clone()), started: Mutex::new(false) })).clone()
+}
+
+/// A window opened again: answers wake the new one.
+pub fn rebind(ctx: &egui::Context) {
+    if let Some(l) = LOOKUPS.get() {
+        *l.ctx.lock().unwrap_or_else(|e| e.into_inner()) = ctx.clone();
+    }
 }
 
 /// Whether a question is waiting to go or out now.
@@ -328,7 +336,7 @@ impl Lookups {
             last = Some(Instant::now());
             let answer = fetch(&agent, &url);
             self.lock().done(url, answer, Instant::now());
-            self.ctx.request_repaint();
+            self.ctx.lock().unwrap_or_else(|e| e.into_inner()).request_repaint();
         }
     }
 }

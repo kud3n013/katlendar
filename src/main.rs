@@ -10,6 +10,7 @@ mod maps;
 mod model;
 mod testaid;
 mod theme;
+mod tray;
 pub use theme::{mix, rgb, Palette};
 mod motion;
 mod panel;
@@ -42,7 +43,9 @@ pub use syncing::*;
 pub use theme::{fill_squircle, squircle_points, stroke_squircle};
 
 use eframe::egui;
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use sync::caldav::CalDav;
 use sync::Provider;
 
@@ -173,15 +176,70 @@ fn main() {
     } else {
         None
     };
+    // Linux puts its tray icon up before the window: the window may come and
+    // go while the app runs (see `tray::CLOSES_TO_HIDE`)
+    let mut tray = if shot.is_none() && tray::CLOSES_TO_HIDE { tray::Tray::start() } else { None };
+    let back: Rc<RefCell<Option<App>>> = Rc::new(RefCell::new(None));
+    let mut app: Option<App> = None;
+    loop {
+        let options = window_options(shot.is_some(), app.as_ref().and_then(|a| a.window_size));
+        let (prev, slot, shot, tray_in) = (app.take(), back.clone(), shot.clone(), tray.take());
+        let first = prev.is_none();
+        let res = eframe::run_native(
+            "Katlendar",
+            options,
+            Box::new(move |cc| {
+                // a picture holds one window, so editors are drawn inside it
+                if shot.is_some() {
+                    cc.egui_ctx.set_embed_viewports(true);
+                }
+                let mut app = prev.unwrap_or_else(|| App::new(shot));
+                if tray_in.is_some() {
+                    app.tray = tray_in;
+                }
+                app.fresh_window = true;
+                Ok(Box::new(Shell { app: Some(app), back: slot }))
+            }),
+        );
+        if let Err(e) = res {
+            eprintln!("could not open the window: {e}");
+            if first {
+                std::process::exit(127);
+            }
+            return;
+        }
+        let Some(mut a) = back.borrow_mut().take() else { return };
+        // the window closed to hide: wait for the tray to ask for it again
+        if !tray::CLOSES_TO_HIDE || !a.hidden || a.quitting {
+            return;
+        }
+        let Some((msg, token)) = a.tray.as_ref().and_then(|t| t.recv()) else { return };
+        match msg {
+            tray::Msg::Quit => return,
+            tray::Msg::NewEvent => a.after_open = Some(Cmd::NewEvent),
+            tray::Msg::NewTask => a.after_open = Some(Cmd::NewTask),
+            tray::Msg::Toggle | tray::Msg::Open | tray::Msg::Lost => {}
+        }
+        // Wayland lets the new window come to the front with the click's token
+        if let Some(t) = token {
+            std::env::set_var("XDG_ACTIVATION_TOKEN", t);
+        }
+        a.hidden = false;
+        app = Some(a);
+    }
+}
+
+/// The main window, at `size` when it opens again.
+fn window_options(shot: bool, size: Option<egui::Vec2>) -> eframe::NativeOptions {
     let mut vb = egui::ViewportBuilder::default()
         .with_title("Katlendar")
         .with_app_id(APP_ID)
-        .with_inner_size([1400.0, 860.0])
+        .with_inner_size(size.unwrap_or(egui::vec2(1400.0, 860.0)))
         .with_min_inner_size([360.0, 480.0]);
     if let Some(icon) = app_icon() {
         vb = vb.with_icon(icon);
     }
-    if shot.is_some() {
+    if shot {
         vb = vb.with_active(false);
         if let Some(size) = testaid::get().window {
             vb = vb.with_inner_size(size);
@@ -191,21 +249,39 @@ fn main() {
             vb = vb.with_window_level(egui::WindowLevel::AlwaysOnBottom);
         }
     }
-    let options = eframe::NativeOptions { viewport: vb, ..Default::default() };
-    let res = eframe::run_native(
-        "Katlendar",
-        options,
-        Box::new(move |cc| {
-            // a picture holds one window, so editors are drawn inside it
-            if shot.is_some() {
-                cc.egui_ctx.set_embed_viewports(true);
-            }
-            Ok(Box::new(App::new(shot)))
-        }),
-    );
-    if let Err(e) = res {
-        eprintln!("could not open the window: {e}");
-        std::process::exit(127);
+    eframe::NativeOptions { viewport: vb, ..Default::default() }
+}
+
+/// Holds the app while a window shows it, and hands it back when the window
+/// closes, so a window opened again from the tray finds everything as it was.
+struct Shell {
+    app: Option<App>,
+    back: Rc<RefCell<Option<App>>>,
+}
+
+impl eframe::App for Shell {
+    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        if let Some(a) = &mut self.app {
+            eframe::App::on_exit(a, gl);
+        }
+    }
+
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if let Some(a) = &mut self.app {
+            a.raw_input_hook(ctx, raw_input);
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        if let Some(a) = &mut self.app {
+            a.ui(ui, frame);
+        }
+    }
+}
+
+impl Drop for Shell {
+    fn drop(&mut self) {
+        *self.back.borrow_mut() = self.app.take();
     }
 }
 

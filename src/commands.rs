@@ -341,7 +341,7 @@ impl App {
                     self.say(ctx, tr("Refreshing calendars…"), false);
                 }
             }
-            Cmd::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Cmd::Quit => self.quit(ctx),
         }
     }
 
