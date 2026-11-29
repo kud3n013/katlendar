@@ -201,10 +201,10 @@ screenshot comparison. Stages 1 and 2 landed in #43, stage 3 in #44.
    schedule a task, reschedule, follow-up, split, plan. Move `note_edits` into the core as
    `edits.rs`. Add `store.rs` and atomic saves. Add a core test that runs
    commands with no egui in the build.
-4. **Later: editors through the API.** The event, task and frame editors
-   save through `Command::SaveEvent` / `SaveTask` / `SaveFrame` instead of
-   writing `Data` fields directly; calendar, list and tag changes in
-   settings likewise.
+4. **Editors through the API.** The event, task and frame editors and the
+   new block window save through `Command::SaveEvent` / `SaveTask` /
+   `SaveFrame` / `AddEvent` / `AddTaskBlock` instead of writing `Data`
+   fields directly; calendar, list and tag changes in settings likewise.
 5. **Later: sync orchestration in the core.** The work in `syncing/run.rs`
    and `take.rs` that is not about the window (applying a pulled delta,
    backoff, the outbox) becomes a core `SyncEngine` that reports through a
