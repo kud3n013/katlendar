@@ -5,6 +5,7 @@ use crate::ids;
 use crate::motion;
 use crate::theme;
 use crate::icons;
+use crate::api::{Command, Outcome};
 use crate::model::*;
 use crate::views::{context_menu, Menu};
 use crate::{fill_squircle, mix, rgb, App, Cmd, Shelf};
@@ -337,10 +338,11 @@ impl App {
         self.commit();
     }
 
+    /// Adds a list; the caller takes the undo step and saves.
     pub fn new_list(&mut self, name: &str) -> u64 {
-        let id = self.data.new_id();
-        let color = EVENT_COLORS[self.data.lists.len() % EVENT_COLORS.len()].0;
-        self.data.lists.push(TaskList { id, name: name.to_string(), color, ..Default::default() });
+        let Ok(Outcome::ListAdded { id }) = self.data.run(Command::AddList { name: name.to_string() }, Self::now()) else {
+            unreachable!("adding a list is never refused")
+        };
         id
     }
 
@@ -712,9 +714,7 @@ impl App {
             let b = m.item_if(ui, !synced, icons::TRASH, tr("Remove"), true);
             let b = b.on_hover_text(self.data.removed_tasks_go(lid)).on_disabled_hover_text(tr("This list comes from an account. It goes when it is switched off under Settings, Calendars."));
             if b.clicked() {
-                self.snapshot();
-                self.data.remove_own_list(lid);
-                self.commit();
+                let _ = self.act(Command::RemoveList { id: lid });
                 ui.close();
             }
         }

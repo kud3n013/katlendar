@@ -2,6 +2,7 @@
 
 use crate::strings::tr;
 use super::*;
+use crate::api::{Command, Outcome, Refusal};
 
 impl App {
     /// Starts subscribing to the link typed in preferences.
@@ -49,12 +50,13 @@ impl App {
         }
     }
 
-    /// Removes a calendar and forgets its private link.
-    pub fn drop_calendar(&mut self, id: u64) {
-        if self.data.calendar(id).is_some_and(|c| c.url_secret) && self.shot.is_none() {
+    /// Removes a calendar, as one undo step, and forgets its private link.
+    pub fn drop_calendar(&mut self, id: u64) -> Result<Outcome, Refusal> {
+        let r = self.act(Command::RemoveCalendar { id });
+        if matches!(r, Ok(Outcome::CalendarRemoved { forget_link: true, .. })) && self.shot.is_none() {
             crate::worker::spawn("forget-link", move || secrets::delete(&secrets::feed_key(id)));
         }
-        self.data.remove_calendar(id);
+        r
     }
 
     /// Signs in to the server typed in preferences.
