@@ -85,7 +85,7 @@ reads a CLI needs.
 
 **Deep modules** (John Ousterhout, *A Philosophy of Software Design*).
 A module should hide a lot behind a small interface. *Taken as the test
-for every split.* `Data::apply(Command)` is deep: a one-line call hides
+for every split.* `Data::run(Command, now)` is deep: a one-line call hides
 repeats, due-date rules and sync bookkeeping. Splitting `views.rs` into
 fifteen 100-line files with a dozen `pub(crate)` helpers each would be
 shallow, and worse. Big UI files are split by what a person looks for
@@ -150,7 +150,7 @@ code and moves did not touch every file.
 4. **Does it talk to a server?** A `Provider` method in `core/sync`. The
    window's side (threads, backoff, toasts about it) stays in `src/syncing`.
 5. **Is it a new action people can take?** Add a `Command` variant, handle
-   it in `Data::apply`, test it in the core, and call it from the UI. If
+   it in `Data::run`, test it in the core, and call it from the UI. If
    it has an events half and a tasks half, add both (see Siblings in
    `CLAUDE.md`).
 6. **A UI file past ~1,500 lines** gets split into a folder by what a
@@ -195,9 +195,10 @@ screenshot comparison.
    `worker`) into `crates/katlendar-core`; re-export them from the app.
    Measure clean and incremental build times before and after.
 3. **The command/query API.** Add `api.rs` (`Command`, `Query`, `Outcome`,
-   `Answer`) and move the data rules out of `App` into `Data::apply`: task
-   done/undone with repeats, delete task/event/series, schedule a task,
-   reschedule, follow-up, split, plan. Move `note_edits` into the core as
+   `Answer`) and move the data rules out of `App` into `Data::run`, the
+   reads into `Data::ask` (`Data::apply` already names applying a sync
+   delta): task done/undone with repeats, delete task/event/series,
+   schedule a task, reschedule, follow-up, split, plan. Move `note_edits` into the core as
    `edits.rs`. Add `store.rs` and atomic saves. Add a core test that runs
    commands with no egui in the build.
 4. **Later: editors through the API.** The event, task and frame editors
@@ -217,7 +218,22 @@ screenshot comparison.
 ## Speed
 
 Measure before claiming. Build time: `cargo build --timings` writes
-`target/cargo-timings/cargo-timing.html`. Runtime hot paths are the grid
+`target/cargo-timings/cargo-timing.html`.
+
+Stage 2, measured on one 16-thread Linux machine (debug profile, median of
+three):
+
+| | one crate | core + app |
+|---|---|---|
+| clean build | 1m53s | 1m49s |
+| the `katlendar` unit in a clean build | 20.6s | 12.3s (core: 17.9s, beside eframe) |
+| after changing a view (`src/views.rs`) | 1.75s | 1.37s |
+| after changing the planner (`model/plan.rs`) | 1.80s | 2.08s |
+
+Drawing code, the part changed most often, builds faster; a change in the
+core rebuilds both crates and costs a little more. Clean builds are
+dominated by dependencies (egui, the font and image stack, zbus, pgp)
+either way. Runtime hot paths are the grid
 layout (`views.rs`), the planner (`model/plan.rs`) and applying a sync
 delta (`Data::apply`). Each now sits behind a boundary where it can be
 benchmarked alone; the core can take `criterion` benches without pulling in
