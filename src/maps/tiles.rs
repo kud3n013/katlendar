@@ -107,7 +107,8 @@ struct Session {
 pub struct Tiles {
     state: Mutex<State>,
     wake: Condvar,
-    ctx: egui::Context,
+    /// the window's context; a window opened again from the tray has a new one
+    ctx: Mutex<egui::Context>,
     dir: PathBuf,
     session: Mutex<Option<Session>>,
 }
@@ -116,7 +117,17 @@ static TILES: OnceLock<Arc<Tiles>> = OnceLock::new();
 
 /// The app's one set of tiles.
 pub fn tiles(ctx: &egui::Context) -> Arc<Tiles> {
-    TILES.get_or_init(|| Arc::new(Tiles { state: Mutex::default(), wake: Condvar::new(), ctx: ctx.clone(), dir: cache_dir(), session: Mutex::new(None) })).clone()
+    TILES.get_or_init(|| Arc::new(Tiles { state: Mutex::default(), wake: Condvar::new(), ctx: Mutex::new(ctx.clone()), dir: cache_dir(), session: Mutex::new(None) })).clone()
+}
+
+/// A window opened again: the tiles' textures belonged to the old one, so
+/// they are fetched again for this one.
+pub fn rebind(ctx: &egui::Context) {
+    if let Some(t) = TILES.get() {
+        *t.ctx.lock().unwrap_or_else(|e| e.into_inner()) = ctx.clone();
+        let mut s = t.lock();
+        s.slots.retain(|_, slot| matches!(slot, Slot::Waiting));
+    }
 }
 
 /// Whether a tile is on its way; a picture of the app waits for it.
@@ -135,6 +146,10 @@ fn cache_dir() -> PathBuf {
 impl Tiles {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn ctx(&self) -> egui::Context {
+        self.ctx.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// The tile's texture when it is here; else it is asked for, once.
@@ -188,7 +203,7 @@ impl Tiles {
 
     /// The tile's texture when it is here, without asking for it.
     pub fn peek(&self, id: TileId) -> Option<egui::TextureId> {
-        let frame = self.ctx.cumulative_frame_nr();
+        let frame = self.ctx().cumulative_frame_nr();
         match self.lock().slots.get_mut(&id) {
             Some(Slot::Ready(t, used)) => {
                 *used = frame;
@@ -227,7 +242,7 @@ impl Tiles {
                     let known = s.credit.as_ref().and_then(|c| c.1.clone());
                     s.credit = Some((area, c.or(known)));
                     drop(s);
-                    self.ctx.request_repaint();
+                    self.ctx().request_repaint();
                     continue;
                 }
             };
@@ -238,7 +253,8 @@ impl Tiles {
             let slot = match got {
                 Some(img) => {
                     let name = format!("tile {}/{}/{}", id.z, id.x, id.y);
-                    Slot::Ready(self.ctx.load_texture(name, img, egui::TextureOptions::LINEAR), self.ctx.cumulative_frame_nr())
+                    let ctx = self.ctx();
+                    Slot::Ready(ctx.load_texture(name, img, egui::TextureOptions::LINEAR), ctx.cumulative_frame_nr())
                 }
                 None => Slot::Failed(Instant::now()),
             };
@@ -246,7 +262,7 @@ impl Tiles {
             s.slots.insert(id, slot);
             forget_old(&mut s.slots);
             drop(s);
-            self.ctx.request_repaint();
+            self.ctx().request_repaint();
         }
     }
 }

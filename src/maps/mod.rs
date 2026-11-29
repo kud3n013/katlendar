@@ -13,6 +13,13 @@ pub use widget::{show, MapView};
 /// The tile and search policies ask for a name that tells this app apart.
 const USER_AGENT: &str = concat!("katlendar/", env!("CARGO_PKG_VERSION"), " (+https://github.com/kud3n013/katlendar)");
 
+/// A window opened again (from the tray) has a new context: the tiles and
+/// the place lookups move to it.
+pub fn rebind(ctx: &eframe::egui::Context) {
+    tiles::rebind(ctx);
+    osm::rebind(ctx);
+}
+
 /// Whether a tile or a search is on its way; a picture of the app waits for it.
 pub fn busy() -> bool {
     tiles::busy() || osm::busy()

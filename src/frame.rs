@@ -83,6 +83,7 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &ui.ctx().clone();
+        self.tray_frame(ctx);
         motion::ANIMATE.store(self.data.prefs.animations, std::sync::atomic::Ordering::Relaxed);
         ctx.set_theme(match self.data.prefs.theme {
             Theme::System => egui::ThemePreference::System,
