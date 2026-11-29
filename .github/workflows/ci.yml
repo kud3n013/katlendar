@@ -1,5 +1,9 @@
 # Tests on Linux and makes sure the Windows and macOS builds still compile,
 # so a release tag does not find out first.
+#
+# A pull request always runs the three jobs, because main requires them; when
+# it changes only the website, docs or Markdown, the jobs skip the build and
+# pass at once.
 
 name: CI
 
@@ -8,7 +12,6 @@ on:
     branches: [main]
     paths-ignore: ["site/**", "docs/**", "**.md"]
   pull_request:
-    paths-ignore: ["site/**", "docs/**", "**.md"]
 
 permissions:
   contents: read
@@ -26,11 +29,27 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Look for code changes
+        id: changes
+        shell: bash
+        run: |
+          # a pull request is checked out as a merge onto main, its first parent
+          if [ "${{ github.event_name }}" = pull_request ] &&
+             ! git diff --name-only HEAD^1 HEAD | grep -qvE '^(site|docs)/|\.md$'; then
+            echo "Only the website, docs or Markdown changed; nothing to build."
+            echo code=false >> "$GITHUB_OUTPUT"
+          else
+            echo code=true >> "$GITHUB_OUTPUT"
+          fi
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.changes.outputs.code == 'true'
       - uses: Swatinem/rust-cache@v2
+        if: steps.changes.outputs.code == 'true'
       - name: Test
-        if: runner.os == 'Linux'
+        if: steps.changes.outputs.code == 'true' && runner.os == 'Linux'
         run: cargo test --locked
       - name: Check
-        if: runner.os != 'Linux'
+        if: steps.changes.outputs.code == 'true' && runner.os != 'Linux'
         run: cargo check --locked
