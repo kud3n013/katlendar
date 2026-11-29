@@ -55,6 +55,14 @@ pub fn tr(text: &'static str) -> &'static str {
     table().get(text).copied().unwrap_or(text)
 }
 
+/// The English text that `shown` is the translation of, or `shown` itself
+/// when it is not one. The guide's headings are in English, so an (i)
+/// after a translated name still finds its heading.
+pub fn english(shown: &str) -> &str {
+    static BACK: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    BACK.get_or_init(|| table().iter().map(|(en, other)| (*other, *en)).collect()).get(shown).copied().unwrap_or(shown)
+}
+
 /// Marks `text` for translation where it cannot be translated yet, as in a
 /// `const` table; [`tr`] is called on it where it is shown.
 pub const fn later(text: &'static str) -> &'static str {

@@ -561,6 +561,10 @@ impl App {
             let list = app.data.lists.iter().find(|l| l.name.eq_ignore_ascii_case(v)).map_or(0, |l| l.id);
             app.open_new_task(list);
         }
+        if let Some(t) = &aid.quick {
+            app.open_new_task(0);
+            app.new_task_text = t.clone();
+        }
         if aid.grey {
             // scheduled tasks are done and every frame skips the day after today
             let ids: Vec<u64> = app.data.events.iter().filter_map(|e| e.task_id).collect();

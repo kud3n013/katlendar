@@ -54,7 +54,7 @@ pub struct Aids {
     pub blocks_dynamic: bool,
     /// `KATLENDAR_SHOW_MENU=<name>`: a right-click menu, shown in a window
     pub show_menu: Option<String>,
-    /// `KATLENDAR_SHOW_SETTINGS=<page>`: the settings fill the window
+    /// `KATLENDAR_SHOW_SETTINGS=<page>`: the settings fill the window (general, appearance, active, lists, tags, colours, planner, frames, quick, calendars, maps, shortcuts, info)
     pub show_settings: Option<String>,
     /// `KATLENDAR_SETTINGS_QUERY=<text>`: typed into the settings search
     pub settings_query: Option<String>,
@@ -74,6 +74,8 @@ pub struct Aids {
     pub show_edit: Option<usize>,
     /// `KATLENDAR_SHOW_NEWTASK=<list>`: a new task opened as that list's + does
     pub show_newtask: Option<String>,
+    /// `KATLENDAR_QUICK=<text>`: the new task bar (Ctrl+T) open with that typed in
+    pub quick: Option<String>,
     /// `KATLENDAR_LIST_EDIT=<list>`: that list has an icon and its editor is open
     pub list_edit: Option<String>,
     /// `KATLENDAR_NEW_LIST`: the new-list window open, as the + button opens it *(picture)*
@@ -137,6 +139,7 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         show_frame: on("SHOW_FRAME"),
         show_edit: set("SHOW_EDIT").and_then(|v| v.parse().ok()),
         show_newtask: set("SHOW_NEWTASK"),
+        quick: set("QUICK"),
         list_edit: set("LIST_EDIT"),
         new_list: on("NEW_LIST"),
         update: set("UPDATE"),
