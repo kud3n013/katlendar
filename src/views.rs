@@ -1477,9 +1477,7 @@ impl App {
             ui.horizontal(|ui| {
                 ui.add_space(10.0);
                 ui.label(RichText::new(format!("{}   {}", icons::SHUFFLE, tr("Flexible task"))).size(theme::size::UI));
-                ui.label(RichText::new("(i)").size(theme::size::MICRO).color(muted)).on_hover_text(
-                    tr("The planner may move flexible tasks to make room for more important ones."),
-                );
+                crate::guide::info_sized(ui, tr("The planner may move flexible tasks to make room for more important ones."), crate::guide::page::PLANNER, "Flexible tasks", theme::size::SMALL);
                 ui.add_space(6.0);
                 if ui.checkbox(&mut flexible, "").changed() {
                     self.snapshot();

@@ -91,7 +91,7 @@ const RAIL_W: f32 = 52.0;
 const RAIL_ICON: f32 = 34.0;
 /// The panel's tools and their sizes, from the outer corner of its bottom
 /// row inward; the rail stacks them the other way, settings at the bottom.
-const TOOLS: [(&str, f32); 5] = [(icons::SETTINGS, 16.0), (icons::HELP, 16.0), (icons::TERMINAL, 15.0), (icons::SEARCH, 15.0), (icons::SHUFFLE, 15.0)];
+const TOOLS: [(&str, f32); 6] = [(icons::SETTINGS, 16.0), (icons::BOOK_OPEN, 16.0), (icons::HELP, 16.0), (icons::TERMINAL, 15.0), (icons::SEARCH, 15.0), (icons::SHUFFLE, 15.0)];
 /// How wide a list hanging beside the rail is.
 const FLYER_W: f32 = 300.0;
 /// How long a flyer stays after the pointer leaves it.
@@ -1175,6 +1175,7 @@ impl App {
         } else {
             let tip = match glyph {
                 icons::SETTINGS => self.tip(tr("Settings"), Cmd::Prefs),
+                icons::BOOK_OPEN => tr("Guide: how everything in Katlendar works").to_string(),
                 icons::HELP => self.tip(tr("Shortcuts"), Cmd::Shortcuts),
                 icons::TERMINAL => self.tip(tr("Command bar"), Cmd::CommandBar),
                 icons::SEARCH => self.tip(tr("Search"), Cmd::Search),
@@ -1184,6 +1185,7 @@ impl App {
             if b.clicked() {
                 match glyph {
                     icons::SETTINGS => self.open_settings(crate::settings::Page::General),
+                    icons::BOOK_OPEN => crate::platform::open_url(crate::guide::HOME),
                     icons::HELP => self.open_settings(crate::settings::Page::Shortcuts),
                     icons::TERMINAL => self.run(ctx, Cmd::CommandBar),
                     icons::SEARCH => self.run(ctx, Cmd::Search),

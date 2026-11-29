@@ -358,6 +358,27 @@ fn editor_label(ui: &mut egui::Ui, text: &str, muted: egui::Color32) -> egui::Re
     .inner
 }
 
+/// An editor field's name with an (i) after it that opens the guide.
+fn editor_label_info(ui: &mut egui::Ui, text: &str, muted: egui::Color32, tip: &str, page: &str, topic: &str) {
+    ui.allocate_ui_with_layout(egui::vec2(EDITOR_LABEL_W, 20.0), egui::Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_width(EDITOR_LABEL_W);
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.label(RichText::new(text).color(muted));
+        crate::guide::info_sized(ui, tip, page, topic, theme::size::SMALL);
+    });
+}
+
+/// The (i) after the Task, Event and Frame choice of the new block window.
+fn block_kinds_info(ui: &mut egui::Ui) {
+    crate::guide::info_sized(
+        ui,
+        tr("Task: time booked to work on a task, which stays in your list until it is done. Event: an appointment in one of your calendars. Frame: time kept free every week for a kind of work, which the planner fills with matching tasks."),
+        crate::guide::page::BLOCKS,
+        "Task, event or frame",
+        theme::size::SMALL,
+    );
+}
+
 /// The editor's notes, at the end of its fields; Ctrl+Enter saves.
 fn editor_notes(ui: &mut egui::Ui, notes: &mut String, hint: &str, focus: &mut bool) -> bool {
     ui.add_space(4.0);
@@ -728,6 +749,7 @@ impl App {
                             to_frame = kind == CreateKind::Frame;
                         }
                     }
+                    block_kinds_info(ui);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(RichText::new(c.ev.start.format("%a, %b %-d").to_string()).size(theme::size::SMALL).color(muted));
                     });
@@ -1083,6 +1105,7 @@ impl App {
                             *back = Some(kind);
                         }
                     }
+                    block_kinds_info(ui);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(RichText::new(&hours).size(theme::size::SMALL).color(muted));
                     });
@@ -1207,7 +1230,10 @@ impl App {
                 });
 
                 ui.add_space(6.0);
-                ui.label(RichText::new(tr("Tasks it takes")).strong());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(tr("Tasks it takes")).strong());
+                    crate::guide::info_sized(ui, tr("Which tasks the planner may put into this frame: those of chosen lists, with chosen tags, or up to a length."), crate::guide::page::FRAMES, "Tasks it takes", theme::size::SMALL);
+                });
                 ui.label(RichText::new(tr("With no list and no tags it takes any task.")).size(theme::size::TINY).color(muted));
                 ui.add_space(2.0);
                 egui::Grid::new("framefilter").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
@@ -1275,8 +1301,10 @@ impl App {
                     ui.end_row();
                 });
                 ui.add_space(4.0);
-                ui.checkbox(&mut ed.frame.exclusive, tr("Keep other tasks out"))
-                    .on_hover_text(tr("The planner puts no other task here"));
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut ed.frame.exclusive, tr("Keep other tasks out")).on_hover_text(tr("The planner puts no other task here"));
+                    crate::guide::info_sized(ui, tr("The planner puts no other task here"), crate::guide::page::FRAMES, "Keep other tasks out", theme::size::SMALL);
+                });
                 ui.checkbox(&mut ed.frame.enabled, tr("Enabled"));
         save | ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter))
     }
@@ -1353,7 +1381,13 @@ impl App {
                         egui::TextEdit::singleline(&mut self.new_task_text)
                             .hint_text(hint)
                             .font(FontId::proportional(theme::size::LARGE))
-                            .desired_width(f32::INFINITY),
+                            .desired_width(ui.available_width() - 24.0),
+                    );
+                    crate::guide::info(
+                        ui,
+                        tr("Type the task and its details in one line: a date or time, #tags, !priority, >list and a length such as 30m. A time puts it straight on the calendar. The marks are set under Settings, Quick add."),
+                        crate::guide::page::QUICK_ADD,
+                        "",
                     );
                     if focus {
                         r.request_focus();
@@ -1748,7 +1782,7 @@ impl App {
         if !is_task && !ed.ev.all_day {
             // buffers are this app's own, so a read-only event may have them too
             editor_grid(ui, "ebufgrid", |ui| {
-                editor_label(ui, tr("Buffer"), muted);
+                editor_label_info(ui, tr("Buffer"), muted, tr("Time kept free before and after this event, for travel or a breather. The planner keeps tasks out of it."), crate::guide::page::PLANNER, "Buffer time");
                 self.event_buffer_row(ui, &mut ed.ev);
                 ui.end_row();
             });
@@ -2045,7 +2079,7 @@ impl App {
             let label = |ui: &mut egui::Ui, t: &str| editor_label(ui, t, muted);
             let tip = tr("Ticking the task off leaves a fresh one, due the next time");
             repeat_ui::repeat_rows(ui, "rep", &mut ed.task.repeat, &mut ed.task.repeat_end, day, look, true, &label, Some(tip), Some(tip));
-            editor_label(ui, tr("Earliest start"), muted);
+            editor_label_info(ui, tr("Earliest start"), muted, tr("The planner leaves the task alone until this day."), crate::guide::page::TASKS, "Earliest start");
             ui.horizontal(|ui| date_field(ui, "tearliest", &mut ed.earliest_text, 96.0, look));
             ui.end_row();
             editor_label(ui, tr("List"), muted);

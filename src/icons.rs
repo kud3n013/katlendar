@@ -54,6 +54,7 @@ pub const DOWNLOAD: &str = "\u{e0b2}"; // download
 pub const MAP: &str = "\u{e110}"; // map
 pub const MAP_PIN: &str = "\u{e111}"; // map-pin
 pub const EXTERNAL_LINK: &str = "\u{e0b9}"; // external-link
+pub const BOOK_OPEN: &str = "\u{e05f}"; // book-open
 
 /// What a task list can show in place of its ring.
 pub const LIST_ICONS: [&str; 19] = [

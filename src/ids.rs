@@ -81,6 +81,8 @@ fixed! {
     settings_find = "settings_find";
     /// how wide the controls of the settings page are, for this frame
     control_w = "control_w";
+    /// the guide page an (i) on the settings page being drawn opens
+    guide_page = "guide_page";
     /// the text in the quick add page's try-it field
     quick_try = "quick_try";
     /// the tags typed on the frames page that get frame time first

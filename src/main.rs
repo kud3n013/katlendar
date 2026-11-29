@@ -24,6 +24,7 @@ mod update;
 mod dialogs;
 mod repeat_ui;
 mod fonts;
+mod guide;
 mod views;
 mod worker;
 
