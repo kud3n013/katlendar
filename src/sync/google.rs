@@ -1,21 +1,38 @@
 //! Google Calendar, reached over Google's CalDAV address with a sign-in
-//! through the browser. katlendar ships no registration with Google: the
-//! person brings the client ID and secret of their own Google Cloud
-//! project.
+//! through the browser. katlendar signs in as its own Google Cloud client
+//! ([`CLIENT_ID`]), or as one the person brings.
 
 use super::oauth::{url_encode, OAuthApp};
 use serde_json::{json, Value};
 
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 
+/// katlendar's own OAuth client with Google, of the type "Desktop app".
+/// Google gives such a client a secret but treats it as no secret, since
+/// every copy of the program carries it. Empty until the client exists;
+/// then each person has to bring their own.
+pub const CLIENT_ID: &str = "";
+const CLIENT_SECRET: &str = "";
+
+/// The client ID to sign in with: the person's own when they gave one,
+/// otherwise katlendar's. `None` when there is neither.
+pub fn client_id(own: &str) -> Option<String> {
+    let own = own.trim();
+    let id = if own.is_empty() { CLIENT_ID } else { own };
+    (!id.is_empty()).then(|| id.to_string())
+}
+
 /// The registration to sign in with. `email` fills in the account on
-/// Google's page.
+/// Google's page. katlendar's own client takes its own secret, so that
+/// is never kept with an account.
 pub fn app(client_id: &str, client_secret: &str, email: &str) -> OAuthApp {
+    let client_id = client_id.trim();
+    let client_secret = if client_id == CLIENT_ID && !CLIENT_ID.is_empty() { CLIENT_SECRET } else { client_secret.trim() };
     OAuthApp {
         auth_url: "https://accounts.google.com/o/oauth2/v2/auth".into(),
         token_url: TOKEN_URL.into(),
-        client_id: client_id.trim().to_string(),
-        client_secret: Some(client_secret.trim().to_string()).filter(|s| !s.is_empty()),
+        client_id: client_id.to_string(),
+        client_secret: Some(client_secret.to_string()).filter(|s| !s.is_empty()),
         // Google's CalDAV address takes nothing narrower
         scope: "https://www.googleapis.com/auth/calendar".into(),
         // "offline" and "consent" make Google hand out a refresh token
@@ -62,6 +79,16 @@ pub fn revoke(refresh_token: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_client_wins_over_katlendars() {
+        assert_eq!(client_id("  mine  ").as_deref(), Some("mine"));
+        assert_eq!(client_id(" ").as_deref(), (!CLIENT_ID.is_empty()).then_some(CLIENT_ID));
+        assert_eq!(app("mine", " s ", "").client_secret.as_deref(), Some("s"));
+        if !CLIENT_ID.is_empty() {
+            assert_eq!(app(CLIENT_ID, "", "").client_secret.as_deref(), Some(CLIENT_SECRET));
+        }
+    }
 
     #[test]
     fn the_downloaded_client_file_fills_both_fields() {

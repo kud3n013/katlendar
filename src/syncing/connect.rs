@@ -167,14 +167,20 @@ impl App {
         });
     }
 
-    /// Signs in to Google through its page in the browser, with the
-    /// client ID and secret the person brought.
+    /// Signs in to Google through its page in the browser, as katlendar's
+    /// own client or the one the person brought.
     pub fn connect_google(&mut self, ctx: &egui::Context) {
-        let (email, client_id, secret) = (self.g_email.trim().to_string(), self.g_client_id.trim().to_string(), self.g_secret.trim().to_string());
-        if !email.contains('@') || client_id.is_empty() {
-            self.acct_error = Some(tr("Fill in your Google address and the client ID of your Google Cloud project.").into());
+        let email = self.g_email.trim().to_string();
+        let secret = if self.g_client_id.trim().is_empty() { String::new() } else { self.g_secret.trim().to_string() };
+        let client_id = sync::google::client_id(&self.g_client_id);
+        let Some(client_id) = client_id.filter(|_| email.contains('@')) else {
+            self.acct_error = Some(if sync::google::CLIENT_ID.is_empty() {
+                tr("Fill in your Google address and the client ID of your Google Cloud project.")
+            } else {
+                tr("Fill in your Google address.")
+            }.into());
             return;
-        }
+        };
         if self.shot.is_some() || self.nextcloud_wait.is_some() {
             return;
         }
