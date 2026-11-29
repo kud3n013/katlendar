@@ -17,9 +17,9 @@ pub const GRAPH: &str = "https://graph.microsoft.com/v1.0";
 const FULL_EVERY_DAYS: i64 = 30;
 
 /// katlendar's own app registration with Microsoft: a public client, so
-/// its ID is no secret. Empty until the registration exists; then each
-/// person has to bring their own.
-pub const CLIENT_ID: &str = "";
+/// its ID is no secret. It is registered for any work, school or personal
+/// account, with the redirect http://localhost and Calendars.ReadWrite.
+pub const CLIENT_ID: &str = "7d77eefe-6ef2-4727-8915-fadd4c44d9b8";
 
 /// The client ID to sign in with: the person's own when they gave one,
 /// otherwise katlendar's. `None` when there is neither.
