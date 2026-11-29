@@ -1,0 +1,67 @@
+//! A second process's way in to the data: a command line or MCP server.
+//!
+//! One writer at a time: the window holds `katlendar.lock` while it is open,
+//! and a [`Store`] takes the same lock. While the window has it, `open`
+//! says so and nothing here writes the files; such a change has to go to
+//! the window, which holds the undo history and unsaved state that a write
+//! behind its back would lose. Reading the files is safe at any time, as
+//! saves replace them whole. See `docs/architecture.md`.
+
+use crate::api::{Answer, Command, Outcome, Query, Refusal};
+use crate::edits::Shadow;
+use crate::model::{config_path, data_path, lock_at, AlreadyOpen, Data};
+use chrono::NaiveDateTime;
+use std::path::PathBuf;
+
+/// Why the data could not be opened.
+#[derive(Debug, PartialEq)]
+pub enum OpenError {
+    /// The window, or another store, has it open.
+    AlreadyOpen,
+    /// There is no data yet; the window makes it the first time it runs.
+    NoData,
+}
+
+/// The data, opened for changes. Each change is saved at once; the lock
+/// goes when the store is dropped, so a long-running server should open
+/// one per request.
+pub struct Store {
+    pub data: Data,
+    shadow: Shadow,
+    data_file: PathBuf,
+    config_file: PathBuf,
+    _lock: Option<std::fs::File>,
+}
+
+impl Store {
+    /// Opens the data where the window keeps it.
+    pub fn open() -> Result<Store, OpenError> {
+        Store::open_at(data_path(), config_path())
+    }
+
+    /// Opens the data kept in these files, with the lock beside them.
+    pub fn open_at(data_file: PathBuf, config_file: PathBuf) -> Result<Store, OpenError> {
+        // a disk that can't lock gets no lock, as the window does
+        let lock = lock_at(&data_file.with_file_name("katlendar.lock")).map_err(|AlreadyOpen| OpenError::AlreadyOpen)?;
+        let data = Data::load_from(&data_file, &config_file).ok_or(OpenError::NoData)?;
+        let shadow = Shadow::of(&data);
+        Ok(Store { data, shadow, data_file, config_file, _lock: lock })
+    }
+
+    /// Carries out a command and saves what it changed.
+    pub fn run(&mut self, cmd: Command, now: NaiveDateTime) -> Result<Outcome, Refusal> {
+        let out = self.data.run(cmd, now)?;
+        self.save();
+        Ok(out)
+    }
+
+    pub fn ask(&self, q: Query) -> Answer {
+        self.data.ask(q)
+    }
+
+    /// Notes what changed for sync and writes the files.
+    pub fn save(&mut self) {
+        self.shadow.note(&mut self.data);
+        self.data.save_to(&self.data_file, &self.config_file);
+    }
+}

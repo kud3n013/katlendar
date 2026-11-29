@@ -1,8 +1,9 @@
 //! The app's state: what is open, being edited or dragged, and the
 //! actions on the calendar that the views and commands share.
 
-use chrono::{Datelike, Duration, Local, Months, NaiveDate, NaiveDateTime, Timelike};
+use chrono::{Datelike, Duration, Local, Months, NaiveDate, NaiveDateTime};
 use eframe::egui;
+use crate::api::{Command, Outcome, Refusal};
 use crate::model::*;
 use crate::*;
 use std::path::PathBuf;
@@ -317,11 +318,9 @@ pub struct App {
     pub acct_user: String,
     pub acct_pass: String,
     pub acct_error: Option<String>,
-    /// synced events as the server last knew them, to tell what was
-    /// changed here since
-    pub shadow: std::collections::HashMap<u64, Event>,
-    /// the same for the tasks of synced lists
-    pub task_shadow: std::collections::HashMap<u64, Task>,
+    /// synced events and tasks as the server last knew them, to tell what
+    /// was changed here since
+    pub shadow: crate::edits::Shadow,
     /// something was changed here that a server should hear of, and when
     pub outbox_changed: Option<f64>,
     /// a Nextcloud sign-in is waiting for the browser: its page, and the
@@ -514,7 +513,6 @@ impl App {
             acct_pass: String::new(),
             acct_error: None,
             shadow: Default::default(),
-            task_shadow: Default::default(),
             outbox_changed: None,
             nextcloud_wait: None,
             tokens: Default::default(),
@@ -976,120 +974,91 @@ impl App {
         false
     }
 
+    /// Runs a command as one undo step: saved when it went through, taken
+    /// back when it was refused.
+    pub fn act(&mut self, cmd: Command) -> Result<Outcome, Refusal> {
+        self.snapshot();
+        let r = self.data.run(cmd, Self::now());
+        match r {
+            Ok(_) => self.commit(),
+            Err(_) => {
+                self.undo.pop();
+            }
+        }
+        r
+    }
+
+    /// Shows what came of a command.
+    pub fn tell(&mut self, ctx: &egui::Context, r: &Result<Outcome, Refusal>) {
+        match r {
+            Ok(o) => {
+                if let Some(text) = o.message() {
+                    self.say(ctx, text, o.changed());
+                }
+            }
+            Err(why) => {
+                if let Some(text) = why.message() {
+                    self.warn(ctx, text);
+                }
+            }
+        }
+    }
+
     /// Deletes the events of the event `id`'s repeat that `scope` names.
     pub fn delete_from_series(&mut self, ctx: &egui::Context, id: u64, scope: SeriesScope) {
-        if self.refuse_remote(ctx, id) {
-            return;
-        }
-        self.snapshot();
-        let n = self.data.delete_from_series(id, scope);
+        let r = self.act(Command::DeleteFromSeries { id, scope });
         if self.selected.is_some_and(|s| self.data.event(s).is_none()) {
             self.selected = None;
         }
-        self.commit();
-        self.say(ctx, trn(n, "Event deleted", "Deleted {} events", &[&n]), true);
+        self.tell(ctx, &r);
     }
 
     pub fn delete_event(&mut self, ctx: &egui::Context, id: u64) {
-        if self.refuse_remote(ctx, id) {
-            return;
-        }
-        self.snapshot();
-        let was_session = self.data.event(id).map(|e| e.task_id.is_some()).unwrap_or(false);
-        self.data.events.retain(|e| e.id != id);
-        if self.selected == Some(id) {
+        let r = self.act(Command::DeleteEvent { id });
+        if r.is_ok() && self.selected == Some(id) {
             self.selected = None;
         }
-        self.commit();
-        self.say(ctx, if was_session { tr("Session unscheduled") } else { tr("Event deleted") }, true);
+        self.tell(ctx, &r);
     }
 
     /// Ticks or unticks a task. A task whose due date repeats leaves a
     /// fresh copy behind with its dates moved on.
     pub fn toggle_task(&mut self, id: u64) {
-        self.snapshot();
-        let mut next: Option<Task> = None;
-        if let Some(t) = self.data.task_mut(id) {
-            t.done = !t.done;
-            t.archived = false;
-            if t.done && t.repeat != Repeat::None {
-                if let Some(due) = t.due {
-                    let new_due = t.repeat.next(due);
-                    // a repeat that has run its times or passed its last day stops
-                    if let Some(left) = t.repeat_end.after_one(new_due).filter(|_| new_due > due) {
-                        let mut n = t.clone();
-                        n.done = false;
-                        n.due = Some(new_due);
-                        n.earliest = t.earliest.map(|e| e + (new_due - due));
-                        n.repeat_end = left;
-                        next = Some(n);
-                    }
-                    t.repeat = Repeat::None;
-                    t.repeat_end = Ends::Never;
-                }
-            }
-        }
-        if let Some(mut n) = next {
-            n.id = self.data.new_id();
-            self.data.tasks.insert(0, n);
-        }
-        self.commit();
+        let _ = self.act(Command::ToggleTask { id });
     }
 
     /// Puts a task on the calendar and applies the due-date rules.
     pub fn schedule_task(&mut self, ctx: &egui::Context, task_id: u64, start: NaiveDateTime) {
-        if self.data.task(task_id).is_none() {
-            return;
+        if let Ok(Outcome::TaskScheduled { event, ask_due }) = self.act(Command::ScheduleTask { task: task_id, start }) {
+            self.selected = Some(event);
+            self.ask_due(ctx, task_id, ask_due);
         }
-        self.snapshot();
-        self.place_task(ctx, task_id, start);
-        self.commit();
     }
 
     /// Adds the calendar block for a task, without its own undo step.
     pub fn place_task(&mut self, ctx: &egui::Context, task_id: u64, start: NaiveDateTime) {
-        let Some(t) = self.data.task(task_id).cloned() else { return };
-        let mins = t.duration_min.unwrap_or(self.data.prefs.default_task_min);
-        let id = self.data.new_id();
-        let cal = self.data.task_calendar();
-        self.data.events.push(Event {
-            id,
-            title: t.title.clone(),
-            start,
-            end: start + Duration::minutes(mins),
-            all_day: false,
-            calendar: cal,
-            notes: t.notes.clone(),
-            place: t.place.clone(),
-            task_id: Some(task_id),
-            color: None,
-            ..Default::default()
-        });
-        self.selected = Some(id);
-        self.after_task_scheduled(ctx, task_id, start.date());
+        if let Some((event, ask_due)) = self.data.place_task(task_id, start) {
+            self.selected = Some(event);
+            self.ask_due(ctx, task_id, ask_due);
+        }
     }
 
     pub fn after_task_scheduled(&mut self, ctx: &egui::Context, task_id: u64, day: NaiveDate) {
-        let p = self.data.prefs.clone();
-        let Some(t) = self.data.task_mut(task_id) else { return };
-        match t.due {
-            None if p.auto_due => t.due = Some(day),
-            Some(due) if day > due => match p.due_move {
-                DueMove::Always => t.due = Some(day),
-                DueMove::Never => {}
-                DueMove::Ask => {
-                    self.toast = Some(Toast {
-                        text: tr("Scheduled after its due date.").into(),
-                        until: ctx.input(|i| i.time) + 10.0,
-                        undo: false,
-                        move_due: Some((task_id, day)),
-                        warn: true,
-                        born: -1.0,
-                    });
-                }
-            },
-            _ => {}
-        }
+        let ask = self.data.after_task_scheduled(task_id, day);
+        self.ask_due(ctx, task_id, ask);
+    }
+
+    /// Asks whether a task's due date moves to the later day it was put on.
+    fn ask_due(&mut self, ctx: &egui::Context, task_id: u64, day: Option<NaiveDate>) {
+        let Some(day) = day else { return };
+        self.toast = Some(Toast {
+            text: tr("Scheduled after its due date.").into(),
+            until: ctx.input(|i| i.time) + 10.0,
+            undo: false,
+            move_due: Some((task_id, day)),
+            warn: true,
+            born: -1.0,
+        });
     }
 
     /// Clones the copied event onto a clicked spot. Onto a timed spot it
@@ -1116,105 +1085,40 @@ impl App {
         self.commit();
     }
 
-    /// The moment a running session can be split at: now, rounded to the
-    /// dragging step, when that leaves time on both sides.
+    /// The moment a running session can be split at, if it can now.
     pub fn split_time(&self, id: u64) -> Option<NaiveDateTime> {
-        let e = self.data.event(id)?;
-        e.task_id?;
-        let snap = self.data.prefs.snap_min;
-        let now = Self::now();
-        let m = (now.hour() as i64 * 60 + now.minute() as i64 + snap / 2) / snap * snap;
-        let at = now.date().and_hms_opt(0, 0, 0).unwrap() + Duration::minutes(m);
-        (at > e.start && at < e.end).then_some(at)
+        self.data.split_time(id, Self::now())
     }
 
     /// Moves a task session to the next free working time.
     pub fn reschedule_session(&mut self, ctx: &egui::Context, id: u64) {
-        let Some(e) = self.data.event(id).cloned() else { return };
-        if e.task_id.is_none() {
-            return;
+        let r = self.act(Command::RescheduleSession { id });
+        if let Ok(Outcome::SessionMoved { start }) = r {
+            self.anchor_to(start.date());
         }
-        self.snapshot();
-        self.data.events.retain(|x| x.id != id);
-        let from = Self::now().max(e.end);
-        match self.data.next_free_slot(from, e.minutes(), e.task_id.and_then(|t| self.data.task(t))) {
-            Some(start) => {
-                let mut moved = e.clone();
-                moved.start = start;
-                moved.end = start + Duration::minutes(e.minutes());
-                self.anchor_to(start.date());
-                self.data.events.push(moved);
-                self.commit();
-                self.say(ctx, trf("Moved to {}", &[&start.format("%a %b %-d, %H:%M")]), true);
-            }
-            None => {
-                self.data.events.push(e);
-                self.undo.pop();
-                self.warn(ctx, tr("No free working time found in the next days"));
-            }
-        }
+        self.tell(ctx, &r);
     }
 
     /// Completes this session's time and books another one of the same length.
     pub fn follow_up(&mut self, ctx: &egui::Context, id: u64) {
-        let Some(e) = self.data.event(id).cloned() else { return };
-        if e.task_id.is_none() {
-            return;
+        let r = self.act(Command::FollowUp { id });
+        if let Ok(Outcome::FollowUpBooked { event, start }) = r {
+            self.selected = Some(event);
+            self.anchor_to(start.date());
         }
-        let from = Self::now().max(e.end);
-        match self.data.next_free_slot(from, e.minutes(), e.task_id.and_then(|t| self.data.task(t))) {
-            Some(start) => {
-                self.snapshot();
-                let mut next = e.clone();
-                next.id = self.data.new_id();
-                next.start = start;
-                next.end = start + Duration::minutes(e.minutes());
-                self.selected = Some(next.id);
-                self.anchor_to(start.date());
-                self.data.events.push(next);
-                self.commit();
-                self.say(ctx, trf("Follow-up on {}", &[&start.format("%a %b %-d, %H:%M")]), true);
-            }
-            None => self.warn(ctx, tr("No free working time found in the next days")),
-        }
+        self.tell(ctx, &r);
     }
 
     /// Ends a running session now and books the rest of its time later.
     pub fn split_session(&mut self, ctx: &egui::Context, id: u64) {
-        let Some(at) = self.split_time(id) else {
-            self.warn(ctx, tr("Only a session that is running now can be split"));
-            return;
-        };
-        let Some(e) = self.data.event(id).cloned() else { return };
-        let rest = (e.end - at).num_minutes();
-        self.snapshot();
-        if let Some(x) = self.data.event_mut(id) {
-            x.end = at;
-        }
-        match self.data.next_free_slot(e.end.max(at), rest, e.task_id.and_then(|t| self.data.task(t))) {
-            Some(start) => {
-                let mut next = e.clone();
-                next.id = self.data.new_id();
-                next.start = start;
-                next.end = start + Duration::minutes(rest);
-                self.data.events.push(next);
-                self.commit();
-                self.say(ctx, trf("Remaining {} min moved to {}", &[&rest, &start.format("%a %b %-d, %H:%M")]), true);
-            }
-            None => {
-                self.commit();
-                self.say(ctx, tr("Session shortened; no free time found for the rest"), true);
-            }
-        }
+        let r = self.act(Command::SplitSession { id });
+        self.tell(ctx, &r);
     }
 
     pub fn delete_task(&mut self, ctx: &egui::Context, task_id: u64) {
-        self.snapshot();
-        self.data.tasks.retain(|t| t.id != task_id);
-        self.data.events.retain(|e| e.task_id != Some(task_id));
+        let r = self.act(Command::DeleteTask { id: task_id });
         self.selected = None;
-        self.commit();
-        self.say(ctx, tr("Task deleted"), true);
+        self.tell(ctx, &r);
     }
 
     /// Shows a day if the current view does not already.

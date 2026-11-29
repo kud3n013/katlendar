@@ -16,7 +16,7 @@ fn old_data_file_moves_settings_to_config() {
     old.prefs.keybinds.insert("settings".into(), "Ctrl+P".into());
     let mut v = serde_json::to_value(&old).unwrap();
     v["prefs"] = serde_json::to_value(&old.prefs).unwrap();
-    write_json(data_path(), v.to_string());
+    write_json(&data_path(), v.to_string());
 
     let d = Data::load_or_sample(today);
     assert_eq!(d.prefs.sidebar_side, PanelSide::Right);
