@@ -62,6 +62,24 @@ pub enum Command {
     DeleteFrame { id: u64 },
     /// Sets or clears a task's due date.
     SetDue { task: u64, due: Option<NaiveDate> },
+    /// Adds a calendar of one's own, in the next colour of the palette.
+    AddCalendar { name: String },
+    /// Removes a calendar with its events and frames.
+    RemoveCalendar { id: u64 },
+    /// Where a drawn block and a new event start.
+    SetDefaultCalendar { id: u64 },
+    /// Adds a task list of one's own, in the next colour of the palette.
+    AddList { name: String },
+    /// Removes one of one's own lists; its tasks go to the default list,
+    /// or the Inbox when it was the default.
+    RemoveList { id: u64 },
+    /// Where a task goes when no list is picked for it; 0 is the Inbox.
+    SetDefaultList { id: u64 },
+    /// Renames the tags in `from` to `to` on every task, merging them when
+    /// there are several.
+    RenameTags { from: Vec<String>, to: String },
+    /// Takes the tags in `from` off every task.
+    RemoveTags { from: Vec<String> },
 }
 
 /// What a command did.
@@ -94,6 +112,15 @@ pub enum Outcome {
     FrameSaved { frame: u64 },
     FrameDeleted,
     DueSet,
+    CalendarAdded { id: u64 },
+    /// `forget_link`: the calendar's private link is kept in the system's
+    /// keyring, which the caller clears.
+    CalendarRemoved { name: String, forget_link: bool },
+    ListAdded { id: u64 },
+    ListRemoved,
+    DefaultSet,
+    /// `to` is None when the tags were removed.
+    TagsChanged { from: Vec<String>, to: Option<String>, tasks: usize },
     /// The command found nothing to change.
     Unchanged,
 }
@@ -157,11 +184,25 @@ impl Outcome {
             | Outcome::TaskSaved
             | Outcome::FrameSaved { .. }
             | Outcome::DueSet
+            | Outcome::CalendarAdded { .. }
+            | Outcome::ListAdded { .. }
+            | Outcome::ListRemoved
+            | Outcome::DefaultSet
             | Outcome::Unchanged
             | Outcome::EventsAdded { count: 0..=1, .. }
             | Outcome::EventSaved { copies: 0, .. } => return None,
             Outcome::EventsAdded { count: n, .. } | Outcome::EventSaved { copies: n, .. } => trn(*n, "Added 1 event", "Added {} events", &[n]),
             Outcome::FrameDeleted => tr("Frame deleted").into(),
+            Outcome::CalendarRemoved { name, .. } => trf("Calendar \"{}\" removed", &[name]),
+            Outcome::TagsChanged { from, to, tasks } => {
+                let what = match (to, from.len()) {
+                    (Some(to), 1) => trf("Renamed #{} to #{}", &[&from[0], to]),
+                    (Some(to), k) => trf("Merged {} tags into #{}", &[&k, to]),
+                    (None, 1) => trf("Removed #{}", &[&from[0]]),
+                    (None, k) => trf("Removed {} tags", &[&k]),
+                };
+                format!("{what} · {}", trn(*tasks, "1 task changed", "{} tasks changed", &[tasks]))
+            }
             Outcome::TaskDeleted => tr("Task deleted").into(),
             Outcome::EventDeleted { session: true } => tr("Session unscheduled").into(),
             Outcome::EventDeleted { session: false } => tr("Event deleted").into(),
@@ -264,6 +305,45 @@ impl Data {
             Command::SetDue { task, due } => {
                 self.task_mut(task).ok_or(Refusal::NotFound)?.due = due;
                 Ok(Outcome::DueSet)
+            }
+            Command::AddCalendar { name } => {
+                let id = self.new_id();
+                let color = EVENT_COLORS[(self.calendars.len() * 3 + 1) % EVENT_COLORS.len()].0;
+                self.calendars.push(Calendar { id, name, color, visible: true, ..Default::default() });
+                Ok(Outcome::CalendarAdded { id })
+            }
+            Command::RemoveCalendar { id } => {
+                let c = self.calendar(id).ok_or(Refusal::NotFound)?;
+                let (name, forget_link) = (c.name.clone(), c.url_secret);
+                self.remove_calendar(id);
+                Ok(Outcome::CalendarRemoved { name, forget_link })
+            }
+            Command::SetDefaultCalendar { id } => {
+                self.prefs.default_calendar = Some(id);
+                Ok(Outcome::DefaultSet)
+            }
+            Command::AddList { name } => {
+                let id = self.new_id();
+                let color = EVENT_COLORS[self.lists.len() % EVENT_COLORS.len()].0;
+                self.lists.push(TaskList { id, name, color, ..Default::default() });
+                Ok(Outcome::ListAdded { id })
+            }
+            Command::RemoveList { id } => {
+                self.lists.iter().find(|l| l.id == id).ok_or(Refusal::NotFound)?;
+                self.remove_own_list(id);
+                Ok(Outcome::ListRemoved)
+            }
+            Command::SetDefaultList { id } => {
+                self.prefs.default_list = Some(id).filter(|id| *id != 0);
+                Ok(Outcome::DefaultSet)
+            }
+            Command::RenameTags { from, to } => {
+                let tasks = self.rename_tags(&from, &to);
+                Ok(Outcome::TagsChanged { from, to: Some(to), tasks })
+            }
+            Command::RemoveTags { from } => {
+                let tasks = self.remove_tags(&from);
+                Ok(Outcome::TagsChanged { from, to: None, tasks })
             }
         }
     }
