@@ -130,7 +130,7 @@ impl Calendar {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize, Default, Debug)]
+#[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
 pub struct Event {
     pub id: u64,
     pub title: String,
