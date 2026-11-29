@@ -1,7 +1,7 @@
 //! Microsoft 365 and Outlook.com calendars, through Microsoft Graph, with
-//! a sign-in through the browser. katlendar ships no registration with
-//! Microsoft: the person brings the client ID of their own app
-//! registration (a public client, without a secret).
+//! a sign-in through the browser. katlendar signs in as its own app
+//! registration ([`CLIENT_ID`], a public client without a secret), or as
+//! one the person brings.
 
 use crate::strings::{tr, trf};
 use super::oauth::{url_encode, OAuthApp};
@@ -15,6 +15,19 @@ pub const GRAPH: &str = "https://graph.microsoft.com/v1.0";
 /// Everything is read again after this many days, so that repeating
 /// events are written out further ahead as time passes.
 const FULL_EVERY_DAYS: i64 = 30;
+
+/// katlendar's own app registration with Microsoft: a public client, so
+/// its ID is no secret. Empty until the registration exists; then each
+/// person has to bring their own.
+pub const CLIENT_ID: &str = "";
+
+/// The client ID to sign in with: the person's own when they gave one,
+/// otherwise katlendar's. `None` when there is neither.
+pub fn client_id(own: &str) -> Option<String> {
+    let own = own.trim();
+    let id = if own.is_empty() { CLIENT_ID } else { own };
+    (!id.is_empty()).then(|| id.to_string())
+}
 
 /// The registration to sign in with. `hint` fills in the account on
 /// Microsoft's page.
@@ -30,7 +43,7 @@ pub fn app(client_id: &str, hint: &str) -> OAuthApp {
         client_id: client_id.trim().to_string(),
         client_secret: None,
         // offline_access is what makes Microsoft hand out a refresh token
-        scope: tr("Calendars.ReadWrite offline_access").into(),
+        scope: "Calendars.ReadWrite offline_access".into(),
         extra,
         // Microsoft takes "http://localhost" with any port for desktop programs
         localhost_redirect: true,
@@ -309,6 +322,12 @@ mod tests {
     use super::*;
     use std::io::Write;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn own_client_id_wins_over_katlendars() {
+        assert_eq!(client_id("  mine  ").as_deref(), Some("mine"));
+        assert_eq!(client_id(" ").as_deref(), (!CLIENT_ID.is_empty()).then_some(CLIENT_ID));
+    }
 
     /// A stand-in for Graph: answers the requests it is given in order,
     /// and keeps what it was sent ("METHOD path\nheaders\n\nbody").
