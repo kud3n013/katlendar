@@ -187,7 +187,7 @@ a one-person data set that fits in memory).
 
 Each stage is one PR, keeps behaviour and visible text unchanged, and
 passes `cargo test` (including the sibling layout test) and a before/after
-screenshot comparison.
+screenshot comparison. Stages 1 and 2 landed in #43, stage 3 in #44.
 
 1. **This document.**
 2. **Workspace and core crate.** Move the egui-free modules (`model`,
