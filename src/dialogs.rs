@@ -1,6 +1,6 @@
 //! Pop-up windows: editors, preferences, shortcuts, command bar, messages.
 
-use crate::strings::{tr, trf, trn};
+use crate::strings::{tr, trf};
 use crate::ids;
 use crate::repeat_ui;
 use crate::motion;
@@ -8,6 +8,7 @@ use crate::theme;
 use crate::icons;
 use crate::model::*;
 use crate::views::midnight;
+use crate::api::{Command, Outcome};
 use crate::{mix, rgb, App, Cmd, CreateKind, EventEdit, ScopeFor, TaskEdit, COMMANDS};
 use chrono::{Duration, Local, NaiveDate, Timelike};
 use eframe::egui::{self, pos2, Align, Align2, FontId, Id, Layout, Margin, RichText, Stroke};
@@ -936,64 +937,16 @@ impl App {
             // run the pass again at once, so no frame shows without the window
             ctx.request_discard("the block window turned to Frame");
         } else if save {
-            self.snapshot();
-            let mut ev = c.ev.clone();
-            if ev.end <= ev.start {
-                ev.end = ev.start + Duration::minutes(self.data.prefs.snap_min);
-            }
-            let id = ev.id;
-            let day = ev.start.date();
-            if c.kind == CreateKind::Task {
+            let (event, repeat, ends) = (c.ev.clone(), c.repeat, c.ends);
+            let r = if c.kind == CreateKind::Task {
                 // the block becomes a session of a new task
-                // and a task always has a name to show in the lists
-                if ev.title.trim().is_empty() {
-                    ev.title = tr("New task").into();
-                }
-                let task_id = self.data.new_id();
-                // the block goes where task sessions go, and the colour picked
-                // is the task's, so its other blocks share it
-                ev.calendar = self.data.task_calendar();
-                let color = ev.color.take().or(c.task.color);
-                self.data.tasks.insert(
-                    0,
-                    Task {
-                        id: task_id,
-                        color,
-                        title: ev.title.clone(),
-                        notes: ev.notes.clone(),
-                        place: ev.place.clone(),
-                        duration_min: Some(ev.minutes()),
-                        // a repeat counts from the due date: without one, the block's day
-                        due: due.or((c.repeat != Repeat::None).then_some(day)),
-                        repeat: c.repeat,
-                        repeat_end: if c.repeat == Repeat::None { Ends::Never } else { c.ends },
-                        ..c.task.clone()
-                    },
-                );
-                ev.task_id = Some(task_id);
-                self.data.events.push(ev);
-                self.after_task_scheduled(ctx, task_id, day);
+                self.act(Command::AddTaskBlock { event, task: c.task.clone(), due, repeat, ends })
             } else {
-                // a repeating event is laid out as one event per time, so each
-                // can be moved or removed alone and all of them sync like any other
-                let times = c.repeat.times_after(day, c.ends);
-                if !times.is_empty() {
-                    ev.series = Some(self.data.new_id());
-                }
-                for d in &times {
-                    let mut copy = ev.clone();
-                    copy.id = self.data.new_id();
-                    copy.start = ev.start + (*d - day);
-                    copy.end = ev.end + (*d - day);
-                    self.data.events.push(copy);
-                }
-                self.data.events.push(ev);
-                if !times.is_empty() {
-                    self.say(ctx, trn(times.len() + 1, "Added 1 event", "Added {} events", &[&(times.len() + 1)]), true);
-                }
-            }
-            self.selected = Some(id);
-            self.commit();
+                self.act(Command::AddEvent { event, repeat, ends })
+            };
+            self.ask_due_of_block(ctx, &r);
+            self.tell(ctx, &r);
+            self.selected = Some(c.ev.id);
         } else if !cancel {
             self.create = Some(c);
         }
@@ -1056,25 +1009,11 @@ impl App {
                 self.warn(ctx, tr("The end date should look like 2026-12-31"));
                 return self.frame_editor = Some(ed);
             };
-            if ed.frame.days == 0 {
-                self.warn(ctx, tr("Pick at least one day"));
+            let r = self.act(Command::SaveFrame { frame: Frame { until, ..ed.frame.clone() } });
+            if r.is_err() {
+                self.tell(ctx, &r);
                 return self.frame_editor = Some(ed);
             }
-            let mut f = ed.frame;
-            f.until = until;
-            if f.name.trim().is_empty() {
-                f.name = tr("Frame").into();
-            }
-            // never a subscribed calendar
-            if self.data.calendar(f.calendar).is_none_or(|c| !c.is_local()) {
-                f.calendar = self.data.first_own_calendar();
-            }
-            self.snapshot();
-            match self.data.frame_mut(f.id) {
-                Some(old) => *old = f,
-                None => self.data.frames.push(f),
-            }
-            self.commit();
         } else if delete {
             self.delete_frame(ctx, ed.frame.id);
         } else if !cancel {
@@ -1888,89 +1827,22 @@ impl App {
             self.warn(ctx, tr("The due date should look like 2026-11-30"));
             return self.editor = Some(ed);
         }
-        // a repeat is laid out as copies of the event, until it ends
-        let mut copies: Vec<NaiveDate> = Vec::new();
-        if save && ed.repeat != Repeat::None && ed.ev.task_id.is_none() && self.data.locked(&ed.ev).is_none() {
-            copies = ed.repeat.times_after(ed.ev.start.date(), ed.ends);
-        }
-        if save && self.data.locked(&ed.ev).is_some() {
-            // only the side notes and the buffer are its own here
-            if self.data.event(ed.ev.id).is_some_and(|e| e.side_notes != ed.ev.side_notes || e.buffer != ed.ev.buffer) {
-                self.snapshot();
-                if let Some(e) = self.data.event_mut(ed.ev.id) {
-                    e.side_notes = ed.ev.side_notes.clone();
-                    e.buffer = ed.ev.buffer;
-                }
-                self.commit();
+        if save {
+            let id = ed.ev.id;
+            let r = self.act(Command::SaveEvent {
+                event: ed.ev.clone(),
+                task: ed.task.as_ref().map(|t| t.task.clone()),
+                repeat: ed.repeat,
+                ends: ed.ends,
+                scope: p.scope,
+                base: ed.base.clone(),
+            });
+            self.ask_due_of_block(ctx, &r);
+            self.tell(ctx, &r);
+            // an event that can't be changed here stays as it was, unselected
+            if matches!(r, Ok(Outcome::EventSaved { .. })) {
+                self.selected = Some(id);
             }
-        } else if save {
-            let mut ev = ed.ev.clone();
-            if ev.all_day {
-                ev.start = midnight(ev.start.date());
-                ev.end = midnight(ev.end.date()).max(ev.start + Duration::days(1));
-            } else if ev.end <= ev.start {
-                ev.end = ev.start + Duration::minutes(self.data.prefs.snap_min);
-            }
-            self.snapshot();
-            let id = ev.id;
-            let sched = ev.task_id.map(|t| (t, ev.start.date()));
-            // a block's name and note are its task's, and so its other blocks'
-            let edited = ed.task.as_ref().map(|t| t.task.clone());
-            // a new task made from the calendar is kept now
-            if let (Some(tid), Some(new)) = (ev.task_id, edited.as_ref()) {
-                if self.data.task(tid).is_none() {
-                    if ev.title.trim().is_empty() {
-                        ev.title = tr("New task").into();
-                    }
-                    let duration_min = new.duration_min.or(Some(ev.minutes()));
-                    self.data.tasks.insert(0, Task { title: ev.title.clone(), notes: ev.notes.clone(), duration_min, ..new.clone() });
-                }
-            }
-            if let Some(t) = ev.task_id.and_then(|t| self.data.task_mut(t)) {
-                if let Some(mut n) = edited {
-                    (n.title, n.notes) = (t.title.clone(), t.notes.clone());
-                    t.take_edits(n);
-                }
-                if !ev.title.trim().is_empty() {
-                    t.title = ev.title.clone();
-                }
-                t.notes = ev.notes.clone();
-            }
-            if let (Some(scope), Some(base)) = (p.scope.filter(|_| series), ed.base.as_ref()) {
-                self.data.save_to_series(base, &ev, scope);
-            }
-            // the copies and the event share a repeat of their own
-            if !copies.is_empty() {
-                ev.series = Some(self.data.new_id());
-            }
-            let day = ev.start.date();
-            for d in &copies {
-                let mut copy = ev.clone();
-                copy.detach();
-                copy.skipped = false;
-                copy.id = self.data.new_id();
-                (copy.start, copy.end) = (ev.start + (*d - day), ev.end + (*d - day));
-                self.data.events.push(copy);
-            }
-            if !copies.is_empty() {
-                self.say(ctx, trn(copies.len(), "Added 1 event", "Added {} events", &[&copies.len()]), true);
-            }
-            if let Some(slot) = self.data.event_mut(id) {
-                if !copies.is_empty() {
-                    slot.series = ev.series;
-                }
-                slot.take_edits(ev);
-            } else {
-                self.data.events.push(ev);
-            }
-            if let Some((t, _)) = sched {
-                self.data.sync_blocks(t);
-            }
-            if let Some((t, day)) = sched {
-                self.after_task_scheduled(ctx, t, day);
-            }
-            self.selected = Some(id);
-            self.commit();
         } else if let (true, Some(scope)) = (delete && in_series, p.scope) {
             self.delete_from_series(ctx, ed.ev.id, scope);
         } else if delete {
@@ -2117,27 +1989,11 @@ impl App {
                 self.task_editor = Some(ed);
                 return;
             }
-            self.snapshot();
-            let id = ed.task.id;
-            let n = ed.task;
-            match self.data.task_mut(id) {
-                Some(t) => t.take_edits(n),
-                // gone while the window was open: the edit brings it back
-                None => {
-                    let mut n = n;
-                    n.detach();
-                    self.data.tasks.insert(0, n);
-                }
-            }
-            self.data.sync_blocks(id);
-            self.commit();
+            let r = self.act(Command::SaveTask { task: ed.task });
+            self.tell(ctx, &r);
         } else if delete {
-            self.snapshot();
-            let id = ed.task.id;
-            self.data.tasks.retain(|t| t.id != id);
-            self.data.events.retain(|e| e.task_id != Some(id));
-            self.commit();
-            self.say(ctx, tr("Task deleted"), true);
+            let r = self.act(Command::DeleteTask { id: ed.task.id });
+            self.tell(ctx, &r);
         } else if !cancel {
             return self.task_editor = Some(ed);
         }
@@ -2295,10 +2151,9 @@ impl App {
         if do_undo {
             self.do_undo(ctx);
         } else if do_move {
-            if let Some((tid, day)) = move_due {
-                if let Some(t) = self.data.task_mut(tid) {
-                    t.due = Some(day);
-                }
+            if let Some((task, day)) = move_due {
+                // part of the scheduling's undo step, so no step of its own
+                let _ = self.data.run(Command::SetDue { task, due: Some(day) }, Self::now());
                 self.commit();
             }
             self.toast = None;

@@ -865,10 +865,8 @@ impl App {
     }
 
     pub fn delete_frame(&mut self, ctx: &egui::Context, id: u64) {
-        self.snapshot();
-        self.data.frames.retain(|f| f.id != id);
-        self.commit();
-        self.say(ctx, tr("Frame deleted"), true);
+        let r = self.act(Command::DeleteFrame { id });
+        self.tell(ctx, &r);
     }
 
     pub fn open_new_event(&mut self, start: NaiveDateTime, mins: i64, all_day: bool) {
@@ -975,15 +973,15 @@ impl App {
     }
 
     /// Runs a command as one undo step: saved when it went through, taken
-    /// back when it was refused.
+    /// back when it was refused or changed nothing.
     pub fn act(&mut self, cmd: Command) -> Result<Outcome, Refusal> {
         self.snapshot();
         let r = self.data.run(cmd, Self::now());
         match r {
-            Ok(_) => self.commit(),
-            Err(_) => {
+            Ok(Outcome::Unchanged) | Err(_) => {
                 self.undo.pop();
             }
+            Ok(_) => self.commit(),
         }
         r
     }
@@ -1046,6 +1044,15 @@ impl App {
     pub fn after_task_scheduled(&mut self, ctx: &egui::Context, task_id: u64, day: NaiveDate) {
         let ask = self.data.after_task_scheduled(task_id, day);
         self.ask_due(ctx, task_id, ask);
+    }
+
+    /// After a task's block was saved on a day past the task's due date:
+    /// asks whether the due date moves to it.
+    pub fn ask_due_of_block(&mut self, ctx: &egui::Context, r: &Result<Outcome, Refusal>) {
+        let (Ok(Outcome::TaskScheduled { event, ask_due }) | Ok(Outcome::EventSaved { event, ask_due, .. })) = r else { return };
+        if let Some(task) = self.data.event(*event).and_then(|e| e.task_id) {
+            self.ask_due(ctx, task, *ask_due);
+        }
     }
 
     /// Asks whether a task's due date moves to the later day it was put on.
