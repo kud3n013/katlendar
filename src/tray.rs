@@ -242,11 +242,11 @@ fn platform_start(shared: Arc<Shared>) -> Result<tray_icon::TrayIcon, String> {
             s.send(Msg::Toggle, None);
         }
     }));
-    MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
+    MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
         if let Some((_, msg)) = ids.iter().find(|(id, _)| *id == e.id) {
             shared.send(*msg, None);
         }
-    }));
+    })));
     Ok(tray)
 }
 
