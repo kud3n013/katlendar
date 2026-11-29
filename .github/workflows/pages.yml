@@ -1,6 +1,5 @@
-# Publishes the site in site/ to GitHub Pages
-# (https://kud3n013.github.io/katlendar/). Pages must be set to deploy from
-# "GitHub Actions" in the repository's Settings > Pages.
+# Keeps https://kud3n013.github.io/katlendar/ sending visitors on to
+# katlendar.date. The website itself lives in kud3n013/katlendar-site.
 
 name: Pages
 
