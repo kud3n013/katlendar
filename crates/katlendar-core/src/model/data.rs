@@ -72,7 +72,7 @@ pub fn lock_data() -> Result<Option<std::fs::File>, AlreadyOpen> {
     lock_at(&data_path().with_file_name("katlendar.lock"))
 }
 
-pub(super) fn lock_at(p: &Path) -> Result<Option<std::fs::File>, AlreadyOpen> {
+pub fn lock_at(p: &Path) -> Result<Option<std::fs::File>, AlreadyOpen> {
     if let Some(dir) = p.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -111,39 +111,63 @@ fn old_folder_moves_to_the_new_name() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-pub(super) fn write_json(p: PathBuf, s: String) {
+/// Writes the file whole or not at all: into a file beside it, then over
+/// it, so a reader (another copy, a command line) never sees half of it.
+pub(super) fn write_json(p: &Path, s: String) {
     if let Some(dir) = p.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
+    let mut tmp = p.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    if std::fs::write(&tmp, &s).is_ok() && std::fs::rename(&tmp, p).is_ok() {
+        return;
+    }
+    // a disk that can't rename over a file still gets the data
+    let _ = std::fs::remove_file(&tmp);
     let _ = std::fs::write(p, s);
 }
 
 impl Data {
     pub fn load_or_sample(today: NaiveDate) -> Data {
-        let stored: Option<Data> = std::fs::read_to_string(data_path()).ok().and_then(|s| Data::from_json(&s));
-        let had_data = stored.is_some();
-        let mut data = stored.unwrap_or_else(|| Data::sample(today));
+        Data::load_from(&data_path(), &config_path()).unwrap_or_else(|| {
+            let mut data = Data::sample(today);
+            if let Some(p) = std::fs::read_to_string(config_path()).ok().and_then(|s| serde_json::from_str(&s).ok()) {
+                data.prefs = p;
+            }
+            data
+        })
+    }
+
+    /// The data and settings kept in these files; None when there is no
+    /// data file yet.
+    pub fn load_from(data_file: &Path, config_file: &Path) -> Option<Data> {
+        let mut data = std::fs::read_to_string(data_file).ok().and_then(|s| Data::from_json(&s))?;
         // settings come from their own file; an older data.json carries
         // them inside, and they are moved out to config.json right away
-        match std::fs::read_to_string(config_path()).ok().and_then(|s| serde_json::from_str(&s).ok()) {
+        match std::fs::read_to_string(config_file).ok().and_then(|s| serde_json::from_str(&s).ok()) {
             Some(p) => data.prefs = p,
-            None if had_data && !config_path().exists() => data.save(),
+            None if !config_file.exists() => data.save_to(data_file, config_file),
             None => {}
         }
-        data
+        Some(data)
     }
 
     pub fn save(&self) {
+        self.save_to(&data_path(), &config_path());
+    }
+
+    pub fn save_to(&self, data_file: &Path, config_file: &Path) {
         // private links stay in the keyring
         let mut out = self.clone();
         for c in out.calendars.iter_mut().filter(|c| c.url_secret) {
             c.url = Some(SECRET_URL.into());
         }
         if let Ok(s) = serde_json::to_string_pretty(&out) {
-            write_json(data_path(), s);
+            write_json(data_file, s);
         }
         if let Ok(s) = serde_json::to_string_pretty(&self.prefs) {
-            write_json(config_path(), s);
+            write_json(config_file, s);
         }
     }
 
