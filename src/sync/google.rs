@@ -9,10 +9,10 @@ const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 
 /// katlendar's own OAuth client with Google, of the type "Desktop app".
 /// Google gives such a client a secret but treats it as no secret, since
-/// every copy of the program carries it. Empty until the client exists;
-/// then each person has to bring their own.
-pub const CLIENT_ID: &str = "";
-const CLIENT_SECRET: &str = "";
+/// every copy of the program carries it. It is in the Google Cloud
+/// project "katlendar", with the CalDAV API and the calendar scope.
+pub const CLIENT_ID: &str = "341104243855-o6g1it6l71i09ojc05bp3ae8g881dp9u.apps.googleusercontent.com";
+const CLIENT_SECRET: &str = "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";
 
 /// The client ID to sign in with: the person's own when they gave one,
 /// otherwise katlendar's. `None` when there is neither.
