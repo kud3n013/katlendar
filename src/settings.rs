@@ -1802,19 +1802,34 @@ impl App {
                         }
                     }
                     4 => {
-                        help(ui, tr("katlendar has no registration of its own with Google, so you bring one: in the Google Cloud console, make a project, switch on the CalDAV API, set up the sign-in screen, choose Publish app under Audience, and make an OAuth client ID of the type \"Desktop app\". Paste its client ID and client secret here, or the whole JSON file it lets you download. Google then says the app isn't verified, because it hasn't reviewed a project you made yourself; go on through Advanced. A project left in Testing asks you to sign in again every 7 days."));
-                        field(ui, &mut self.g_email, tr("Your Google address"), false);
-                        let guide = crate::guide::url(crate::guide::page::GOOGLE, "");
-                        setup_links(ui, &[(tr("Step-by-step guide"), &guide), (tr("Google Cloud console"), "https://console.cloud.google.com/auth/clients")]);
-                        field(ui, &mut self.g_client_id, tr("Client ID, ending in .apps.googleusercontent.com"), false);
-                        // the client file Google offers for download fills both fields
-                        if self.g_client_id.trim_start().starts_with('{') {
-                            if let Some((id, secret)) = crate::sync::google::from_client_json(&self.g_client_id) {
-                                self.g_client_id = id;
-                                self.g_secret = secret;
+                        let builtin = !crate::sync::google::CLIENT_ID.is_empty();
+                        let guide = crate::guide::url(crate::guide::page::GOOGLE, if builtin { "Use your own app registration" } else { "" });
+                        let clients = "https://console.cloud.google.com/auth/clients";
+                        let own = |ui: &mut egui::Ui, id: &mut String, secret: &mut String| {
+                            field(ui, id, tr("Client ID, ending in .apps.googleusercontent.com"), false);
+                            // the client file Google offers for download fills both fields
+                            if id.trim_start().starts_with('{') {
+                                if let Some((i, s)) = crate::sync::google::from_client_json(id) {
+                                    *id = i;
+                                    *secret = s;
+                                }
                             }
+                            field(ui, secret, tr("Client secret"), true);
+                        };
+                        if !builtin {
+                            help(ui, tr("katlendar has no registration of its own with Google, so you bring one: in the Google Cloud console, make a project, switch on the CalDAV API, set up the sign-in screen, choose Publish app under Audience, and make an OAuth client ID of the type \"Desktop app\". Paste its client ID and client secret here, or the whole JSON file it lets you download. Google then says the app isn't verified, because it hasn't reviewed a project you made yourself; go on through Advanced. A project left in Testing asks you to sign in again every 7 days."));
+                            field(ui, &mut self.g_email, tr("Your Google address"), false);
+                            setup_links(ui, &[(tr("Step-by-step guide"), &guide), (tr("Google Cloud console"), clients)]);
+                            own(ui, &mut self.g_client_id, &mut self.g_secret);
+                        } else {
+                            help(ui, tr("For Gmail and Google Workspace accounts. Google's sign-in page opens in your browser; katlendar is asked only to read and change your calendars, and the sign-in goes into your desktop's keyring. Changes go both ways."));
+                            field(ui, &mut self.g_email, tr("Your Google address"), false);
+                            egui::CollapsingHeader::new(RichText::new(tr("Use your own app registration")).size(theme::size::BODY).color(muted)).id_salt("g-own-app").show(ui, |ui| {
+                                help(ui, tr("Only if your organisation allows no outside apps. Make an OAuth client in the Google Cloud console as the guide shows and paste its client ID and secret, or its downloaded JSON file; leave these empty to sign in as katlendar."));
+                                setup_links(ui, &[(tr("Step-by-step guide"), &guide), (tr("Google Cloud console"), clients)]);
+                                own(ui, &mut self.g_client_id, &mut self.g_secret);
+                            });
                         }
-                        field(ui, &mut self.g_secret, tr("Client secret"), true);
                         if go(ui, tr("Sign in with Google…"), !waiting) {
                             self.connect_google(ctx);
                         }
