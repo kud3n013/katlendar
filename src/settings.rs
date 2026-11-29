@@ -1854,11 +1854,23 @@ impl App {
                         ui.label(RichText::new(tr("katlendar is not created by, affiliated with, or supported by Todoist.")).size(theme::size::CAPTION).color(muted));
                     }
                     _ => {
-                        help(ui, tr("For Microsoft 365 and Outlook.com. katlendar has no registration of its own with Microsoft, so you bring one: in the Microsoft Entra admin center, register an app for accounts in any organisation and personal accounts, add the platform \"Mobile and desktop applications\" with the redirect address http://localhost, and allow the delegated Graph permission Calendars.ReadWrite. Paste its Application (client) ID here; there is no secret."));
-                        field(ui, &mut self.ms_email, tr("Your Microsoft address"), false);
-                        let guide = crate::guide::url(crate::guide::page::MICROSOFT, "");
-                        setup_links(ui, &[(tr("Step-by-step guide"), &guide), (tr("App registrations"), "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade")]);
-                        field(ui, &mut self.ms_client_id, tr("Application (client) ID"), false);
+                        let builtin = !crate::sync::graph::CLIENT_ID.is_empty();
+                        let guide = crate::guide::url(crate::guide::page::MICROSOFT, if builtin { "Use your own app registration" } else { "" });
+                        let registrations = "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade";
+                        if !builtin {
+                            help(ui, tr("For Microsoft 365 and Outlook.com. katlendar has no registration of its own with Microsoft, so you bring one: in the Microsoft Entra admin center, register an app for accounts in any organisation and personal accounts, add the platform \"Mobile and desktop applications\" with the redirect address http://localhost, and allow the delegated Graph permission Calendars.ReadWrite. Paste its Application (client) ID here; there is no secret."));
+                            field(ui, &mut self.ms_email, tr("Your Microsoft address"), false);
+                            setup_links(ui, &[(tr("Step-by-step guide"), &guide), (tr("App registrations"), registrations)]);
+                            field(ui, &mut self.ms_client_id, tr("Application (client) ID"), false);
+                        } else {
+                            help(ui, tr("For Microsoft 365 work and school accounts and for Outlook.com, Hotmail and Live. Microsoft's sign-in page opens in your browser; katlendar is asked only to read and change your calendars, and the sign-in goes into your desktop's keyring. Changes go both ways."));
+                            field(ui, &mut self.ms_email, tr("Your Microsoft address"), false);
+                            egui::CollapsingHeader::new(RichText::new(tr("Use your own app registration")).size(theme::size::BODY).color(muted)).id_salt("ms-own-app").show(ui, |ui| {
+                                help(ui, tr("Only if your organisation allows no outside apps. Register an app in the Microsoft Entra admin center as the guide shows and paste its Application (client) ID; leave this empty to sign in as katlendar."));
+                                setup_links(ui, &[(tr("Step-by-step guide"), &guide), (tr("App registrations"), registrations)]);
+                                field(ui, &mut self.ms_client_id, tr("Application (client) ID"), false);
+                            });
+                        }
                         if go(ui, tr("Sign in with Microsoft…"), !waiting) {
                             self.connect_microsoft(ctx);
                         }
