@@ -794,6 +794,10 @@ impl App {
         row(ui, tr("Show completed tasks"), tr("On the calendar."), |ui| combo(ui, "ct", &mut p.show_completed_tasks, &yes_no));
         row(ui, tr("Show scheduled tasks in the list"), "", |ui| combo(ui, "st", &mut p.show_scheduled_tasks, &yes_no));
         row(ui, tr("Due dates on the calendar"), "", |ui| combo(ui, "dc", &mut p.due_on_calendar, &yes_no));
+        divider(ui, border);
+        row(ui, tr("Close to tray"), tr("Closing the window keeps Katlendar running in the system tray; quit from the tray icon's menu. Where there is no tray, closing quits."), |ui| {
+            combo(ui, "tt", &mut p.close_to_tray, &yes_no)
+        });
     }
 
     fn page_appearance(&mut self, ui: &mut egui::Ui) {

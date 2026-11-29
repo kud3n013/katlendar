@@ -163,6 +163,8 @@ pub struct Prefs {
     pub quick: QuickSyntax,
     /// ask GitHub now and then whether a newer version is out
     pub check_updates: bool,
+    /// closing the window hides it to the tray icon, where there is a tray
+    pub close_to_tray: bool,
     /// the map a place's "Open in" button shows it on
     pub open_places_in: OpenIn,
     /// where places are found and maps come from
@@ -235,6 +237,7 @@ impl Default for Prefs {
             keybinds: Default::default(),
             quick: QuickSyntax::default(),
             check_updates: true,
+            close_to_tray: true,
             open_places_in: OpenIn::default(),
             map_provider: MapProvider::default(),
             calendar_maps: vec![],

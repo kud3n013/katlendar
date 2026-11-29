@@ -378,6 +378,20 @@ pub struct App {
     pub shot: Option<PathBuf>,
     pub frames: u32,
     pub pal: Palette,
+    /// the icon in the system tray, when there is a tray
+    pub tray: Option<crate::tray::Tray>,
+    /// the tray has been asked for (Windows and macOS start it in the first frame)
+    pub tray_tried: bool,
+    /// the window is hidden to the tray (on Linux: closed, the app still running)
+    pub hidden: bool,
+    /// the window closes to quit, not to hide
+    pub quitting: bool,
+    /// the window has just opened, the first time or again from the tray
+    pub fresh_window: bool,
+    /// a command to run once the window opens again from the tray
+    pub after_open: Option<Cmd>,
+    /// the window's size, so it opens again from the tray as it was
+    pub window_size: Option<egui::Vec2>,
 }
 
 impl App {
@@ -538,6 +552,13 @@ impl App {
             shot,
             frames: 0,
             pal: Palette::new(true),
+            tray: None,
+            tray_tried: false,
+            hidden: false,
+            quitting: false,
+            fresh_window: true,
+            after_open: None,
+            window_size: None,
         };
         // test aids for pictures of the new windows and layouts
         let aid = testaid::get();
