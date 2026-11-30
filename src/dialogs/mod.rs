@@ -1,0 +1,662 @@
+//! Pop-up windows: editors, preferences, shortcuts, command bar, messages.
+
+use crate::strings::{tr, trf};
+use crate::ids;
+use crate::repeat_ui;
+use crate::motion;
+use crate::theme;
+use crate::icons;
+use crate::model::*;
+use crate::views::midnight;
+use crate::api::{Command, Outcome};
+use crate::{mix, rgb, App, Cmd, CreateKind, EventEdit, ScopeFor, TaskEdit, COMMANDS};
+use chrono::{Duration, Local, NaiveDate, Timelike};
+use eframe::egui::{self, pos2, Align, Align2, FontId, Id, Layout, Margin, RichText, Stroke};
+
+mod pickers;
+mod create;
+mod event_form;
+mod task_form;
+mod frame_form;
+mod bars;
+mod toast;
+pub(crate) use pickers::{date_field, date_pick, date_popup, time_pick, PickLook};
+
+/// Where a window of about `size` goes beside the block `r`: to its right,
+/// else its left, else below, else above, kept on screen. Once the window
+/// has been drawn its measured size is used instead of the guess.
+pub fn place_beside(ctx: &egui::Context, id: Id, r: egui::Rect, size: egui::Vec2) -> egui::Pos2 {
+    let size = ctx.memory(|m| m.area_rect(id)).map(|a| a.size()).unwrap_or(size);
+    let (w, h, gap) = (size.x, size.y, 10.0);
+    let screen = ctx.content_rect().shrink(8.0);
+    let pos = if r.right() + gap + w <= screen.right() {
+        pos2(r.right() + gap, r.top())
+    } else if r.left() - gap - w >= screen.left() {
+        pos2(r.left() - gap - w, r.top())
+    } else if r.bottom() + gap + h <= screen.bottom() {
+        pos2(r.center().x - w / 2.0, r.bottom() + gap)
+    } else {
+        pos2(r.center().x - w / 2.0, r.top() - gap - h)
+    };
+    pos2(
+        pos.x.clamp(screen.left(), (screen.right() - w).max(screen.left())),
+        pos.y.clamp(screen.top(), (screen.bottom() - h).max(screen.top())),
+    )
+}
+
+/// A "+" beside a dropdown: a small field pops up under it, and Enter
+/// gives back the name typed there.
+fn add_button(ui: &mut egui::Ui, salt: &str, hint: &str) -> Option<String> {
+    let b = ui.add(egui::Button::new("+").min_size(egui::vec2(24.0, 0.0))).on_hover_text(hint);
+    let id = ids::add_text(salt);
+    let mut out = None;
+    egui::Popup::from_toggle_button_response(&b).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
+        let r = ui.add(egui::TextEdit::singleline(&mut text).hint_text(hint).desired_width(160.0));
+        if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            let name = text.trim().trim_start_matches('#').to_string();
+            if !name.is_empty() {
+                out = Some(name);
+            }
+            text.clear();
+            ui.close();
+        } else {
+            r.request_focus();
+        }
+        ui.data_mut(|d| d.insert_temp(id, text));
+    });
+    out
+}
+
+/// A dropdown where several things can be ticked; it stays open while
+/// ticking. Gives back the place of the one that was clicked.
+/// What `pick_many` gives back when its first row clears the picks.
+const CLEAR: usize = usize::MAX;
+
+fn pick_many(ui: &mut egui::Ui, salt: &str, none: &str, items: &[(String, egui::Color32, bool)]) -> Option<usize> {
+    let on: Vec<&str> = items.iter().filter(|i| i.2).map(|i| i.0.as_str()).collect();
+    let summary = match on.len() {
+        0 => none.to_string(),
+        1 | 2 => on.join(", "),
+        n => format!("{}, {} +{}", on[0], on[1], n - 2),
+    };
+    let mut hit = None;
+    egui::ComboBox::from_id_salt(salt).selected_text(summary).height(320.0).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show_ui(ui, |ui| {
+        // the first row clears every pick
+        if ui.selectable_label(on.is_empty(), none).clicked() && !on.is_empty() {
+            hit = Some(CLEAR);
+        }
+        if items.is_empty() {
+            ui.label(RichText::new(tr("Nothing yet; add one with +")).weak());
+        }
+        for (i, (name, col, ticked)) in items.iter().enumerate() {
+            if pick_row(ui, *ticked, name, *col).clicked() {
+                hit = Some(i);
+            }
+        }
+    });
+    hit
+}
+
+/// One row of a dropdown, the same in every dropdown: the text in its
+/// colour, lit while it is picked.
+pub(crate) fn pick_row(ui: &mut egui::Ui, on: bool, text: &str, col: egui::Color32) -> egui::Response {
+    ui.selectable_label(on, RichText::new(text).color(col))
+}
+
+/// The event and task editor windows share one size and one layout, so an
+/// event, a task's session and a task look alike wherever they are opened.
+const EDITOR_SIZE: [f32; 2] = [420.0, 540.0];
+/// Width of the label column in an editor's field grid.
+const EDITOR_LABEL_W: f32 = 96.0;
+
+/// Puts the typing cursor in the field `r`, after its last letter, when
+/// `pending` is set. It stays set until the field has the cursor, since a
+/// window that has just opened may take a pass or two to get the keys.
+fn grab_focus(ui: &egui::Ui, r: &egui::Response, len: usize, pending: &mut bool) {
+    if !*pending {
+        return;
+    }
+    if r.has_focus() {
+        *pending = false;
+        return;
+    }
+    r.request_focus();
+    let mut state = egui::text_edit::TextEditState::load(ui.ctx(), r.id).unwrap_or_default();
+    state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(len))));
+    state.store(ui.ctx(), r.id);
+    ui.ctx().request_repaint();
+}
+
+/// An editor's name field at the top; true when Enter was pressed in it.
+fn editor_title(ui: &mut egui::Ui, text: &mut String, hint: &str, focus: &mut bool) -> bool {
+    let r = ui.add(
+        egui::TextEdit::singleline(text)
+            .hint_text(hint)
+            .font(FontId::proportional(theme::size::HEADING))
+            .desired_width(f32::INFINITY),
+    );
+    grab_focus(ui, &r, text.chars().count(), focus);
+    r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+}
+
+/// Which field an editor opens on: the name when it has none yet, else the
+/// notes, so what is typed first goes where it is wanted. Gives (name, notes).
+fn first_field(focus: bool, title: &str) -> (bool, bool) {
+    let blank = title.trim().is_empty();
+    (focus && blank, focus && !blank)
+}
+
+/// An editor's labelled fields: muted names in a column of their own.
+fn editor_grid(ui: &mut egui::Ui, salt: &str, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Grid::new(salt).num_columns(2).spacing([12.0, 8.0]).show(ui, add);
+}
+
+/// A buffer length to pick, from none to three hours.
+pub(crate) fn buffer_pick(ui: &mut egui::Ui, salt: impl std::hash::Hash + std::fmt::Debug, width: f32, value: &mut i64) {
+    egui::ComboBox::from_id_salt(salt).width(width).selected_text(buffer_len(*value)).show_ui(ui, |ui| {
+        for m in BUFFER_CHOICES {
+            ui.selectable_value(value, m, buffer_len(m));
+        }
+    });
+}
+
+/// A buffer's length as shown: "None", "15 min" or "2 h".
+pub(crate) fn buffer_len(m: i64) -> String {
+    if m == 0 {
+        tr("None").to_string()
+    } else if m % 60 == 0 {
+        trf("{} h", &[&(m / 60)])
+    } else {
+        trf("{} min", &[&m])
+    }
+}
+
+/// An editor field's name, at the left of its column.
+fn editor_label(ui: &mut egui::Ui, text: &str, muted: egui::Color32) -> egui::Response {
+    ui.allocate_ui_with_layout(egui::vec2(EDITOR_LABEL_W, 20.0), egui::Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_width(EDITOR_LABEL_W);
+        ui.label(RichText::new(text).color(muted))
+    })
+    .inner
+}
+
+/// An editor field's name with an (i) after it that opens the guide.
+fn editor_label_info(ui: &mut egui::Ui, text: &str, muted: egui::Color32, tip: &str, page: &str, topic: &str) {
+    ui.allocate_ui_with_layout(egui::vec2(EDITOR_LABEL_W, 20.0), egui::Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_width(EDITOR_LABEL_W);
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.label(RichText::new(text).color(muted));
+        crate::guide::info_sized(ui, tip, page, topic, theme::size::SMALL);
+    });
+}
+
+/// The (i) after the Task, Event and Frame choice of the new block window.
+fn block_kinds_info(ui: &mut egui::Ui) {
+    crate::guide::info_sized(
+        ui,
+        tr("Task: time booked to work on a task, which stays in your list until it is done. Event: an appointment in one of your calendars. Frame: time kept free every week for a kind of work, which the planner fills with matching tasks."),
+        crate::guide::page::BLOCKS,
+        "Task, event or frame",
+        theme::size::SMALL,
+    );
+}
+
+/// The editor's notes, at the end of its fields; Ctrl+Enter saves.
+fn editor_notes(ui: &mut egui::Ui, notes: &mut String, hint: &str, focus: &mut bool) -> bool {
+    ui.add_space(4.0);
+    let r = ui.add(egui::TextEdit::multiline(notes).hint_text(hint).desired_rows(3).desired_width(f32::INFINITY));
+    grab_focus(ui, &r, notes.chars().count(), focus);
+    ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter))
+}
+
+/// What was pressed at the foot of an editor window.
+#[derive(Clone, Copy, Default)]
+struct Pressed {
+    save: bool,
+    cancel: bool,
+    delete: bool,
+    skip: bool,
+    /// which events of a repeat Save was for, once asked
+    scope: Option<SeriesScope>,
+    /// while unsaved changes were asked about: drop them, or go on editing
+    discard: bool,
+    keep: bool,
+}
+
+/// Where an editor window keeps whether it is asking about unsaved changes.
+fn asking_id(name: &str) -> egui::Id {
+    egui::ViewportId::from_hash_of(name).0.with("ask")
+}
+
+/// Has the editor window `name` ask whether to drop its unsaved changes,
+/// instead of closing.
+pub(crate) fn ask_discard(ctx: &egui::Context, name: &str) {
+    ctx.data_mut(|d| d.insert_temp(asking_id(name), true));
+}
+
+/// What an editor window offers besides Save and Cancel.
+#[derive(Clone, Copy)]
+struct Offer {
+    delete: bool,
+    /// Some(is it skipped now) shows Skip or Unskip
+    skip: Option<bool>,
+    /// ask which events of its repeat to save to or delete, in place of
+    /// the buttons
+    scope: Option<ScopeFor>,
+}
+
+/// Save and Cancel, with Skip and Delete on the right, kept at the foot of
+/// the editor window whatever its size.
+fn editor_buttons(ui: &mut egui::Ui, offer: Offer, asking: bool) -> Pressed {
+    let mut out = Pressed::default();
+    if asking {
+        // closing would lose what was typed: say so where the buttons were
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(tr("Discard unsaved changes?")).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                out.keep = ui.button(tr("Keep editing")).on_hover_text(tr("Esc")).clicked();
+                out.discard = ui.button(tr("Discard")).clicked();
+                out.save = ui.button(RichText::new(tr("Save")).strong()).on_hover_text(tr("Ctrl+Enter")).clicked();
+            });
+        });
+        return out;
+    }
+    if let Some(what) = offer.scope {
+        // one of a repeat's events: the edit or the deletion may be for the
+        // others too
+        let ask = if what == ScopeFor::Delete { tr("Delete") } else { tr("Save changes to") };
+        ui.label(RichText::new(ask).strong());
+        ui.horizontal_wrapped(|ui| {
+            for (scope, text) in [(SeriesScope::This, tr("This event")), (SeriesScope::Following, tr("This and following")), (SeriesScope::All, tr("All events"))] {
+                if ui.button(text).clicked() {
+                    out.scope = Some(scope);
+                    match what {
+                        ScopeFor::Save => out.save = true,
+                        ScopeFor::Delete => out.delete = true,
+                    }
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                out.keep = ui.button(tr("Back")).on_hover_text(tr("Esc")).clicked();
+            });
+        });
+        return out;
+    }
+    ui.horizontal(|ui| {
+        out.save = ui.button(RichText::new(tr("Save")).strong()).on_hover_text(tr("Ctrl+Enter")).clicked();
+        out.cancel = ui.button(tr("Cancel")).on_hover_text(tr("Esc")).clicked();
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if offer.delete {
+                out.delete = ui.button(tr("Delete")).clicked();
+            }
+            if let Some(skipped) = offer.skip {
+                let (text, tip) = if skipped {
+                    (tr("Unskip"), tr("Show it as a usual event again"))
+                } else {
+                    (tr("Skip"), tr("Keep it on the calendar, greyed, and let other blocks go over it"))
+                };
+                out.skip = ui.button(text).on_hover_text(tip).clicked();
+            }
+        });
+    });
+    out
+}
+
+/// A dropdown where one thing is picked, drawn as `pick_many` draws its
+/// rows. `items` are (value, text, colour).
+fn pick_one(ui: &mut egui::Ui, salt: &str, items: &[(u64, String, egui::Color32)], current: &mut u64) {
+    let shown = items.iter().find(|i| i.0 == *current).map(|i| i.1.clone()).unwrap_or_default();
+    egui::ComboBox::from_id_salt(salt).selected_text(shown).height(320.0).show_ui(ui, |ui| {
+        for (v, text, col) in items {
+            if pick_row(ui, *v == *current, text, *col).clicked() {
+                *current = *v;
+            }
+        }
+    });
+}
+
+/// A row of colour swatches: the calendar's own first, then the event
+/// colours. `color` is None for the calendar's.
+fn color_row(ui: &mut egui::Ui, cal_color: [u8; 3], color: &mut Option<[u8; 3]>) {
+    swatches(ui, cal_color, tr("Calendar colour"), color);
+}
+
+/// Mo to Su as round toggles over a weekday mask: bit 0 Monday to bit 6
+/// Sunday.
+pub(crate) fn weekday_chips(ui: &mut egui::Ui, days: &mut u8) {
+    repeat_ui::day_chips(ui, days, 1, false);
+}
+
+/// A row of colour dots: the first, `base`, for None, then the palette.
+pub(crate) fn swatches(ui: &mut egui::Ui, base: [u8; 3], base_tip: &str, color: &mut Option<[u8; 3]>) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        let swatch = |ui: &mut egui::Ui, col: [u8; 3], on: bool, tip: &str| {
+            let (cr, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+            ui.painter().circle_filled(cr.center(), 7.0, rgb(col));
+            if on {
+                ui.painter().circle_stroke(cr.center(), 8.5, Stroke::new(1.5_f32, ui.visuals().text_color()));
+            }
+            resp.on_hover_text(tip).clicked()
+        };
+        if swatch(ui, base, color.is_none(), base_tip) {
+            *color = None;
+        }
+        ui.add_space(6.0);
+        for (col, cname) in EVENT_COLORS.iter() {
+            if swatch(ui, *col, *color == Some(*col), tr(cname)) {
+                *color = Some(*col);
+            }
+        }
+    });
+}
+
+/// The place of an event or task, as one line of text. Typing a new
+/// text forgets the spot on the map the old one had.
+/// Beside it, a button that finds the place on a map, and one that shows
+/// it on the map `open` names. `salt` tells the editors' pickers apart.
+fn place_field(ui: &mut egui::Ui, salt: &str, place: &mut Option<Place>, open: OpenIn, provider: MapProvider) {
+    let picker = crate::ids::place_picker(salt);
+    // test aid: the first field drawn opens its picker
+    if let Some(words) = &crate::testaid::get().pick {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| crate::maps::picker::open_searching(ui.ctx(), picker, place, provider, words));
+    }
+    ui.horizontal(|ui| {
+        // a window that can't be changed has its own, enabled one
+        let link = place.as_ref().filter(|_| ui.is_enabled()).and_then(|p| open.link(p));
+        let find = ui.is_enabled();
+        // the room the buttons took last time, so the field leaves them
+        // just that: a button is drawn at least as wide as it is high, so
+        // its icon alone doesn't tell
+        let gap = ui.spacing().item_spacing.x;
+        let room_id = ui.scope_id().with(("place buttons", salt, find, link.is_some()));
+        let guess = if find { icon_button_w(ui, icons::MAP_PIN) + gap } else { 0.0 } + if link.is_some() { icon_button_w(ui, icons::EXTERNAL_LINK) + gap } else { 0.0 };
+        let buttons = ui.data(|d| d.get_temp::<f32>(room_id)).unwrap_or(guess);
+        let mut text = place_text(place).to_string();
+        let w = (ui.available_width() - buttons).max(80.0);
+        let field = ui.add(egui::TextEdit::singleline(&mut text).hint_text(tr("Add a place")).desired_width(w));
+        if field.changed() {
+            set_place_text(place, &text);
+        }
+        let mut right = field.rect.right();
+        if find {
+            let b = ui.button(icons::MAP_PIN).on_hover_text(tr("Find on the map"));
+            right = b.rect.right();
+            if b.clicked() {
+                crate::maps::picker::open(ui.ctx(), picker, place, provider);
+            }
+        }
+        if let Some(url) = link {
+            right = open_place_button(ui, &url, open, false).right();
+        }
+        let took = right - field.rect.right();
+        if (took - buttons).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(room_id, took));
+            ui.ctx().request_discard("the place buttons took other room");
+        }
+    });
+    match crate::maps::picker::show(ui.ctx(), picker) {
+        Some(crate::maps::picker::Closed::Use(p)) => *place = p,
+        Some(crate::maps::picker::Closed::Cancel) | None => {}
+    }
+}
+
+/// How much wider the widest of `names` is in the language shown than in
+/// English, as a window's muted field names are drawn.
+fn label_growth(ctx: &egui::Context, names: &[&'static str]) -> f32 {
+    let font = egui::TextStyle::Body.resolve(&ctx.global_style());
+    let width = |t: &str| ctx.fonts_mut(|f| f.layout_no_wrap(t.to_string(), font.clone(), egui::Color32::WHITE).size().x);
+    let widest = |shown: &dyn Fn(&'static str) -> &'static str| names.iter().map(|n| width(shown(n))).fold(0.0, f32::max);
+    (widest(&tr) - widest(&|n| n)).max(0.0)
+}
+
+/// How wide a button showing only `icon` is drawn.
+fn icon_button_w(ui: &egui::Ui, icon: &str) -> f32 {
+    let galley = egui::WidgetText::from(icon).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button);
+    galley.size().x + 2.0 * ui.spacing().button_padding.x
+}
+
+/// The map under a place whose spot is known, which can be dragged and
+/// zoomed. It starts on the spot, and goes back there when the spot changes.
+/// The map comes from `provider`.
+fn place_map(ui: &mut egui::Ui, salt: &str, spot: (f64, f64), provider: MapProvider) {
+    let id = crate::ids::place_map(salt);
+    let kept = ui.data(|d| d.get_temp::<(crate::maps::MapView, (f64, f64))>(id));
+    let mut view = kept.filter(|k| k.1 == spot).map(|k| k.0).unwrap_or(crate::maps::MapView { center: spot, zoom: 16.0 });
+    let size = egui::vec2(ui.available_width().max(160.0), 160.0);
+    crate::maps::show(ui, crate::maps::Source::of(provider), &mut view, Some(spot), size);
+    ui.data_mut(|d| d.insert_temp(id, (view, spot)));
+}
+
+/// What `open_place_button` shows.
+fn open_place_label(open: OpenIn, words: bool) -> String {
+    if words { format!("{}  {}", icons::MAP_PIN, trf("Open in {}", &[&open.name()])) } else { icons::EXTERNAL_LINK.to_string() }
+}
+
+/// Opens a place's link in the browser or map app: a pin alone, or a
+/// pin and "Open in …" for a window where the place can't be edited.
+fn open_place_button(ui: &mut egui::Ui, url: &str, open: OpenIn, words: bool) -> egui::Rect {
+    let what = trf("Open in {}", &[&open.name()]);
+    let b = ui.button(open_place_label(open, words)).on_hover_text(if words { url.to_string() } else { what });
+    if b.clicked() {
+        crate::platform::open_url(url);
+    }
+    b.rect
+}
+
+/// Starts the part of a window that changes with what is being made. It
+/// comes back as a `Ui` of its own: the fields drawn in it fade in after
+/// `kind` changes, and the room they take glides to their height.
+fn morph_begin(ui: &mut egui::Ui, kind: u8) -> egui::Ui {
+    let ctx = ui.ctx().clone();
+    let id = ui.scope_id().with("morph");
+    let frame = ctx.cumulative_frame_nr();
+    let now = ctx.input(|i| i.time);
+    // (height of the fields, the frame they were drawn in, the kind, when it changed)
+    let last = ctx.data(|d| d.get_temp::<(f32, u64, u8, f64)>(id)).filter(|l| l.1 + 1 >= frame);
+    let since = match last {
+        Some(l) if l.2 == kind => l.3,
+        Some(_) => now,
+        None => now - 10.0,
+    };
+    let secs = motion::LONG.secs();
+    let h = last.map(|l| ctx.animate_value_with_time(id.with("h"), l.0, secs));
+    ctx.data_mut(|d| d.insert_temp(id.with("now"), (frame, kind, since)));
+    let top = ui.cursor().min;
+    let w = ui.available_width();
+    let rect = match h {
+        Some(h) => ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover()).0,
+        None => egui::Rect::from_min_size(top, egui::vec2(w, 0.0)),
+    };
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(rect.min, egui::vec2(w, f32::INFINITY))));
+    if h.is_some() {
+        child.set_clip_rect(rect.expand2(egui::vec2(4.0, 0.0)).intersect(ui.clip_rect()));
+    }
+    let fade = if secs > 0.0 { (((now - since) as f32) / secs).clamp(0.0, 1.0) } else { 1.0 };
+    if fade < 1.0 {
+        child.set_opacity(fade);
+        ctx.request_repaint();
+    }
+    if h.is_none() {
+        // nothing was set aside yet: the fields take their room as they come
+        ctx.data_mut(|d| d.insert_temp(id.with("grow"), true));
+    }
+    child
+}
+
+/// Ends what `morph_begin` began, with the `Ui` it gave.
+fn morph_end(outer: &mut egui::Ui, child: &egui::Ui) {
+    let ctx = outer.ctx().clone();
+    let id = outer.scope_id().with("morph");
+    let real = child.min_rect().height();
+    if ctx.data_mut(|d| d.remove_temp::<bool>(id.with("grow"))).is_some() {
+        outer.allocate_space(egui::vec2(child.min_rect().width(), real));
+        // a window that just opened is its own size at once
+        ctx.animate_value_with_time(id.with("h"), real, 0.0);
+    }
+    if let Some((frame, kind, since)) = ctx.data(|d| d.get_temp::<(u64, u8, f64)>(id.with("now"))) {
+        ctx.data_mut(|d| d.insert_temp(id, (real, frame, kind, since)));
+    }
+}
+
+impl App {
+    /// The task lists as dropdown rows: (id, icon and name, colour), the
+    /// Inbox first. `writable` leaves out lists that cannot take a task.
+    pub(crate) fn list_items(&self, writable: bool) -> Vec<(u64, String, egui::Color32)> {
+        let ids = std::iter::once(0).chain(self.data.lists.iter().filter(|l| !writable || !l.read_only).map(|l| l.id));
+        ids.map(|id| {
+            let (_, col, icon) = self.data.list_look(id);
+            let name = self.data.list_title(id);
+            let icon = if icon.is_empty() { icons::CIRCLE.to_string() } else { icon };
+            (id, format!("{icon} {name}"), rgb(col))
+        })
+        .collect()
+    }
+
+    pub fn ui_dialogs(&mut self, ctx: &egui::Context) {
+        let had_frame = self.frame_editor.is_some();
+        self.dlg_create(ctx);
+        self.dlg_event(ctx);
+        self.dlg_task(ctx);
+        // a block window that has just turned to Frame was drawn in this pass
+        // already, under the same id; the frame fields come in the next pass
+        if had_frame || self.frame_editor.as_ref().is_none_or(|f| f.from_block.is_none()) {
+            self.dlg_frame(ctx);
+        }
+        self.ui_settings_window(ctx);
+        self.dlg_command(ctx);
+        self.dlg_new_task(ctx);
+        self.dlg_due_plan(ctx);
+        self.update_notice(ctx);
+        self.dlg_toast(ctx);
+    }
+
+    /// Where an editor window opens: beside the block it came from, else at
+    /// the main window's top right. Kept for as long as it edits that item.
+    fn editor_spot(&self, ctx: &egui::Context, key: egui::Id, anchor: Option<egui::Rect>) -> egui::Pos2 {
+        if let Some(p) = ctx.data(|d| d.get_temp::<egui::Pos2>(key)) {
+            return p;
+        }
+        let main = ctx.input(|i| i.viewport().inner_rect).unwrap_or(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0)));
+        let p = match anchor {
+            Some(r) => main.min + egui::vec2(r.right() + 12.0, r.top().max(40.0)),
+            None => egui::pos2(main.right() - 400.0, main.top() + 64.0),
+        };
+        ctx.data_mut(|d| d.insert_temp(key, p));
+        p
+    }
+
+    /// Shows an editor in a window of its own, so the person can work in the
+    /// main window and come back to it; where the system can't open one it
+    /// sits inside the main window. Closing it or Esc cancels. While `focus`
+    /// is set the window asks the system for the keys, so typing goes in.
+    #[allow(clippy::too_many_arguments)]
+    fn edit_window(
+        &mut self,
+        ctx: &egui::Context,
+        name: &str,
+        title: &str,
+        at: egui::Pos2,
+        focus: bool,
+        offer: Offer,
+        changed: impl Fn(&App) -> bool,
+        mut form: impl FnMut(&mut App, &mut egui::Ui) -> bool,
+    ) -> Pressed {
+        let ask = asking_id(name);
+        let asking = ctx.data(|d| d.get_temp::<bool>(ask)).unwrap_or(false);
+        let choosing = offer.scope.is_some() && !asking;
+        let builder = egui::ViewportBuilder::default()
+            .with_title(title)
+            .with_app_id(crate::APP_ID)
+            .with_position(at)
+            .with_inner_size(EDITOR_SIZE)
+            .with_min_inner_size([380.0, 300.0])
+            .with_window_level(egui::WindowLevel::AlwaysOnTop);
+        let mut out = Pressed::default();
+        ctx.show_viewport_immediate(egui::ViewportId::from_hash_of(name), builder, |ui, class| {
+            if class == egui::ViewportClass::EmbeddedWindow {
+                self.own_windows = false;
+                ui.set_width(EDITOR_SIZE[0] - 28.0);
+                let save = form(self, ui);
+                ui.add_space(4.0);
+                out = editor_buttons(ui, offer, asking);
+                out.save |= save;
+                return;
+            }
+            self.own_windows = true;
+            let ctx = ui.ctx().clone();
+            if focus {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            // the buttons sit at the foot of the window; the fields scroll above them
+            let foot = egui::Panel::bottom(ids::editor_buttons())
+                .show_separator_line(false)
+                .frame(egui::Frame::new().fill(self.pal.bg).inner_margin(egui::Margin { left: 14, right: 14, top: 8, bottom: 14 }))
+                .show(ui, |ui| out = editor_buttons(ui, offer, asking));
+            let mut save = false;
+            let mut content = egui::Vec2::ZERO;
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(self.pal.bg).inner_margin(egui::Margin { left: 14, right: 14, top: 14, bottom: 0 })).show(ui, |ui| {
+                content = egui::ScrollArea::vertical()
+                    .auto_shrink([false; 2])
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        save = form(self, ui);
+                    })
+                    .content_size;
+            });
+            out.save |= save;
+            // a window just opened grows to show all its fields, the notes
+            // at the end too, within the screen; after that its size is the
+            // person's
+            // (egui forgets a closed window, so its passes count from 0 again;
+            // the system may not tell where a window is, as on Wayland, but
+            // its size is the size of what is drawn in it)
+            if ctx.cumulative_pass_nr() < 6 {
+                let want = egui::vec2(content.x + 28.0, content.y + 14.0 + foot.response.rect.height()).max(EDITOR_SIZE.into());
+                let screen = ctx.input(|i| i.viewport().monitor_size);
+                let want = screen.map_or(want, |s| want.min(s - egui::vec2(40.0, 80.0)));
+                let now = ctx.viewport_rect().size();
+                if want.x > now.x + 0.5 || want.y > now.y + 0.5 {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(want));
+                    if let Some(s) = screen {
+                        // kept on the screen, as far as the system lets it be moved
+                        let at = egui::pos2(at.x.min(s.x - want.x - 20.0).max(0.0), at.y.min(s.y - want.y - 60.0).max(0.0));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(at));
+                    }
+                }
+            }
+            let (close, esc) = ctx.input(|i| (i.viewport().close_requested(), i.key_pressed(egui::Key::Escape)));
+            if close {
+                // the window stays until the unsaved changes are asked about
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+            out.cancel |= close;
+            out.keep |= (asking || choosing) && esc;
+            out.cancel |= esc && !asking && !choosing;
+        });
+        // leaving with changes not saved asks first; while it asks, closing
+        // again only keeps the question up
+        if asking {
+            if out.discard {
+                out.cancel = true;
+            } else if out.cancel || out.keep {
+                out.cancel = false;
+                if out.keep {
+                    ctx.data_mut(|d| d.insert_temp(ask, false));
+                }
+            }
+        } else if out.cancel && changed(self) {
+            out.cancel = false;
+            ask_discard(ctx, name);
+        }
+        if out.save || out.cancel || out.delete {
+            ctx.data_mut(|d| d.remove_temp::<bool>(ask));
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests;

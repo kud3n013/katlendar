@@ -1,0 +1,190 @@
+//! The date and time pickers the editors and settings share.
+
+use super::*;
+
+/// Hours and minutes to drag, in 5-minute steps, kept between two bounds.
+pub(super) fn time_drag(ui: &mut egui::Ui, m: &mut i64, lo: i64, hi: i64, hour12: bool, muted: egui::Color32) {
+    let (mut h, mut mm) = (*m / 60, *m % 60);
+    ui.add(egui::DragValue::new(&mut h).range(0..=24).speed(0.1).custom_formatter(|v, _| {
+        let v = v as i64;
+        if hour12 {
+            format!("{}", if v % 12 == 0 { 12 } else { v % 12 })
+        } else {
+            format!("{v:02}")
+        }
+    }));
+    ui.label(":");
+    ui.add(egui::DragValue::new(&mut mm).range(0..=55).speed(0.2).custom_formatter(|v, _| format!("{:02}", v as i64 / 5 * 5)));
+    if hour12 {
+        ui.label(RichText::new(if h % 24 < 12 { "am" } else { "pm" }).color(muted));
+    }
+    *m = (h * 60 + mm / 5 * 5).clamp(lo, hi);
+}
+
+/// How a date picker looks: the week's first day and a few colours.
+#[derive(Clone, Copy)]
+pub(crate) struct PickLook {
+    pub first_day: u8,
+    pub text: egui::Color32,
+    pub muted: egui::Color32,
+    pub side: egui::Color32,
+    pub accent: egui::Color32,
+}
+
+impl App {
+    pub(crate) fn pick_look(&self) -> PickLook {
+        PickLook { first_day: self.data.prefs.first_day, text: self.pal.text, muted: self.pal.muted, side: self.pal.side, accent: self.pal.accent }
+    }
+}
+
+/// A calendar button that drops down a month to click a day in, the way
+/// calendar apps pick dates. `cur` is the day shown picked (and the month
+/// it opens on, else today's). Gives back the day clicked.
+pub(crate) fn date_pick(ui: &mut egui::Ui, salt: &str, cur: Option<NaiveDate>, look: PickLook) -> Option<NaiveDate> {
+    let b = ui.add(egui::Button::new(RichText::new(icons::CALENDAR).size(theme::size::BODY)).min_size(egui::vec2(24.0, 0.0))).on_hover_text(tr("Pick a date"));
+    date_popup(ui, &b, salt, cur, look)
+}
+
+/// The month that drops down under `b`, any button, when it is clicked.
+pub(crate) fn date_popup(ui: &mut egui::Ui, b: &egui::Response, salt: &str, cur: Option<NaiveDate>, look: PickLook) -> Option<NaiveDate> {
+    use chrono::Datelike;
+    let id = ids::date_pick(salt);
+    let today = Local::now().date_naive();
+    let open_on = cur.unwrap_or(today).with_day(1).unwrap_or(today);
+    // the month shown starts at the picked day's each time it opens
+    if b.clicked() {
+        ui.data_mut(|d| d.insert_temp(id, open_on));
+    }
+    let mut out = None;
+    egui::Popup::from_toggle_button_response(b).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        let first = ui.data(|d| d.get_temp::<NaiveDate>(id)).unwrap_or(open_on);
+        let back = (first.weekday().num_days_from_sunday() as i64 - look.first_day as i64).rem_euclid(7);
+        let start = first - Duration::days(back);
+        let mut step = 0;
+        ui.set_width(7.0 * 30.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(first.format("%B %Y").to_string()).font(theme::bold(theme::size::BODY)));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.add(egui::Button::new(RichText::new(icons::CHEVRON_RIGHT).size(theme::size::BODY)).frame(false)).on_hover_text(tr("Next month")).clicked() {
+                    step = 1;
+                }
+                if ui.add(egui::Button::new(RichText::new(icons::CHEVRON_LEFT).size(theme::size::BODY)).frame(false)).on_hover_text(tr("Previous month")).clicked() {
+                    step = -1;
+                }
+            });
+        });
+        egui::Grid::new(id.with("grid")).spacing([0.0, 0.0]).min_col_width(30.0).show(ui, |ui| {
+            for i in 0..7 {
+                let d = start + Duration::days(i);
+                ui.vertical_centered(|ui| ui.label(RichText::new(&d.format("%a").to_string()[..2]).size(theme::size::MICRO).color(look.muted)));
+            }
+            ui.end_row();
+            for i in 0..42 {
+                let d = start + Duration::days(i);
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(30.0, 26.0), egui::Sense::click());
+                let picked = Some(d) == cur;
+                if picked {
+                    ui.painter().circle_filled(r.center(), 11.0, look.accent);
+                } else if resp.hovered() {
+                    ui.painter().circle_filled(r.center(), 11.0, mix(look.side, look.text, 0.14));
+                }
+                if d == today && !picked {
+                    ui.painter().circle_stroke(r.center(), 11.0, Stroke::new(1.0, theme::DANGER));
+                }
+                let c = if picked { egui::Color32::WHITE } else if d.month() != first.month() { look.muted } else { look.text };
+                ui.painter().text(r.center(), Align2::CENTER_CENTER, d.day().to_string(), FontId::proportional(theme::size::SMALL), c);
+                if resp.clicked() {
+                    out = Some(d);
+                }
+                if i % 7 == 6 {
+                    ui.end_row();
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            if ui.small_button(tr("Today")).clicked() {
+                out = Some(today);
+            }
+        });
+        if step != 0 {
+            let m = chrono::Months::new(1);
+            let to = if step > 0 { first.checked_add_months(m) } else { first.checked_sub_months(m) }.unwrap_or(first);
+            ui.data_mut(|d| d.insert_temp(id, to));
+        }
+        if out.is_some() {
+            ui.close();
+        }
+    });
+    out
+}
+
+/// Minutes after midnight as the clock shows them, e.g. 13:30 or 1:30 PM.
+fn clock(m: i64, hour12: bool) -> String {
+    let (h, mm) = (m.rem_euclid(24 * 60) / 60, m % 60);
+    if hour12 {
+        format!("{}:{:02} {}", if h % 12 == 0 { 12 } else { h % 12 }, mm, if h < 12 { "AM" } else { "PM" })
+    } else {
+        format!("{h:02}:{mm:02}")
+    }
+}
+
+/// A clock button that drops down a list of times every quarter hour,
+/// from `lo` to `hi` minutes after midnight (`hi` past a day wraps), the
+/// way calendar apps pick times. With `from` (an end time) each row also
+/// says how long that makes it. Gives back the minutes picked.
+pub(crate) fn time_pick(ui: &mut egui::Ui, salt: &str, cur: i64, lo: i64, hi: i64, from: Option<i64>, hour12: bool) -> Option<i64> {
+    let b = ui.add(egui::Button::new(RichText::new(icons::CLOCK).size(theme::size::BODY)).min_size(egui::vec2(24.0, 0.0))).on_hover_text(tr("Pick a time"));
+    let id = ids::time_pick(salt);
+    if b.clicked() {
+        ui.data_mut(|d| d.insert_temp(id, true));
+    }
+    // an end past midnight sits a day on in the list
+    let cur = if cur < lo { cur + 24 * 60 } else { cur };
+    let mut out = None;
+    egui::Popup::from_toggle_button_response(&b).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        let jump = ui.data_mut(|d| d.remove_temp::<bool>(id)).unwrap_or(false);
+        egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+            ui.set_min_width(if from.is_some() { 150.0 } else { 100.0 });
+            // a start on the quarter hour, an end a quarter after its start
+            let first = if from.is_some() { lo } else { (lo + 14) / 15 * 15 };
+            let mut m = first;
+            while m <= hi {
+                let mut text = clock(m, hour12);
+                if let Some(f) = from {
+                    let len = m - f;
+                    let dur = if len < 60 {
+                        trf("{} min", &[&len])
+                    } else if len % 60 == 0 {
+                        trf("{} h", &[&(len / 60)])
+                    } else {
+                        trf("{} h {} min", &[&(len / 60), &(len % 60)])
+                    };
+                    text = format!("{text}  ({dur})");
+                }
+                let on = m == cur;
+                let r = ui.selectable_label(on, text);
+                // opens on the time picked, or the nearest quarter to it
+                if jump && (on || (m <= cur && cur < m + 15)) {
+                    r.scroll_to_me(Some(Align::Center));
+                }
+                if r.clicked() {
+                    out = Some(m);
+                }
+                m += 15;
+            }
+        });
+        if out.is_some() {
+            ui.close();
+        }
+    });
+    out
+}
+
+/// A YYYY-MM-DD box with the date picker beside it.
+pub(crate) fn date_field(ui: &mut egui::Ui, salt: &str, text: &mut String, width: f32, look: PickLook) {
+    ui.add(egui::TextEdit::singleline(text).hint_text("YYYY-MM-DD").desired_width(width));
+    let cur = NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").ok();
+    if let Some(d) = date_pick(ui, salt, cur, look) {
+        *text = d.to_string();
+    }
+}
