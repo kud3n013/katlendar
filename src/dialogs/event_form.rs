@@ -70,8 +70,8 @@ impl App {
         let open = self.data.open_in_of(ed.ev.calendar);
         let provider = self.data.map_provider_of(ed.ev.calendar);
         if let Some(why) = locked {
-            ui.label(RichText::new(why).size(theme::size::TINY).color(muted));
-            ui.add_space(2.0);
+            ui.label(RichText::new(why).size(theme::size::SMALL).color(muted));
+            ui.add_space(theme::space::HAIR);
         }
         let mut save = false;
         // a read-only event's name can't take the cursor: its side notes do
@@ -148,7 +148,7 @@ impl App {
                                 ui.label(RichText::new(format!("{h12}:{:02} {ap}", *m)).color(muted));
                             }
                             if let Some(a) = after {
-                                ui.label(RichText::new(a).color(muted).size(theme::size::TINY));
+                                ui.label(RichText::new(a).color(muted).size(theme::size::SMALL));
                             }
                         });
                         ch
@@ -215,9 +215,9 @@ impl App {
         });
         // a task's block shows the whole task, as its own editor does
         if let Some(t) = ed.task.as_mut() {
-            ui.add_space(6.0);
+            ui.add_space(theme::space::SNUG);
             ui.separator();
-            ui.add_space(2.0);
+            ui.add_space(theme::space::HAIR);
             self.task_fields(ui, t);
         }
         });
@@ -231,7 +231,7 @@ impl App {
         // the map of an event that can't be changed can still be moved
         if locked.is_some() && !is_task {
             if let Some(spot) = ed.ev.place.as_ref().and_then(|p| p.geo) {
-                ui.add_space(4.0);
+                ui.add_space(theme::space::TIGHT);
                 place_map(ui, "event", spot, provider);
             }
         }
@@ -248,13 +248,13 @@ impl App {
             ed.ev.notes = notes;
         } else if !ed.ev.notes.trim().is_empty() {
             // its own notes, to read and copy from
-            ui.add_space(4.0);
+            ui.add_space(theme::space::TIGHT);
             let mut notes = ed.ev.notes.as_str();
             ui.add(egui::TextEdit::multiline(&mut notes).desired_rows(2).desired_width(f32::INFINITY));
         }
         if locked.is_some() || !ed.ev.side_notes.is_empty() {
-            ui.add_space(6.0);
-            ui.label(RichText::new(tr("Side notes · kept in this app only")).size(theme::size::TINY).color(muted));
+            ui.add_space(theme::space::SNUG);
+            ui.label(RichText::new(tr("Side notes · kept in this app only")).size(theme::size::SMALL).color(muted));
             save |= editor_notes(ui, &mut ed.ev.side_notes, tr("Your own notes on this event"), &mut to_notes);
         }
         ed.focus = to_title || to_notes;
@@ -300,7 +300,7 @@ impl App {
                     }
                 };
             }
-            let small = |t: String| RichText::new(t).size(theme::size::TINY).color(muted);
+            let small = |t: String| RichText::new(t).size(theme::size::SMALL).color(muted);
             match (mode, ev.buffer.as_mut()) {
                 (Mode::Own, Some(b)) => {
                     ui.label(small(tr("before").into()));

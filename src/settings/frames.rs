@@ -20,7 +20,7 @@ impl App {
                 )
                 .wrap(),
             );
-            ui.add_space(10.0);
+            ui.add_space(theme::space::INSET);
         }
         let p = &mut self.data.prefs;
         let yes_no = [(true, tr("Yes").to_string()), (false, tr("No").to_string())];
@@ -65,7 +65,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new(tr("Frames")).font(theme::bold(20.0)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let b = egui::Button::new(RichText::new("+ New frame").size(theme::size::UI).color(Color32::WHITE)).fill(self.pal.accent).corner_radius(theme::RADIUS);
+                let b = egui::Button::new(RichText::new("+ New frame").size(theme::size::UI).color(Color32::WHITE)).fill(self.pal.accent).corner_radius(theme::radius::CONTROL);
                 if ui.add(b).clicked() {
                     let cal = self.data.first_own_calendar();
                     self.open_new_frame(App::now().date(), 9 * 60, 11 * 60, cal, String::new());
@@ -73,7 +73,7 @@ impl App {
                 }
             });
         });
-        ui.add_space(6.0);
+        ui.add_space(theme::space::SNUG);
         if self.data.frames.is_empty() {
             ui.add(
                 egui::Label::new(
@@ -106,19 +106,19 @@ impl App {
             // the buttons first, so the text is cut short rather than run under them
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 56.0), Layout::right_to_left(Align::Center), |ui| {
                 switch(ui, &mut f.enabled, accent).on_hover_text(if f.enabled { tr("On: the planner uses it") } else { tr("Off: the planner skips it") });
-                let b = egui::Button::new(RichText::new(format!("{} Edit", icons::PEN)).size(theme::size::BODY)).fill(mix(side, text, 0.07)).corner_radius(theme::BUTTON_RADIUS);
+                let b = egui::Button::new(RichText::new(format!("{} Edit", icons::PEN)).size(theme::size::BODY)).fill(mix(side, text, 0.07)).corner_radius(theme::radius::CONTROL);
                 if ui.add(b).clicked() {
                     edit = Some(id);
                 }
-                ui.add_space(6.0);
+                ui.add_space(theme::space::SNUG);
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
                     ui.painter().circle_filled(r.center(), 8.0, if f.enabled { color } else { mix(side, color, 0.35) });
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         let c = if f.enabled { text } else { muted };
-                        ui.add(egui::Label::new(RichText::new(&name).size(theme::size::LARGE).color(c)).truncate());
-                        ui.add(egui::Label::new(RichText::new(trf("{}  ·  {}", &[&when, &what])).size(theme::size::CAPTION).color(muted)).truncate());
+                        ui.add(egui::Label::new(RichText::new(&name).size(theme::size::UI).color(c)).truncate());
+                        ui.add(egui::Label::new(RichText::new(trf("{}  ·  {}", &[&when, &what])).size(theme::size::LABEL).color(muted)).truncate());
                     });
                 });
             });

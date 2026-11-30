@@ -9,7 +9,7 @@ impl App {
         if !finding(ui) {
             let note = tr("Searching for a place sends what you type, and the part of the world the map shows, to Photon (komoot's, unless you set your own) or to Google. A map under a place is fetched from OpenStreetMap or Google when it is shown. Spots found with Google stay on this computer for 30 days and are never sent to your calendar servers.");
             ui.add(egui::Label::new(RichText::new(note).size(theme::size::UI).color(muted)).wrap());
-            ui.add_space(10.0);
+            ui.add_space(theme::space::INSET);
         }
         let p = &mut self.data.prefs;
         row(ui, tr("Open places in"), tr("The map the button beside a place opens it on: Google Maps, Apple Maps, OpenStreetMap or the map app. Also for directions."), |ui| {
@@ -35,7 +35,7 @@ impl App {
             }
         });
         if !finding(ui) && !p.photon_server.trim().is_empty() && crate::maps::osm::server_of(&p.photon_server).is_none() {
-            ui.label(RichText::new(tr("That isn't a web address, so komoot's server is used.")).size(theme::size::CAPTION).color(theme::DANGER));
+            ui.label(RichText::new(tr("That isn't a web address, so komoot's server is used.")).size(theme::size::LABEL).color(theme::danger(ui.visuals().dark_mode)));
         }
     }
 
@@ -53,7 +53,7 @@ impl App {
         }
         heading(ui, title);
         ui.add(egui::Label::new(RichText::new(what).size(theme::size::UI).color(muted)).wrap());
-        ui.add_space(6.0);
+        ui.add_space(theme::space::SNUG);
         let follow = tr("As above").to_string();
         let providers = [(None, follow.clone()), (Some(MapProvider::OpenStreetMap), MapProvider::OpenStreetMap.name().to_string()), (Some(MapProvider::Google), MapProvider::Google.name().to_string())];
         let opens: Vec<(Option<OpenIn>, String)> = std::iter::once((None, follow)).chain(OpenIn::all().into_iter().map(|o| (Some(o), o.name().to_string()))).collect();

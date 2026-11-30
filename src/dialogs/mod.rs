@@ -133,7 +133,7 @@ fn editor_title(ui: &mut egui::Ui, text: &mut String, hint: &str, focus: &mut bo
     let r = ui.add(
         egui::TextEdit::singleline(text)
             .hint_text(hint)
-            .font(FontId::proportional(theme::size::HEADING))
+            .font(FontId::proportional(theme::size::TITLE))
             .desired_width(f32::INFINITY),
     );
     grab_focus(ui, &r, text.chars().count(), focus);
@@ -204,7 +204,7 @@ fn block_kinds_info(ui: &mut egui::Ui) {
 
 /// The editor's notes, at the end of its fields; Ctrl+Enter saves.
 fn editor_notes(ui: &mut egui::Ui, notes: &mut String, hint: &str, focus: &mut bool) -> bool {
-    ui.add_space(4.0);
+    ui.add_space(theme::space::TIGHT);
     let r = ui.add(egui::TextEdit::multiline(notes).hint_text(hint).desired_rows(3).desired_width(f32::INFINITY));
     grab_focus(ui, &r, notes.chars().count(), focus);
     ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter))
@@ -343,7 +343,7 @@ pub(crate) fn swatches(ui: &mut egui::Ui, base: [u8; 3], base_tip: &str, color: 
         if swatch(ui, base, color.is_none(), base_tip) {
             *color = None;
         }
-        ui.add_space(6.0);
+        ui.add_space(theme::space::SNUG);
         for (col, cname) in EVENT_COLORS.iter() {
             if swatch(ui, *col, *color == Some(*col), tr(cname)) {
                 *color = Some(*col);
@@ -580,7 +580,7 @@ impl App {
                 self.own_windows = false;
                 ui.set_width(EDITOR_SIZE[0] - 28.0);
                 let save = form(self, ui);
-                ui.add_space(4.0);
+                ui.add_space(theme::space::TIGHT);
                 out = editor_buttons(ui, offer, asking);
                 out.save |= save;
                 return;

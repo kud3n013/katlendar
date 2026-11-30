@@ -54,10 +54,10 @@ impl App {
             if self.drag_task.is_none() && ui.rect_contains_pointer(menu.rect) {
                 hot = Some((Shelf::Nav, menu.rect));
             }
-            ui.add_space(6.0);
+            ui.add_space(theme::space::SNUG);
             let (r, _) = ui.allocate_exact_size(vec2(20.0, 1.0), Sense::hover());
             ui.painter().rect_filled(r, 0.0, border);
-            ui.add_space(6.0);
+            ui.add_space(theme::space::SNUG);
             egui::ScrollArea::vertical()
                 .id_salt("rail")
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
@@ -68,10 +68,10 @@ impl App {
                         for (shelf, glyph, color) in shelves {
                             let due = matches!(shelf, Shelf::Due(_));
                             if pinned && !due {
-                                ui.add_space(2.0);
+                                ui.add_space(theme::space::HAIR);
                                 let (r, _) = ui.allocate_exact_size(vec2(20.0, 1.0), Sense::hover());
                                 ui.painter().rect_filled(r, 0.0, border);
-                                ui.add_space(2.0);
+                                ui.add_space(theme::space::HAIR);
                             }
                             pinned = due;
                             if let Some(r) = self.rail_icon(ui, ctx, *shelf, glyph, *color) {
@@ -163,17 +163,17 @@ impl App {
         let glow = ctx.animate_bool_with_time(ids::rail_icon(shelf), over || open, motion::HOVER.secs());
         let p = ui.painter();
         let soft = mix(color, text, 0.25);
-        fill_squircle(p, r, theme::RADIUS, mix(side, soft, 0.04 + 0.12 * glow));
+        fill_squircle(p, r, theme::radius::BLOCK, mix(side, soft, 0.04 + 0.12 * glow));
         if glyph.is_empty() {
-            p.circle_stroke(r.center(), 5.5, Stroke::new(2.0, color));
+            p.circle_stroke(r.center(), 5.5, Stroke::new(theme::stroke::FOCUS, color));
         } else {
-            p.text(r.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(theme::size::LARGE), color);
+            p.text(r.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(theme::size::UI), color);
         }
         let Shelf::List(lid) = shelf else { return over.then_some(r) };
         let drop = self.drag_task.filter(|t| self.data.task(*t).is_some_and(|t| t.list != lid && !t.done));
         let drop = drop.filter(|_| lid == 0 || self.data.lists.iter().any(|x| x.id == lid && !x.read_only));
         if let Some(tid) = drop.filter(|_| over) {
-            crate::stroke_squircle(p, r, theme::RADIUS, Stroke::new(1.5, color));
+            crate::stroke_squircle(p, r, theme::radius::BLOCK, Stroke::new(1.5, color));
             if ctx.input(|i| i.pointer.any_released()) {
                 let name = self.data.list_title(lid);
                 self.move_to_list(tid, lid);
@@ -233,7 +233,7 @@ impl App {
                     ui.set_width(FLYER_W);
                     ui.spacing_mut().scroll = egui::style::ScrollStyle { bar_inner_margin: 9.0, ..egui::style::ScrollStyle::solid() };
                     egui::ScrollArea::vertical().id_salt("flyer").max_height(max_h).min_scrolled_height(max_h).show(ui, |ui| {
-                        ui.add_space(6.0);
+                        ui.add_space(theme::space::SNUG);
                         match shelf {
                             Shelf::List(lid) => self.flyer_list(ui, ctx, lid),
                             Shelf::Due(key) => {
@@ -291,7 +291,7 @@ impl App {
         self.collapsed.remove(&key);
         if items.is_empty() {
             ui.label(RichText::new(tr("No open tasks")).size(theme::size::SMALL).color(self.pal.muted));
-            ui.add_space(8.0);
+            ui.add_space(theme::space::ITEM);
         }
     }
 
