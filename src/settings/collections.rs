@@ -25,7 +25,7 @@ impl App {
             return;
         }
         let ctx = ui.ctx().clone();
-        let (muted, border, side, text) = (self.pal.muted, self.pal.border, self.pal.side, self.pal.text);
+        let (muted, side, text) = (self.pal.muted, self.pal.side, self.pal.text);
         self.collection_top(
             ui,
             tr("Active calendars"),
@@ -66,8 +66,10 @@ impl App {
             let cid = c.id;
             let events = trn(counts[i], "1 event", "{} events", &[&counts[i]]);
             let what = if synced && c.read_only { tr("from an account, read-only").to_string() } else if synced { trf("from an account, {}", &[&events]) } else if subscribed { tr("subscribed, read-only").to_string() } else { events };
-            // the buttons first; the name takes what is left
-            ui.allocate_ui_with_layout(vec2(ui.available_width(), 52.0), Layout::right_to_left(Align::Center), |ui| {
+            // the buttons first; the name takes what is left. They show on
+            // hover, keeping their room so nothing moves
+            let hover = self.confirm_remove == Some(cid) || ui.rect_contains_pointer(egui::Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), ROW_H)));
+            ui.allocate_ui_with_layout(vec2(ui.available_width(), ROW_H), Layout::right_to_left(Align::Center), |ui| {
                 {
                     if self.confirm_remove == Some(cid) {
                         if ui.add(controls::compact(ui, Btn::Secondary, tr("Cancel"))).clicked() {
@@ -81,7 +83,7 @@ impl App {
                         // an account's calendar goes when the account is signed out
                         let last_own = (!subscribed && own_count <= 1) || synced;
                         let b = controls::compact(ui, Btn::Danger, if subscribed { tr("Unsubscribe") } else { tr("Remove") });
-                        let resp = ui.add_enabled(!last_own, b);
+                        let resp = ui.add_visible(hover, |ui: &mut egui::Ui| ui.add_enabled(!last_own, b));
                         if synced {
                             resp.on_disabled_hover_text(tr("Untick it under Integrations to stop syncing it, or sign out of its account there"));
                         } else if last_own {
@@ -122,8 +124,6 @@ impl App {
                     );
                 });
             });
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-            ui.painter().rect_filled(r, 0.0, border);
         }
         if let Some(a) = ask {
             self.confirm_remove = a;
@@ -145,7 +145,7 @@ impl App {
             page_result(ui, Page::Lists, tr("Manage task lists"), tr("Rename task lists, change their colour and icon, add or remove them"), &words);
             return;
         }
-        let (muted, border, side, text) = (self.pal.muted, self.pal.border, self.pal.side, self.pal.text);
+        let (muted, side, text) = (self.pal.muted, self.pal.side, self.pal.text);
         self.collection_top(
             ui,
             tr("Task lists"),
@@ -178,12 +178,13 @@ impl App {
             let open = trn(count, "1 open task", "{} open tasks", &[&count]);
             let what = if synced { trf("from an account, {}", &[&open]) } else { open };
             // the button first; the name takes what is left
-            ui.allocate_ui_with_layout(vec2(ui.available_width(), 52.0), Layout::right_to_left(Align::Center), |ui| {
+            let hover = ui.rect_contains_pointer(egui::Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), ROW_H)));
+            ui.allocate_ui_with_layout(vec2(ui.available_width(), ROW_H), Layout::right_to_left(Align::Center), |ui| {
                 if lid == 0 {
                     ui.label(RichText::new(tr("always there")).size(theme::size::LABEL).color(muted));
                 } else {
                     let b = controls::compact(ui, Btn::Danger, tr("Remove"));
-                    let resp = ui.add_enabled(!synced, b).on_hover_text(self.data.removed_tasks_go(lid));
+                    let resp = ui.add_visible(hover, |ui: &mut egui::Ui| ui.add_enabled(!synced, b)).on_hover_text(self.data.removed_tasks_go(lid));
                     if resp.on_disabled_hover_text(tr("Untick it under Integrations to stop syncing it, or sign out of its account there")).clicked() {
                         remove = Some(lid);
                     }
@@ -216,8 +217,6 @@ impl App {
                 }
                 });
             });
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-            ui.painter().rect_filled(r, 0.0, border);
         }
         if let Some(id) = remove {
             let _ = self.act(Command::RemoveList { id });
