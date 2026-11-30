@@ -22,7 +22,7 @@ impl App {
         // a language with longer names for the fields widens the window by
         // as much, so the fields keep the room they have in English
         let names = ["Calendar", "Colour", "Time", "Repeat", "Every", "On", "Ends", "List", "Tags", "Due", "Priority", "Location", "Notes"];
-        let w = 380.0 + label_growth(ctx, &names);
+        let w = POPUP_W + label_growth(ctx, &names);
         let pos = place_beside(ctx, ids::create_popup(), c.anchor_rect, egui::vec2(w + 20.0, 400.0));
         let cal_color = self.data.calendar_color(c.ev.calendar);
         let today = Local::now().date_naive();
@@ -35,8 +35,9 @@ impl App {
                 ui.set_width(w);
                 // what the block becomes: a task session, a plain event or a frame
                 ui.horizontal(|ui| {
-                    for (kind, label) in [(CreateKind::Task, tr("Task")), (CreateKind::Event, tr("Event")), (CreateKind::Frame, tr("Frame"))] {
-                        let r = ui.selectable_label(c.kind == kind, RichText::new(label).size(theme::size::LABEL));
+                    let kinds = [CreateKind::Task, CreateKind::Event, CreateKind::Frame];
+                    let at = kinds.iter().position(|k| *k == c.kind).unwrap_or(0);
+                    for (kind, r) in kinds.into_iter().zip(crate::controls::segmented(ui, at, &[tr("Task"), tr("Event"), tr("Frame")])) {
                         let r = if kind == CreateKind::Frame { r.on_hover_text(tr("Reserve this time every week for a kind of work")) } else { r };
                         if r.clicked() {
                             c.kind = kind;
@@ -69,7 +70,7 @@ impl App {
                 let mut morph = morph_begin(outer_ui, c.kind as u8);
                 let ui = &mut morph;
                 ui.add_space(theme::space::TIGHT);
-                let label = |ui: &mut egui::Ui, t: &str| ui.label(RichText::new(t).color(muted));
+                let label = |ui: &mut egui::Ui, t: &str| editor_label(ui, t, muted);
                 egui::Grid::new("creategrid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
                     // a task leads with its list, where an event has its calendar,
                     // and takes its colour from it, as in the task editor
