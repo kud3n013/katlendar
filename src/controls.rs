@@ -89,6 +89,39 @@ fn make(ui: &egui::Ui, kind: Btn, text: String, size: f32, height: f32) -> egui:
     b.min_size(egui::vec2(0.0, height)).corner_radius(theme::radius::CONTROL)
 }
 
+/// Tabs that pick one of a few kinds (Task / Event / Frame): one `fill`
+/// track `HEIGHT` tall, the picked tab raised on the window's `bg` with a
+/// hairline edge. Returns each tab's response, in order.
+pub fn segmented(ui: &mut egui::Ui, selected: usize, labels: &[&str]) -> Vec<egui::Response> {
+    let v = ui.visuals().clone();
+    let font = egui::FontId::proportional(theme::size::LABEL);
+    let pad = theme::space::HAIR;
+    let galleys: Vec<_> = labels.iter().map(|l| ui.painter().layout_no_wrap(l.to_string(), font.clone(), v.text_color())).collect();
+    let tab_w: Vec<f32> = galleys.iter().map(|g| g.size().x + 2.0 * theme::space::INSET).collect();
+    let size = egui::vec2(tab_w.iter().sum::<f32>() + 2.0 * pad, HEIGHT);
+    let (track, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(track, theme::radius::CONTROL, v.widgets.inactive.weak_bg_fill);
+    let mut x = track.left() + pad;
+    let mut out = vec![];
+    for (i, (g, w)) in galleys.into_iter().zip(tab_w).enumerate() {
+        let r = egui::Rect::from_min_size(egui::pos2(x, track.top() + pad), egui::vec2(w, HEIGHT - 2.0 * pad));
+        x += w;
+        let resp = ui.interact(r, ui.scope_id().with(("segmented", i)), egui::Sense::click());
+        let on = i == selected;
+        if on {
+            p.rect_filled(r, theme::radius::CONTROL - pad, v.window_fill);
+            p.rect_stroke(r, theme::radius::CONTROL - pad, v.widgets.noninteractive.bg_stroke, egui::StrokeKind::Inside);
+        } else if resp.hovered() {
+            p.rect_filled(r, theme::radius::CONTROL - pad, v.widgets.hovered.weak_bg_fill);
+        }
+        let ink = if on { v.strong_text_color() } else { v.weak_text_color() };
+        p.galley(r.center() - g.size() / 2.0, g, ink);
+        out.push(resp);
+    }
+    out
+}
+
 /// The row of buttons at the foot of a dialog, in the order
 /// [danger …] … [secondary …] [primary]. `left` holds the destructive ones,
 /// `right` the rest from right to left (the primary first).

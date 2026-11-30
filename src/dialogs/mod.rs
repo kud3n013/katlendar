@@ -107,8 +107,12 @@ pub(crate) fn pick_row(ui: &mut egui::Ui, on: bool, text: &str, col: egui::Color
 /// The event and task editor windows share one size and one layout, so an
 /// event, a task's session and a task look alike wherever they are opened.
 const EDITOR_SIZE: [f32; 2] = [420.0, 540.0];
-/// Width of the label column in an editor's field grid.
+/// Width of the label column in an editor's field grid, shared by the
+/// event and task editors, the new block window and the frame editor.
 const EDITOR_LABEL_W: f32 = 96.0;
+/// Width of the new block window and the frame editor: room for the label
+/// column and a from–to time row.
+const POPUP_W: f32 = 420.0;
 
 /// Puts the typing cursor in the field `r`, after its last letter, when
 /// `pending` is set. It stays set until the field has the cursor, since a
@@ -176,7 +180,7 @@ pub(crate) fn buffer_len(m: i64) -> String {
 fn editor_label(ui: &mut egui::Ui, text: &str, muted: egui::Color32) -> egui::Response {
     ui.allocate_ui_with_layout(egui::vec2(EDITOR_LABEL_W, 20.0), egui::Layout::left_to_right(Align::Center), |ui| {
         ui.set_min_width(EDITOR_LABEL_W);
-        ui.label(RichText::new(text).color(muted))
+        ui.label(RichText::new(text).size(theme::size::LABEL).color(muted))
     })
     .inner
 }
@@ -186,7 +190,7 @@ fn editor_label_info(ui: &mut egui::Ui, text: &str, muted: egui::Color32, tip: &
     ui.allocate_ui_with_layout(egui::vec2(EDITOR_LABEL_W, 20.0), egui::Layout::left_to_right(Align::Center), |ui| {
         ui.set_min_width(EDITOR_LABEL_W);
         ui.spacing_mut().item_spacing.x = 4.0;
-        ui.label(RichText::new(text).color(muted));
+        ui.label(RichText::new(text).size(theme::size::LABEL).color(muted));
         crate::guide::info_sized(ui, tip, page, topic, theme::size::SMALL);
     });
 }

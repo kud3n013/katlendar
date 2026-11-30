@@ -81,17 +81,19 @@ impl App {
         let win_id = if ed.from_block.is_some() { ids::create_popup() } else { ids::frame_editor() };
         let win = egui::Window::new(tr("New frame")).id(win_id).collapsible(false).resizable(false);
         let win = match &ed.from_block {
-            Some((_, r)) => win.title_bar(false).fixed_pos(place_beside(ctx, win_id, *r, egui::vec2(400.0, 400.0))),
+            Some((_, r)) => win.title_bar(false).fixed_pos(place_beside(ctx, win_id, *r, egui::vec2(POPUP_W + 20.0, 400.0))),
             None => win.anchor(Align2::CENTER_CENTER, [0.0, -30.0]),
         };
         let at = |m: i64| chrono::NaiveTime::from_num_seconds_from_midnight_opt((m.clamp(0, 24 * 60 - 1) * 60) as u32, 0).unwrap_or_default();
         let hours = format!("{} – {}", self.data.prefs.fmt_time(at(ed.frame.start_min)), self.data.prefs.fmt_time(at(ed.frame.end_min)));
         win.show(ctx, |ui| {
-            ui.set_width(380.0);
+            ui.set_width(POPUP_W);
             if ed.from_block.is_some() {
                 ui.horizontal(|ui| {
-                    for (kind, label) in [(CreateKind::Task, tr("Task")), (CreateKind::Event, tr("Event")), (CreateKind::Frame, tr("Frame"))] {
-                        if ui.selectable_label(kind == CreateKind::Frame, RichText::new(label).size(theme::size::LABEL)).clicked() && kind != CreateKind::Frame {
+                    let kinds = [CreateKind::Task, CreateKind::Event, CreateKind::Frame];
+                    for (kind, r) in kinds.into_iter().zip(crate::controls::segmented(ui, 2, &[tr("Task"), tr("Event"), tr("Frame")])) {
+                        let r = if kind == CreateKind::Frame { r.on_hover_text(tr("Reserve this time every week for a kind of work")) } else { r };
+                        if r.clicked() && kind != CreateKind::Frame {
                             *back = Some(kind);
                         }
                     }
@@ -134,7 +136,7 @@ impl App {
         let save = editor_title(ui, &mut ed.frame.name, tr("Frame name, e.g. Deep work"), &mut ed.focus);
         ui.add_space(theme::space::TIGHT);
                 let label = |ui: &mut egui::Ui, t: &str| {
-                    ui.label(RichText::new(t).color(muted));
+                    editor_label(ui, t, muted);
                 };
                 egui::Grid::new("framegrid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
                     label(ui, tr("Calendar"));
