@@ -23,6 +23,8 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 semver = "1"
 rand = "0.8"
 epaint = { version = "=0.37.0", features = ["color_fonts"] }
+# "experimental" opens egui's style hooks: a focused field's ring is drawn in the accent
+egui = { version = "=0.37.0", default-features = false, features = ["experimental"] }
 fontique = "0.11"
 
 [target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]

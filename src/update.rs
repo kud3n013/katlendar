@@ -240,20 +240,26 @@ impl App {
             Check::Found(r) => (trf("Version {} is available.", &[&r.version]), Some(r.url.clone())),
             Check::Failed(e) => (trf("Could not check for updates ({}).", &[e]), None),
         };
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(text).size(theme::size::UI).color(muted));
+        // a row like a settings row: what is known on the left, the buttons
+        // right-aligned, the primary one rightmost
+        let h = crate::controls::HEIGHT + theme::space::ITEM;
+        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), h), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            use crate::controls::{button, Btn};
             if let Some(url) = link {
-                if ui.add(crate::controls::button(ui, crate::controls::Btn::Primary, tr("Download"))).clicked() {
+                if ui.add(button(ui, Btn::Primary, tr("Download"))).clicked() {
                     crate::platform::open_url(&url);
                 }
             }
             let running = self.update == Check::Running;
-            if ui.add_enabled(!running, crate::controls::button(ui, crate::controls::Btn::Secondary, tr("Check now"))).clicked() {
+            if ui.add_enabled(!running, button(ui, Btn::Secondary, tr("Check now"))).clicked() {
                 self.check_for_update(ui.ctx());
             }
-            if ui.add(crate::controls::button(ui, crate::controls::Btn::Secondary, tr("All releases"))).clicked() {
+            if ui.add(button(ui, Btn::Secondary, tr("All releases"))).clicked() {
                 crate::platform::open_url(RELEASES_PAGE);
             }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(RichText::new(text).size(theme::size::UI).color(muted)).truncate());
+            });
         });
     }
 }

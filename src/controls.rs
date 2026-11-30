@@ -10,6 +10,10 @@
 
 use crate::theme;
 use eframe::egui::{self, Color32, Id, RichText, Stroke};
+use egui::class::HasClasses as _;
+use egui::theme::{DefaultStyle, StyleProvider};
+use egui::widget_style::{StyleArgs, TextEditStyle, WidgetState};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Btn {
@@ -31,6 +35,32 @@ fn accent_id() -> Id {
 /// primary button can be drawn without the palette at hand.
 pub fn set_accent(ctx: &egui::Context, accent: Color32) {
     ctx.data_mut(|d| d.insert_temp(accent_id(), accent));
+    FOCUS_ACCENT.store(u32::from_be_bytes(accent.to_array()), Ordering::Relaxed);
+    let first = ctx.data_mut(|d| !std::mem::replace(d.get_temp_mut_or_default::<bool>(Id::unique("katlendar-focus-ring")), true));
+    if first {
+        ctx.replace_widget_theme::<TextEditStyle>(FocusRing);
+    }
+}
+
+/// The accent a focused field's ring is drawn in, kept where egui's style
+/// hook can read it without the context.
+static FOCUS_ACCENT: AtomicU32 = AtomicU32::new(0);
+
+/// A focused field gets a 2 px accent ring (docs/design.md › Fields). egui
+/// draws it in the selection colour, which is also the text on a selected
+/// item's accent fill, so it would be white; this hook draws it in the accent.
+struct FocusRing;
+
+impl StyleProvider<TextEditStyle> for FocusRing {
+    fn style(&mut self, args: &StyleArgs<'_>) -> TextEditStyle {
+        let mut s: TextEditStyle = StyleProvider::<TextEditStyle>::style(&mut DefaultStyle, args);
+        if args.state == WidgetState::Active && !args.classes.has_class(&egui::TextEdit::CLASS_READ_ONLY) {
+            let [r, g, b, a] = FOCUS_ACCENT.load(Ordering::Relaxed).to_be_bytes();
+            let accent = if a == 0 { theme::ACCENT } else { Color32::from_rgba_premultiplied(r, g, b, a) };
+            s.atom_layout.frame = s.atom_layout.frame.apply_stroke_and_expansion_without_layout_shift(Stroke::new(theme::stroke::FOCUS, accent), 0.0);
+        }
+        s
+    }
 }
 
 fn accent(ui: &egui::Ui) -> Color32 {
