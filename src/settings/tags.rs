@@ -13,9 +13,7 @@ impl App {
         }
         let ctx = ui.ctx().clone();
         let (muted, border, side, text) = (self.pal.muted, self.pal.border, self.pal.side, self.pal.text);
-        heading(ui, tr("Tags"));
-        ui.add(egui::Label::new(RichText::new(tr("Rename a tag by editing its name, or click its dot to change its colour. Tick several to rename, merge or remove them together; tasks, frames and the planner follow.")).size(theme::size::UI).color(muted)).wrap());
-        ui.add_space(theme::space::INSET);
+        page_top(ui, tr("Tags"), tr("Rename a tag by editing its name, or click its dot to change its colour. Tick several to rename, merge or remove them together; tasks, frames and the planner follow."));
         if tags.is_empty() {
             ui.label(RichText::new(tr("No tags yet. Type #tag in a task's title or add tags in a task's details.")).size(theme::size::UI).color(muted));
             return;

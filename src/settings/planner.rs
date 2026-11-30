@@ -4,28 +4,11 @@ use super::*;
 
 impl App {
     pub(super) fn page_planner(&mut self, ui: &mut egui::Ui) {
-        let muted = self.pal.muted;
-        heading(ui, tr("Planner"));
-        let searching = finding(ui);
-        if !searching {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(
-                        "\"Plan my tasks\" fits open tasks into your frames: blocks of time set aside for certain kinds of work. \
-                         Frames come first (see Frames); otherwise it uses free time on working days, 08:00 to 18:00.",
-                    )
-                    .size(theme::size::UI)
-                    .color(muted),
-                )
-                .wrap(),
-            );
-            ui.add_space(theme::space::INSET);
-        }
+        let accent = self.pal.accent;
+        page_top(ui, tr("Planner"), tr("\u{201c}Plan my tasks\u{201d} fits open tasks into your frames: blocks of time set aside for certain kinds of work. Frames come first (see Frames); otherwise it uses free time on working days, 08:00 to 18:00."));
         let p = &mut self.data.prefs;
-        let yes_no = [(true, tr("Yes").to_string()), (false, tr("No").to_string())];
-        row(ui, tr("Split long tasks"), tr("Tasks of two hours or more may be cut into several sessions."), |ui| combo(ui, "sp", &mut p.split_long_tasks, &yes_no));
-        row(ui, tr("Schedule tasks with no due date"), "", |ui| combo(ui, "pn", &mut p.plan_without_due, &yes_no));
-        divider(ui, self.pal.border);
+        row(ui, tr("Split long tasks"), tr("Tasks of two hours or more may be cut into several sessions."), |ui| { switch(ui, &mut p.split_long_tasks, accent); });
+        row(ui, tr("Schedule tasks with no due date"), "", |ui| { switch(ui, &mut p.plan_without_due, accent); });
         self.buffer_settings(ui);
     }
 

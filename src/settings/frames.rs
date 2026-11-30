@@ -5,26 +5,11 @@ use super::*;
 impl App {
     /// Frames: how the planner uses them, then the frames themselves.
     pub(super) fn page_frames(&mut self, ui: &mut egui::Ui) {
-        let (muted, border) = (self.pal.muted, self.pal.border);
-        heading(ui, tr("Frames"));
+        let accent = self.pal.accent;
+        page_top(ui, tr("Frames"), tr("Frames are blocks of time set aside for certain kinds of work. \u{201c}Plan my tasks\u{201d} puts each task into the frames whose filter it matches."));
         let searching = finding(ui);
-        if !searching {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(
-                        "Frames are blocks of time set aside for certain kinds of work. \
-                         \"Plan my tasks\" puts each task into the frames whose filter it matches.",
-                    )
-                    .size(theme::size::UI)
-                    .color(muted),
-                )
-                .wrap(),
-            );
-            ui.add_space(theme::space::INSET);
-        }
         let p = &mut self.data.prefs;
-        let yes_no = [(true, tr("Yes").to_string()), (false, tr("No").to_string())];
-        row(ui, tr("Plan into frames"), tr("Put tasks into the frames whose filter they match."), |ui| combo(ui, "pf", &mut p.use_frames, &yes_no));
+        row(ui, tr("Plan into frames"), tr("Put tasks into the frames whose filter they match."), |ui| { switch(ui, &mut p.use_frames, accent); });
         row(ui, tr("When no frame fits"), tr("What happens to a task that no frame takes."), |ui| {
             combo(ui, "po", &mut p.plan_outside_frames, &[(true, tr("Plan in working hours").into()), (false, tr("Leave unplanned").into())]);
         });
@@ -50,7 +35,7 @@ impl App {
                 ui.data_mut(|d| d.insert_temp(id, text));
             });
         }
-        divider(ui, border);
+        gap(ui);
         if searching {
             let names: Vec<&str> = self.data.frames.iter().map(|f| f.name.as_str()).collect();
             page_result(ui, Page::Frames, tr("Frames"), tr("Blocks of time set aside for certain kinds of work"), &[&["time block", "deep work"][..], &names].concat());
@@ -63,7 +48,7 @@ impl App {
     fn frame_list(&mut self, ui: &mut egui::Ui) {
         let (muted, border, side, text, accent) = (self.pal.muted, self.pal.border, self.pal.side, self.pal.text, self.pal.accent);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(tr("Frames")).font(theme::bold(20.0)));
+            section(ui, tr("Your frames"));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let b = controls::button(ui, Btn::Secondary, tr("+ New frame"));
                 if ui.add(b).clicked() {
