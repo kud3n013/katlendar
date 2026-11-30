@@ -7,7 +7,7 @@ A desktop calendar and task planner in Rust and egui.
 A Cargo workspace of two packages; `docs/architecture.md` explains why and says where new code goes.
 
 - `crates/katlendar-core`: everything that is not drawing, with no egui: `model/` (the data and its rules, the planner, quick-add, repeats), `sync/` (one `Provider` per service, and `SyncEngine`: what is due, backoff, taking in what a server sent), `ics`, `tz`, `strings` (`tr`, `trf`, `trn`), `secrets`, `platform`, `icons`, `worker`, and the front door: `api` (`Data::run` carries out a `Command`, `Data::ask` answers a `Query`), `edits` (the `Shadow` that notes changes for sync) and `store` (a second process's way in, refused while the window holds `katlendar.lock`). A command line or MCP server will use it the way the window does. `cargo tree -p katlendar-core` must show no egui.
-- The root package `katlendar` (`src/`): the egui app, the window's state and its drawing. `src/main.rs` re-exports the core's modules, so app code writes `crate::model::Task` as before.
+- The root package `katlendar` (`src/`): the egui app, the window's state and its drawing, in folders by feature (`views/`, `panel/`, `dialogs/`, `settings/`, one file per page or editor). `src/main.rs` re-exports the core's modules, so app code writes `crate::model::Task` as before.
 
 Code that changes data takes `now` as an argument and returns what happened; the app shows the toast, takes the undo step and saves around the call. A new action people can take is a `Command` variant handled in `Data::run`, with its `Outcome` and `Refusal` messages in `api.rs`, so the window and a command line do it the same way; `crates/katlendar-core/tests/api.rs` drives it with no window.
 
@@ -17,16 +17,16 @@ Most features come in pairs that do one job for events and for tasks. Before cha
 
 Known pairs:
 
-- Settings › Active calendars (`page_active`) ↔ Settings › Task lists (`page_lists`), both topped by `collection_top`
+- Settings › Active calendars (`page_active`) ↔ Settings › Task lists (`page_lists`), both in `src/settings/collections.rs` and topped by `collection_top`
 - Default calendar ↔ Default task list
-- Event editor (`event_form`) ↔ task editor (`task_form`), both in `src/dialogs.rs`
-- The Event tab ↔ the Task tab of the new block window (`dlg_create`)
+- Event editor (`src/dialogs/event_form.rs`) ↔ task editor (`src/dialogs/task_form.rs`)
+- The Event tab ↔ the Task tab of the new block window (`dlg_create`, `src/dialogs/create.rs`)
 
 A new feature that has an events half and a tasks half gets both, built alike, and a line here.
 
 ## Settings pages
 
-Build settings rows from the helpers in `src/settings.rs`: `heading`, `row` (a named setting with its tooltip), `combo`, `add_row` (a name field with a "+ Add …" button), `collection_top` (title, description, default picker, add row), `row_lead` (the show box and colour button in front of a calendar's or list's name) and `color_button` (that colour button alone, as a tag's on the Tags page). When two pages need the same widget, it becomes a helper there.
+Build settings rows from the helpers in `src/settings/mod.rs`: `heading`, `row` (a named setting with its tooltip), `combo`, `add_row` (a name field with a "+ Add …" button), `collection_top` (title, description, default picker, add row), `row_lead` (the show box and colour button in front of a calendar's or list's name) and `color_button` (that colour button alone, as a tag's on the Tags page). When two pages need the same widget, it becomes a helper there.
 
 ## Text
 

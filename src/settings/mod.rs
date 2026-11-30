@@ -1,0 +1,678 @@
+//! The settings window: a window of its own with a list of pages on the left.
+
+use crate::strings::{later, tr, trf, trn};
+use crate::ids;
+use crate::motion;
+use crate::theme;
+use crate::icons;
+use crate::api::Command;
+use crate::model::*;
+use crate::{bind_label, ics, mix, parse_bind, rgb, secrets, App, Cmd, KeyBind, COMMANDS};
+use eframe::egui::Key;
+use eframe::egui::{self, vec2, Align, Color32, FontId, Layout, Margin, RichText, Sense, Stroke};
+
+mod general;
+mod collections;
+mod tags;
+mod colours;
+mod planner;
+mod frames;
+mod quick_add;
+mod calendars;
+mod maps;
+mod shortcuts;
+mod info;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Page {
+    Shortcuts,
+    Calendars,
+    General,
+    Appearance,
+    ActiveCalendars,
+    Lists,
+    Tags,
+    Colors,
+    Planner,
+    Frames,
+    QuickAdd,
+    Maps,
+    Info,
+}
+
+const CONTROL_W: f32 = 390.0;
+const ROW_H: f32 = 56.0;
+
+/// The order pages are listed in search results.
+const SEARCH_ORDER: [(Page, &str); 13] = [
+    (Page::General, later("General")),
+    (Page::Appearance, later("Appearance")),
+    (Page::ActiveCalendars, later("Active calendars")),
+    (Page::Lists, later("Task lists")),
+    (Page::Tags, later("Tags")),
+    (Page::Colors, later("Colours")),
+    (Page::Planner, later("Planner")),
+    (Page::Frames, later("Frames")),
+    (Page::QuickAdd, later("Quick add")),
+    (Page::Calendars, later("Calendars")),
+    (Page::Maps, later("Maps")),
+    (Page::Info, later("Info")),
+    (Page::Shortcuts, later("Shortcuts")),
+];
+
+/// A settings search in progress: the words looked for, the page heading
+/// still to draw before that page's first match, how many matched, and the
+/// page to open when a result heading is clicked.
+#[derive(Clone, Default)]
+struct Find {
+    words: Vec<String>,
+    head: Option<(Page, &'static str)>,
+    hits: usize,
+    jump: Option<Page>,
+}
+
+fn find_id() -> egui::Id {
+    ids::settings_find()
+}
+
+fn finding(ui: &egui::Ui) -> bool {
+    ui.data(|d| d.get_temp::<Find>(find_id()).is_some())
+}
+
+pub fn search_words(q: &str) -> Vec<String> {
+    q.to_lowercase().split_whitespace().map(String::from).collect()
+}
+
+/// Whether every word appears somewhere in `texts`, ignoring case.
+pub fn search_hit(words: &[String], texts: &[&str]) -> bool {
+    let hay = texts.join(" ").to_lowercase();
+    words.iter().all(|w| hay.contains(w.as_str()))
+}
+
+/// While searching: whether this item matches, drawing its page's heading
+/// before the first match on that page. Outside a search everything shows.
+fn shown(ui: &mut egui::Ui, texts: &[&str]) -> bool {
+    let Some(mut f) = ui.data(|d| d.get_temp::<Find>(find_id())) else { return true };
+    if !search_hit(&f.words, texts) {
+        return false;
+    }
+    let head = f.head.take();
+    let first = f.hits == 0;
+    f.hits += 1;
+    ui.data_mut(|d| d.insert_temp(find_id(), f));
+    if let Some((page, name)) = head {
+        if !first {
+            ui.add_space(22.0);
+        }
+        let r = ui.add(egui::Label::new(RichText::new(name).font(theme::bold(20.0))).sense(Sense::click()));
+        if r.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if r.on_hover_text(tr("Open this page")).clicked() {
+            ui.data_mut(|d| d.get_temp_mut_or_default::<Find>(find_id()).jump = Some(page));
+        }
+        ui.add_space(4.0);
+    }
+    true
+}
+
+/// A search result that stands for a whole page: its title and what is
+/// there, opening the page when clicked.
+fn page_result(ui: &mut egui::Ui, page: Page, title: &str, desc: &str, extra: &[&str]) {
+    let texts: Vec<&str> = [title, desc].into_iter().chain(extra.iter().copied()).collect();
+    if !shown(ui, &texts) {
+        return;
+    }
+    let (muted, text) = (ui.visuals().weak_text_color(), ui.visuals().text_color());
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        ui.painter().rect_filled(r, 8.0, mix(ui.visuals().panel_fill, text, 0.05));
+    }
+    let p = ui.painter();
+    p.text(r.left_center() + vec2(0.0, -9.0), egui::Align2::LEFT_CENTER, title, FontId::proportional(theme::size::TITLE), text);
+    p.text(r.left_center() + vec2(0.0, 12.0), egui::Align2::LEFT_CENTER, desc, FontId::proportional(theme::size::BODY), muted);
+    p.text(r.right_center() - vec2(10.0, 0.0), egui::Align2::RIGHT_CENTER, icons::CHEVRON_RIGHT, FontId::proportional(theme::size::LARGE), muted);
+    if resp.clicked() {
+        ui.data_mut(|d| d.get_temp_mut_or_default::<Find>(find_id()).jump = Some(page));
+    }
+}
+
+/// A search field: icon, hint, and Esc clears what was typed.
+fn search_field(ui: &mut egui::Ui, text: &mut String, hint: &str, width: f32) {
+    // the dropdowns' fill, so the field shows on the sidebar in both themes
+    let fill = ui.visuals().widgets.inactive.bg_fill;
+    let r = ui.add(
+        egui::TextEdit::singleline(text)
+            .background_color(fill)
+            .hint_text(format!("{}   {hint}", icons::SEARCH))
+            .font(FontId::proportional(theme::size::UI))
+            .margin(Margin::symmetric(10, 8))
+            .desired_width(width),
+    );
+    if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+        // the first Esc empties the field; only the next one closes settings
+        text.clear();
+        ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
+    }
+}
+
+/// The name field and "+ Add …" button of a page that manages calendars,
+/// lists and the like, so each such page looks the same. `extra` puts more
+/// buttons after it. The trimmed name when one is added.
+fn add_row(ui: &mut egui::Ui, name: &mut String, hint: &str, button: &str, accent: Color32, extra: impl FnOnce(&mut egui::Ui)) -> Option<String> {
+    let mut added = None;
+    ui.horizontal(|ui| {
+        let r = ui.add(
+            egui::TextEdit::singleline(name)
+                .hint_text(hint)
+                .font(FontId::proportional(theme::size::UI))
+                .margin(Margin::symmetric(10, 8))
+                .desired_width((ui.available_width() - 330.0).clamp(120.0, 300.0)),
+        );
+        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let b = egui::Button::new(RichText::new(button).size(theme::size::UI).color(Color32::WHITE)).fill(accent).corner_radius(theme::RADIUS);
+        if (ui.add(b).clicked() || enter) && !name.trim().is_empty() {
+            added = Some(std::mem::take(name).trim().to_string());
+        }
+        extra(ui);
+    });
+    added
+}
+
+/// The front of a calendar's or task list's row: its show box, or the room
+/// for one where there is none, then the button that opens its colour, so
+/// the names after it start at the same place on both pages. The caller
+/// draws the colour into the rectangle given back.
+fn row_lead(ui: &mut egui::Ui, shown: Option<&mut bool>, hover: Color32) -> (egui::Rect, egui::Response) {
+    let s = ui.spacing().interact_size.y;
+    match shown {
+        Some(v) => {
+            ui.add_sized([s, s], egui::Checkbox::without_text(v)).on_hover_text(tr("Show on the calendar"));
+        }
+        None => {
+            ui.allocate_exact_size(vec2(s, s), Sense::hover());
+        }
+    }
+    color_button(ui, hover)
+}
+
+/// The square a colour is drawn in that opens its picker, lit when hovered.
+fn color_button(ui: &mut egui::Ui, hover: Color32) -> (egui::Rect, egui::Response) {
+    let (r, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
+    if resp.hovered() {
+        crate::fill_squircle(ui.painter(), r, 8.0, hover);
+    }
+    (r, resp)
+}
+
+/// Makes the (i) of the rows drawn next open the guide page of `page`.
+fn guide_at(ui: &egui::Ui, page: Page) {
+    ui.data_mut(|d| d.insert_temp(ids::guide_page(), crate::guide::of_settings(page)));
+}
+
+/// One settings line: the name on the left, its control in a wide box on the right.
+fn row(ui: &mut egui::Ui, label: &str, tip: &str, add: impl FnOnce(&mut egui::Ui)) {
+    if !shown(ui, &[label, tip]) {
+        return;
+    }
+    let avail = ui.available_width();
+    let label_w = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(theme::size::TITLE), Color32::WHITE).size().x + if tip.is_empty() { 0.0 } else { 26.0 };
+    let wide = control_col(avail);
+    // too narrow for the name beside its control: the control goes below
+    let stack = label_w + 24.0 + wide > avail;
+    let cw = if stack { avail.min(CONTROL_W) } else { wide };
+    ui.data_mut(|d| d.insert_temp(ids::control_w(), cw));
+    let name = |ui: &mut egui::Ui| {
+        // the name and the (i) after it both show the tip; a label alone
+        // takes no hover, so they ask for it
+        let name = ui.add(egui::Label::new(RichText::new(label).size(theme::size::TITLE)).truncate().sense(egui::Sense::hover()));
+        if !tip.is_empty() {
+            name.on_hover_text(tip);
+            let page = ui.data(|d| d.get_temp::<&'static str>(ids::guide_page())).unwrap_or(crate::guide::page::SETTINGS_GENERAL);
+            crate::guide::info(ui, tip, page, crate::strings::english(label));
+        }
+    };
+    let control = |ui: &mut egui::Ui| control_box(ui, cw, add);
+    if stack {
+        ui.add_space(6.0);
+        ui.horizontal(name);
+        ui.add_space(2.0);
+        control(ui);
+        ui.add_space(8.0);
+        return;
+    }
+    ui.allocate_ui_with_layout(vec2(avail, ROW_H), Layout::left_to_right(Align::Center), |ui| {
+        name(ui);
+        ui.with_layout(Layout::right_to_left(Align::Center), control);
+    });
+}
+
+/// How wide the column of controls is on a page `avail` wide.
+fn control_col(avail: f32) -> f32 {
+    (avail * 0.42).clamp(170.0, CONTROL_W)
+}
+
+/// The box a row's controls are drawn in, `cw` wide.
+fn control_box(ui: &mut egui::Ui, cw: f32, add: impl FnOnce(&mut egui::Ui)) {
+    ui.allocate_ui_with_layout(vec2(cw, 44.0), Layout::left_to_right(Align::Center), |ui| {
+        ui.set_max_width(cw);
+        ui.spacing_mut().interact_size.y = 44.0;
+        ui.spacing_mut().button_padding = vec2(14.0, 10.0);
+        ui.style_mut().override_font_id = Some(FontId::proportional(theme::size::LARGE));
+        add(ui);
+    });
+}
+
+/// How wide the controls of the `cal_row`s are, and whether they go under
+/// the names: they keep the page's column of controls, or grow to the
+/// `need` they ask for while the names keep some room, else go below.
+fn cal_col(avail: f32, need: f32) -> (f32, bool) {
+    const NAME_W: f32 = 140.0;
+    let cw = control_col(avail);
+    if cw >= need {
+        (cw, false)
+    } else if need + 16.0 + NAME_W <= avail {
+        (need, false)
+    } else {
+        (avail.min(CONTROL_W).max(cw), true)
+    }
+}
+
+/// How wide a `pick` has to be to show the longest of its `options` whole.
+fn pick_need<T>(ui: &egui::Ui, options: &[(T, String)]) -> f32 {
+    let font = FontId::proportional(theme::size::LARGE);
+    let text = options.iter().map(|(_, l)| ui.painter().layout_no_wrap(l.clone(), font.clone(), Color32::WHITE).size().x).fold(0.0, f32::max);
+    // the padding of a row's controls, and the arrow after the text
+    text + 2.0 * 14.0 + ui.spacing().icon_width + ui.spacing().item_spacing.x
+}
+
+/// A calendar's line on a page that sets something for each calendar. Its
+/// controls keep the column under `column_heads`; a long name is cut short
+/// instead, and shown whole on hover. When that column is narrower than
+/// the controls `need`, they go under the name.
+fn cal_row(ui: &mut egui::Ui, name: &str, need: f32, add: impl FnOnce(&mut egui::Ui)) {
+    if !shown(ui, &[name]) {
+        return;
+    }
+    let avail = ui.available_width();
+    let (cw, stack) = cal_col(avail, need);
+    ui.data_mut(|d| d.insert_temp(ids::control_w(), cw));
+    if stack {
+        ui.add_space(6.0);
+        ui.add(egui::Label::new(RichText::new(name).size(theme::size::TITLE)).truncate());
+        ui.add_space(2.0);
+        control_box(ui, cw, add);
+        ui.add_space(8.0);
+        return;
+    }
+    ui.allocate_ui_with_layout(vec2(avail, ROW_H), Layout::left_to_right(Align::Center), |ui| {
+        let name_w = (avail - cw - 16.0).max(0.0);
+        ui.allocate_ui_with_layout(vec2(name_w, ROW_H), Layout::left_to_right(Align::Center), |ui| {
+            ui.set_max_width(name_w);
+            ui.add(egui::Label::new(RichText::new(name).size(theme::size::TITLE)).truncate());
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| control_box(ui, cw, add));
+    });
+}
+
+/// Names over the columns of the `cal_row`s below, which ask for `need`: for each, where it starts
+/// in the box of controls, how wide it is, and the name.
+fn column_heads(ui: &mut egui::Ui, need: f32, heads: &[(f32, f32, &str)], muted: Color32) {
+    if finding(ui) {
+        return;
+    }
+    let avail = ui.available_width();
+    let (cw, stack) = cal_col(avail, need);
+    let left = if stack { 0.0 } else { avail - cw };
+    let (r, _) = ui.allocate_exact_size(vec2(avail, 22.0), Sense::hover());
+    for &(x, w, text) in heads {
+        let cell = egui::Rect::from_min_size(egui::pos2(r.left() + left + x + 4.0, r.top()), vec2((w - 4.0).max(0.0), r.height()));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(cell).layout(Layout::left_to_right(Align::Center)), |ui| {
+            ui.add(egui::Label::new(RichText::new(text).size(theme::size::CAPTION).color(muted)).truncate());
+        });
+    }
+}
+
+/// What the Maps page knows of the Google key: what is being typed, and
+/// how keeping the last one went.
+#[derive(Clone, Default)]
+struct KeyField {
+    text: String,
+    /// the saved key is being replaced
+    changing: bool,
+    kept: std::sync::Arc<std::sync::Mutex<Option<Result<(), String>>>>,
+}
+
+/// The Google Maps API key: typed in hidden, kept in the keyring, and
+/// never shown again once saved.
+fn google_key_row(ui: &mut egui::Ui, allow_file: bool) {
+    let id = ids::maps_key("field");
+    let mut f = ui.data(|d| d.get_temp::<KeyField>(id)).unwrap_or_default();
+    let has_key = crate::maps::google::key().is_some();
+    let tip = tr("A key from the Google Cloud console with the Places API (New), Geocoding API and Map Tiles API turned on. It is kept in the keyring and is billed to its project.");
+    row(ui, tr("Google API key"), tip, |ui| {
+        let save = |f: &mut KeyField, key: String| {
+            f.text.clear();
+            f.changing = false;
+            let kept = f.kept.clone();
+            *kept.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            crate::maps::google::save_key(key, allow_file, move |r| *kept.lock().unwrap_or_else(|e| e.into_inner()) = Some(r));
+        };
+        if has_key && !f.changing {
+            if ui.button(tr("Remove")).clicked() {
+                save(&mut f, String::new());
+            }
+            if ui.button(tr("Change")).clicked() {
+                f.changing = true;
+            }
+            ui.label(RichText::new(tr("Saved in the keyring")).weak());
+        } else {
+            let can = !f.text.trim().is_empty();
+            let w = (ui.available_width() - 90.0).max(80.0);
+            let r = ui.add(egui::TextEdit::singleline(&mut f.text).password(true).hint_text(tr("Paste the key")).desired_width(w));
+            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if ui.add_enabled(can, egui::Button::new(tr("Save"))).clicked() || (enter && can) {
+                let key = f.text.clone();
+                save(&mut f, key);
+            }
+        }
+    });
+    let kept = f.kept.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let line = match kept {
+        Some(Err(e)) => Some(trf("The key couldn't be kept: {}", &[&e])),
+        _ if !has_key => Some(tr("Until a key is saved, places come from OpenStreetMap.").to_string()),
+        _ => None,
+    };
+    if let Some(line) = line.filter(|_| !finding(ui)) {
+        ui.label(RichText::new(line).size(theme::size::CAPTION).weak());
+    }
+    ui.data_mut(|d| d.insert_temp(id, f));
+}
+
+/// A narrow choice, `w` wide, in a row that holds more than one.
+fn pick<T: PartialEq + Copy>(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, w: f32, value: &mut T, options: &[(T, String)]) -> egui::Response {
+    let current = options.iter().find(|(v, _)| v == value).map(|(_, l)| l.clone()).unwrap_or_default();
+    // the width is only the least a combo takes; a box of its own keeps
+    // a long choice from pushing the next one away
+    let h = ui.spacing().interact_size.y;
+    ui.allocate_ui_with_layout(vec2(w, h), Layout::left_to_right(Align::Center), |ui| {
+        ui.set_max_width(w);
+        egui::ComboBox::from_id_salt(id)
+            .width(w)
+            .truncate()
+            .selected_text(current)
+            .show_ui(ui, |ui| {
+                for (v, l) in options {
+                    ui.selectable_value(value, *v, l);
+                }
+            })
+            .response
+    })
+    .inner
+}
+
+fn combo<T: PartialEq + Copy>(ui: &mut egui::Ui, id: &str, value: &mut T, options: &[(T, String)]) {
+    let current = options.iter().find(|(v, _)| v == value).map(|(_, l)| l.clone()).unwrap_or_default();
+    let cw = ui.data(|d| d.get_temp::<f32>(ids::control_w())).unwrap_or(CONTROL_W);
+    egui::ComboBox::from_id_salt(id).width(cw).selected_text(current).show_ui(ui, |ui| {
+        for (v, l) in options {
+            ui.selectable_value(value, *v, l);
+        }
+    });
+}
+
+fn divider(ui: &mut egui::Ui, color: Color32) {
+    if finding(ui) {
+        return;
+    }
+    ui.add_space(8.0);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(r, 0.0, color);
+    ui.add_space(8.0);
+}
+
+fn heading(ui: &mut egui::Ui, text: &str) {
+    if finding(ui) {
+        return;
+    }
+    ui.add_space(6.0);
+    ui.label(RichText::new(text).font(theme::bold(20.0)));
+    ui.add_space(6.0);
+}
+
+/// An on/off switch: a pill with a knob that slides across.
+fn switch(ui: &mut egui::Ui, on: &mut bool, accent: Color32) -> egui::Response {
+    let (r, mut resp) = ui.allocate_exact_size(vec2(38.0, 22.0), Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let t = ui.ctx().animate_bool_with_time(resp.id, *on, motion::HOVER.secs());
+    let off = ui.visuals().widgets.inactive.bg_fill;
+    let track = if resp.hovered() { mix(off, ui.visuals().text_color(), 0.06) } else { off };
+    ui.painter().rect_filled(r, 11.0, mix(track, accent, t));
+    let x = egui::lerp(r.left() + 11.0..=r.right() - 11.0, t);
+    ui.painter().circle_filled(egui::pos2(x, r.center().y), 8.0, Color32::WHITE);
+    resp
+}
+
+/// "Weekdays", "Every day", or the short day names, from a Monday-first bit set.
+fn days_label(days: u8) -> String {
+    match days & 0x7f {
+        0x7f => tr("Every day").into(),
+        FRAME_WEEKDAYS => tr("Weekdays").into(),
+        0b110_0000 => tr("Weekends").into(),
+        d => [tr("Mo"), tr("Tu"), tr("We"), tr("Th"), tr("Fr"), tr("Sa"), tr("Su")].iter().enumerate().filter(|(i, _)| d & (1 << i) != 0).map(|(_, n)| *n).collect::<Vec<_>>().join(" "),
+    }
+}
+
+fn hour_label(p: &Prefs, h: i64) -> String {
+    let t = chrono::NaiveTime::from_hms_opt((h % 24) as u32, 0, 0).unwrap();
+    let base = if p.hour12 {
+        let (pm, h12) = chrono::Timelike::hour12(&t);
+        trf("{}:00 {}", &[&h12, &if pm { "PM" } else { "AM" }])
+    } else {
+        format!("{:02}:00", h % 24)
+    };
+    if h >= 24 {
+        trf("{} (+1 day)", &[&base])
+    } else {
+        base
+    }
+}
+
+impl App {
+    pub fn open_settings(&mut self, page: Page) {
+        self.settings_page = page;
+        self.show_prefs = true;
+    }
+
+    /// Shows the settings in a window of their own while they are open.
+    pub fn ui_settings_window(&mut self, ctx: &egui::Context) {
+        // shortcuts can also be changed from the search results
+        if !self.show_prefs || (self.settings_page != Page::Shortcuts && self.settings_query.trim().is_empty()) {
+            self.recording = None;
+        }
+        if !self.show_prefs {
+            return;
+        }
+        let builder = egui::ViewportBuilder::default()
+            .with_title(tr("Settings"))
+            .with_app_id(crate::APP_ID)
+            .with_inner_size([1060.0, 820.0])
+            .with_min_inner_size([760.0, 480.0]);
+        ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("settings"), builder, |ui, class| {
+            if class == egui::ViewportClass::EmbeddedWindow {
+                // this system can't open a second window: egui shows this one
+                // inside the app, and Esc closes it
+                ui.set_min_size(vec2(900.0, 640.0));
+                self.settings_body(ui);
+                return;
+            }
+            let ctx = ui.ctx().clone();
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(self.pal.bg)).show(ui, |ui| self.settings_body(ui));
+            let (close, esc) = ctx.input(|i| (i.viewport().close_requested(), i.key_pressed(egui::Key::Escape)));
+            if close || (esc && !ctx.egui_wants_keyboard_input() && self.recording.is_none()) {
+                self.show_prefs = false;
+            }
+        });
+    }
+
+    /// The whole content: page list on the left, the chosen page on the right.
+    pub fn settings_body(&mut self, ui: &mut egui::Ui) {
+        let before = serde_json::to_string(&(&self.data.prefs, &self.data.calendars, &self.data.frames, &self.data.lists)).unwrap_or_default();
+        let (side, bg, muted, text, border) = (self.pal.side, self.pal.bg, self.pal.muted, self.pal.text, self.pal.border);
+        let full = ui.max_rect();
+        let nav_w = (full.width() * 0.3).clamp(190.0, 264.0);
+        let (nav_rect, page_rect) = full.split_left_right_at_x(full.left() + nav_w);
+        ui.painter().rect_filled(nav_rect, 0.0, side);
+        ui.painter().rect_filled(page_rect, 0.0, bg);
+        ui.painter().line_segment([nav_rect.right_top(), nav_rect.right_bottom()], Stroke::new(1.0, border));
+
+        // page list
+        ui.scope_builder(egui::UiBuilder::new().max_rect(nav_rect.shrink2(vec2(10.0, 0.0))), |ui| {
+            egui::ScrollArea::vertical().id_salt("nav").show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.add_space(22.0);
+                search_field(ui, &mut self.settings_query, tr("Search settings"), ui.available_width());
+                ui.add_space(20.0);
+                let searching = !self.settings_query.trim().is_empty();
+                for (group, pages) in [
+                    (tr("Explore"), vec![(Page::Shortcuts, icons::KEYBOARD, tr("Shortcuts"))]),
+                    (tr("Integrations"), vec![(Page::Calendars, icons::CALENDAR, tr("Calendars")), (Page::Maps, icons::MAP, tr("Maps"))]),
+                    (
+                        tr("Preferences"),
+                        vec![
+                            (Page::General, icons::SETTINGS, tr("General")),
+                            (Page::Appearance, icons::PALETTE, tr("Appearance")),
+                            (Page::ActiveCalendars, icons::SQUARE_CHECK, tr("Active calendars")),
+                            (Page::Lists, icons::LIST_TODO, tr("Task lists")),
+                            (Page::Tags, icons::TAG, tr("Tags")),
+                            (Page::Colors, icons::BLEND, tr("Colours")),
+                            (Page::Planner, icons::SHUFFLE, tr("Planner")),
+                            (Page::Frames, icons::CLOCK, tr("Frames")),
+                            (Page::QuickAdd, icons::KEYBOARD, tr("Quick add")),
+                        ],
+                    ),
+                    (tr("About"), vec![(Page::Info, icons::INFO, tr("Info"))]),
+                ] {
+                    ui.horizontal(|ui| {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(group).size(theme::size::LARGE).color(muted));
+                    });
+                    ui.add_space(6.0);
+                    for (page, icon, name) in pages {
+                        let on = self.settings_page == page && !searching;
+                        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+                        let glow = ui.ctx().animate_bool_with_time(ui.scope_id().with(("nav", name)), resp.hovered() || on, motion::HOVER.secs());
+                        if glow > 0.0 {
+                            ui.painter().rect_filled(r, 9.0, mix(side, text, if on { 0.10 } else { 0.05 } * glow));
+                        }
+                        ui.painter().text(r.left_center() + vec2(28.0, 0.0), egui::Align2::CENTER_CENTER, icon, FontId::proportional(theme::size::LARGE), muted);
+                        ui.painter().text(r.left_center() + vec2(52.0, 0.0), egui::Align2::LEFT_CENTER, name, FontId::proportional(theme::size::TITLE), text);
+                        if resp.clicked() {
+                            self.settings_page = page;
+                            self.settings_query.clear();
+                        }
+                    }
+                    ui.add_space(20.0);
+                }
+            });
+        });
+
+        // the page
+        let ctx = ui.ctx().clone();
+        ui.scope_builder(egui::UiBuilder::new().max_rect(page_rect), |ui| {
+            let words = search_words(&self.settings_query);
+            let salt = if words.is_empty() { self.settings_page as u8 } else { u8::MAX };
+            // narrow windows get narrower margins
+            let (ml, mr) = if page_rect.width() < 640.0 { (24, 28) } else { (44, 56) };
+            egui::ScrollArea::vertical().id_salt(("page", salt)).auto_shrink([false, false]).show(ui, |ui| {
+                egui::Frame::new().inner_margin(Margin { left: ml, right: mr, top: 30, bottom: 30 }).show(ui, |ui| {
+                    let w = ui.available_width().min(980.0);
+                    ui.set_max_width(w);
+                    if !words.is_empty() {
+                        self.search_results(ui, &ctx, words);
+                        return;
+                    }
+                    guide_at(ui, self.settings_page);
+                    match self.settings_page {
+                        Page::General => self.page_general(ui),
+                        Page::Appearance => self.page_appearance(ui),
+                        Page::Planner => self.page_planner(ui),
+                        Page::Frames => self.page_frames(ui),
+                        Page::QuickAdd => self.page_quick_add(ui),
+                        Page::ActiveCalendars => self.page_active(ui),
+                        Page::Lists => self.page_lists(ui),
+                        Page::Tags => self.page_tags(ui),
+                        Page::Colors => self.page_colors(ui),
+                        Page::Calendars => self.page_calendars(ui, &ctx),
+                        Page::Maps => self.page_maps(ui),
+                        Page::Shortcuts => self.page_shortcuts(ui),
+                        Page::Info => self.page_info(ui),
+                    }
+                });
+            });
+        });
+        if before != serde_json::to_string(&(&self.data.prefs, &self.data.calendars, &self.data.frames, &self.data.lists)).unwrap_or_default() {
+            self.commit();
+        }
+    }
+
+    /// Every page's settings that match the search, under their page's name,
+    /// with their controls working as on the page itself.
+    fn search_results(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, words: Vec<String>) {
+        ui.data_mut(|d| d.insert_temp(find_id(), Find { words, ..Default::default() }));
+        for (page, name) in SEARCH_ORDER {
+            let name = tr(name);
+            ui.data_mut(|d| d.get_temp_mut_or_default::<Find>(find_id()).head = Some((page, name)));
+            guide_at(ui, page);
+            ui.push_id(("found", page as u8), |ui| match page {
+                Page::General => self.page_general(ui),
+                Page::Appearance => self.page_appearance(ui),
+                Page::Planner => self.page_planner(ui),
+                Page::Frames => self.page_frames(ui),
+                Page::QuickAdd => self.page_quick_add(ui),
+                Page::ActiveCalendars => self.page_active(ui),
+                Page::Lists => self.page_lists(ui),
+                Page::Tags => self.page_tags(ui),
+                Page::Colors => self.page_colors(ui),
+                Page::Calendars => self.page_calendars(ui, ctx),
+                Page::Maps => self.page_maps(ui),
+                Page::Shortcuts => self.page_shortcuts(ui),
+                Page::Info => self.page_info(ui),
+            });
+        }
+        let found = ui.data_mut(|d| d.remove_temp::<Find>(find_id())).unwrap_or_default();
+        if found.hits == 0 {
+            ui.add_space(40.0);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new(trf("No settings match \"{}\"", &[&self.settings_query.trim()])).size(theme::size::TITLE).color(self.pal.muted));
+            });
+        }
+        if let Some(page) = found.jump {
+            self.settings_page = page;
+            self.settings_query.clear();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+// Addresses on Katlendar's own site, which send on to wherever the guide
+// lives; every copy shipped keeps them.
+
+/// A row of small links to the pages a sign-in has to be set up on.
+fn setup_links(ui: &mut egui::Ui, links: &[(&str, &str)]) {
+    ui.horizontal_wrapped(|ui| {
+        for (i, (name, url)) in links.iter().enumerate() {
+            if i > 0 {
+                ui.label(RichText::new("·").size(theme::size::CAPTION).weak());
+            }
+            ui.hyperlink_to(RichText::new(*name).size(theme::size::CAPTION), *url);
+        }
+    });
+    ui.add_space(2.0);
+}
