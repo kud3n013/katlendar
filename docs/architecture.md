@@ -121,6 +121,7 @@ crates/
       store.rs          a second process's way in: lock, load, run, save
       edits.rs          what changed since the last sync (the shadow)
       sync/             one Provider per service
+        engine.rs       SyncEngine: what is due, backoff, taking in reports
       ics.rs, tz.rs     iCalendar, time zones
       strings.rs        tr / trf / trn
       secrets.rs        the keyring
@@ -147,8 +148,13 @@ code and moves did not touch every file.
    around the call.
 3. **Does it need the time?** It takes `now` as an argument. Only the app
    (`App::now`) and the CLI read the clock.
-4. **Does it talk to a server?** A `Provider` method in `core/sync`. The
-   window's side (threads, backoff, toasts about it) stays in `src/syncing`.
+4. **Does it talk to a server?** A `Provider` method in `core/sync`. What
+   to sync when, backoff, and taking a report into `Data` (a pulled delta,
+   pushed results, the outbox) is `SyncEngine` in `core/sync/engine.rs`: it
+   hands out `Job`s and turns each `Report` into a `Taken` that says what
+   happened. The window's side (running jobs on threads, the toast, the
+   sign-in forms and the account flows that open a browser) stays in
+   `src/syncing`.
 5. **Is it a new action people can take?** Add a `Command` variant, handle
    it in `Data::run`, test it in the core, and call it from the UI. If
    it has an events half and a tasks half, add both (see Siblings in
@@ -188,7 +194,7 @@ a one-person data set that fits in memory).
 Each stage is one PR, keeps behaviour and visible text unchanged, and
 passes `cargo test` (including the sibling layout test) and a before/after
 screenshot comparison. Stages 1 and 2 landed in #43, stage 3 in #44,
-stage 4 in #47 (editors) and #48 (settings).
+stage 4 in #47 (editors) and #48 (settings), stage 5 in #49.
 
 1. **This document.**
 2. **Workspace and core crate.** Move the egui-free modules (`model`,
@@ -215,10 +221,13 @@ stage 4 in #47 (editors) and #48 (settings).
    one value each and need no rule, so a `Command` per keystroke would
    add a variant without moving any logic. A command line sets them with
    a general `SetPref` when it needs to (stage 7).
-5. **Later: sync orchestration in the core.** The work in `syncing/run.rs`
+5. **Sync orchestration in the core.** The work in `syncing/run.rs`
    and `take.rs` that is not about the window (applying a pulled delta,
-   backoff, the outbox) becomes a core `SyncEngine` that reports through a
-   channel, so the CLI can run `katlendar sync`.
+   backoff, the outbox) becomes a core `SyncEngine`. A `Job` reports
+   through whatever function it is given: the window sends each `Report`
+   over its channel; `SyncEngine::sync_now` runs the jobs in place, so
+   the CLI can run `katlendar sync`. `crates/katlendar-core/tests/sync.rs`
+   syncs a feed served from the test, with no window.
 6. **Later: split the big UI files** (`dialogs.rs`, `settings.rs`,
    `views.rs`, `panel.rs`) into folders by feature, keeping sibling pairs
    side by side (`dialogs/event_form.rs` next to `dialogs/task_form.rs`).

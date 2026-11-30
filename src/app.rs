@@ -299,8 +299,8 @@ pub struct App {
     pub quick_nav: bool,
     pub sub_url: String,
     pub sub_name: String,
-    /// ids of the calendars and accounts being synced right now
-    pub syncing: std::collections::HashSet<u64>,
+    /// what is being synced, what waits after a failure, access tokens
+    pub sync: crate::sync::SyncEngine,
     pub sync_tx: std::sync::mpsc::Sender<SyncDone>,
     pub sync_rx: std::sync::mpsc::Receiver<SyncDone>,
     pub synced_on_start: bool,
@@ -310,8 +310,6 @@ pub struct App {
     pub update_at: Option<f64>,
     /// the notice of a newer version was closed for this session
     pub update_hidden: bool,
-    /// after failures: how many in a row, and when to try again
-    pub backoff: std::collections::HashMap<u64, (u32, f64)>,
     pub was_focused: bool,
     /// the "connect an account" form
     pub acct_server: String,
@@ -326,7 +324,6 @@ pub struct App {
     /// a Nextcloud sign-in is waiting for the browser: its page, and the
     /// switch that calls it off
     pub nextcloud_wait: Option<(String, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
-    pub tokens: TokenCache,
     /// the Google sign-in form
     pub g_email: String,
     pub g_client_id: String,
@@ -498,7 +495,7 @@ impl App {
             quick_nav: false,
             sub_url: String::new(),
             sub_name: String::new(),
-            syncing: Default::default(),
+            sync: Default::default(),
             sync_tx,
             sync_rx,
             synced_on_start: false,
@@ -506,7 +503,6 @@ impl App {
             update_at: None,
             update_hidden: false,
             last_auto_sync: 0.0,
-            backoff: Default::default(),
             was_focused: true,
             acct_server: String::new(),
             acct_user: String::new(),
@@ -515,7 +511,6 @@ impl App {
             shadow: Default::default(),
             outbox_changed: None,
             nextcloud_wait: None,
-            tokens: Default::default(),
             g_email: String::new(),
             g_client_id: String::new(),
             g_secret: String::new(),

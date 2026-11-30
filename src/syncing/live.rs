@@ -10,7 +10,7 @@
 //! KATLENDAR_LIVE_CALENDAR names the calendar to use (else the first one
 //! that can be written to).
 
-use super::{open_account, TokenCache};
+use crate::sync::{open_account, TokenCache};
 use crate::model::*;
 use crate::secrets;
 use crate::sync::{self, PushJob, PushResult};
