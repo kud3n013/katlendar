@@ -30,6 +30,13 @@ impl App {
             if let Some(n) = testaid::get().days {
                 self.view = View::Days(n as _);
             }
+            match testaid::get().view.as_deref() {
+                Some("agenda") => self.view = View::Agenda,
+                Some("week") => self.view = View::Week,
+                Some("2weeks") => self.view = View::TwoWeeks,
+                Some("month") => self.view = View::Month,
+                _ => {}
+            }
         }
         // the picture arrives later, from the renderer, so it is passed back here
         static PICTURE: std::sync::Mutex<Option<std::sync::Arc<egui::ColorImage>>> = std::sync::Mutex::new(None);

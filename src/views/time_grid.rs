@@ -3,6 +3,12 @@
 
 use super::*;
 
+/// An all-day chip's height, and the step from one row of them to the next
+const CHIP_H: f32 = 22.0;
+const CHIP_PITCH: f32 = CHIP_H + theme::space::HAIR;
+/// All-day rows a week shows before the last one turns into "+N more"
+const MAX_ROWS: usize = 3;
+
 /// Places the events of one day side by side ("overlap" layout). `boxes` are (top, bottom) in pixels, already in
 /// event order; `inset` is the overlap inset as a share of the day's width.
 /// Returns (left, width, layer) with left and width as shares of the width.
@@ -181,8 +187,8 @@ impl App {
         for (i, list) in due_by_day.iter().enumerate() {
             for (k, tid) in list.iter().enumerate() {
                 let Some(t) = self.data.task(*tid) else { continue };
-                let y = rows_top + k as f32 * 22.0;
-                let goal = Rect::from_min_max(pos2(x0 + i as f32 * col_w + 2.0, y), pos2(x0 + (i + 1) as f32 * col_w - 4.0, y + 20.0));
+                let y = rows_top + k as f32 * CHIP_PITCH;
+                let goal = Rect::from_min_max(pos2(x0 + i as f32 * col_w + 2.0, y), pos2(x0 + (i + 1) as f32 * col_w - 4.0, y + CHIP_H));
                 let is_gap = gap == Some(*tid);
                 let fresh = !self.due_chips.last.contains_key(tid);
                 let secs = if snap || fresh {
@@ -206,8 +212,8 @@ impl App {
                 p.multiply_opacity(alpha);
                 if is_gap {
                     let accent = self.pal.accent;
-                    p.rect_filled(r, 4.0, mix(self.pal.bg, accent, 0.12));
-                    p.rect_stroke(r, 4.0, Stroke::new(1.5, accent), StrokeKind::Inside);
+                    p.rect_filled(r, theme::radius::CHIP, mix(self.pal.bg, accent, 0.12));
+                    p.rect_stroke(r, theme::radius::CHIP, Stroke::new(1.5, accent), StrokeKind::Inside);
                     let c = p.with_clip_rect(r.shrink(2.0).intersect(p.clip_rect()));
                     c.text(r.left_center() + vec2(5.0, 0.0), Align2::LEFT_CENTER, icons::FLAG, FontId::proportional(theme::size::SMALL), self.pal.muted);
                     text_fit(&c, r.left_center() + vec2(22.0, 0.0), Align2::LEFT_CENTER, &t.title, theme::bold(theme::size::SMALL), self.pal.muted, r.right() - 4.0);
@@ -242,8 +248,8 @@ impl App {
 
     /// One deadline on the all-day rows: a flag and the task's title.
     fn paint_deadline(&self, p: &egui::Painter, r: Rect, title: &str, glow: f32) {
-        p.rect_filled(r, 4.0, mix(self.pal.bg, self.pal.text, 0.03 + 0.07 * glow));
-        p.rect_stroke(r, 4.0, Stroke::new(theme::stroke::HAIR, mix(self.pal.border, self.pal.text, 0.25)), StrokeKind::Inside);
+        p.rect_filled(r, theme::radius::CHIP, mix(self.pal.bg, self.pal.text, 0.03 + 0.07 * glow));
+        p.rect_stroke(r, theme::radius::CHIP, Stroke::new(theme::stroke::HAIR, mix(self.pal.border, self.pal.text, 0.25)), StrokeKind::Inside);
         let c = p.with_clip_rect(r.shrink(2.0).intersect(p.clip_rect()));
         c.text(r.left_center() + vec2(5.0, 0.0), Align2::LEFT_CENTER, icons::FLAG, FontId::proportional(theme::size::SMALL), self.pal.text);
         text_fit(&c, r.left_center() + vec2(22.0, 0.0), Align2::LEFT_CENTER, title, theme::bold(theme::size::SMALL), self.pal.text, r.right() - 4.0);
@@ -321,8 +327,11 @@ impl App {
         let now_s = ctx.input(|i| i.time);
         let top = ui.cursor().top();
         let x0 = ui.cursor().left() + GUTTER_W;
-        let ev_rows = row_end.len();
-        let rows_top = top + 47.0 + ev_rows as f32 * 22.0;
+        // a crowded week keeps three rows: two of events and one of "+N
+        // more" chips. The day view has room to show them all
+        let cap = n > 1 && row_end.len() > MAX_ROWS;
+        let ev_rows = if cap { MAX_ROWS } else { row_end.len() };
+        let rows_top = top + 47.0 + ev_rows as f32 * CHIP_PITCH;
         let on = self.data.prefs.due_on_calendar;
         let mut due_by_day: Vec<Vec<u64>> = days.iter().map(|d| if on { self.data.deadlines_on(*d) } else { vec![] }).collect();
         let lifted = self.drag_task.filter(|t| self.drag_due == Some(*t)).or(self.due_plan.as_ref().map(|p| p.task));
@@ -336,7 +345,7 @@ impl App {
             if let Some(q) = pos.filter(|q| !self.over_flyer(*q) && head.contains(*q) && q.x >= x0 && q.y > top + 44.0) {
                 let di = (((q.x - x0) / col_w) as usize).min(n - 1);
                 due_by_day.iter_mut().for_each(|v| v.retain(|x| *x != tid));
-                let k = (((q.y - rows_top) / 22.0).floor().max(0.0) as usize).min(due_by_day[di].len());
+                let k = (((q.y - rows_top) / CHIP_PITCH).floor().max(0.0) as usize).min(due_by_day[di].len());
                 due_by_day[di].insert(k, tid);
                 slot = Some((di, tid));
             }
@@ -349,7 +358,7 @@ impl App {
         self.due_chips.geom = Some(geom);
         let settle = if snap { 0.0 } else { motion::NORMAL.secs() };
         // the rows grow and shrink smoothly as deadlines come and go
-        let head_h = ctx.animate_value_with_time(ids::due_head(), 44.0 + rows * 22.0 + 6.0, settle);
+        let head_h = ctx.animate_value_with_time(ids::due_head(), 44.0 + rows * CHIP_PITCH + 6.0, settle);
         let (hrect, hresp) = ui.allocate_exact_size(vec2(full_w, head_h), Sense::click_and_drag());
         self.due_chips.head = Some(hrect);
         let hp = ui.painter_at(hrect);
@@ -388,18 +397,21 @@ impl App {
         hp.line_segment([hrect.left_bottom(), hrect.right_bottom()], Stroke::new(theme::stroke::HAIR, self.pal.border));
         let mut chips: Vec<(u64, Rect)> = vec![];
         for (e, row) in &placed {
+            if cap && *row >= MAX_ROWS - 1 {
+                continue;
+            }
             let end = end_of(e);
             let first = days.iter().position(|d| *d >= e.start.date() && *d < end);
             let last = days.iter().rposition(|d| *d >= e.start.date() && *d < end);
             let (Some(a), Some(b)) = (first, last) else { continue };
-            let y = hrect.top() + 47.0 + *row as f32 * 22.0;
-            let r = Rect::from_min_max(pos2(x0 + a as f32 * col_w + 2.0, y), pos2(x0 + (b + 1) as f32 * col_w - 4.0, y + 20.0));
+            let y = hrect.top() + 47.0 + *row as f32 * CHIP_PITCH;
+            let r = Rect::from_min_max(pos2(x0 + a as f32 * col_w + 2.0, y), pos2(x0 + (b + 1) as f32 * col_w - 4.0, y + CHIP_H));
             let g = fade_to(ui.ctx(), ("chip", e.id), e.skipped);
             let color = mix(rgb(self.data.event_color(e)), self.pal.muted, g);
             let is_draft = draft_id == Some(e.id);
-            hp.rect_filled(r, 4.0, mix(self.pal.bg, color, if is_draft { 0.25 } else { 0.55 - 0.3 * g }));
+            hp.rect_filled(r, theme::radius::CHIP, mix(self.pal.bg, color, if is_draft { 0.25 } else { 0.55 - 0.3 * g }));
             if self.selected == Some(e.id) {
-                hp.rect_stroke(r, 4.0, Stroke::new(1.5, self.pal.text), StrokeKind::Inside);
+                hp.rect_stroke(r, theme::radius::CHIP, Stroke::new(1.5, self.pal.text), StrokeKind::Inside);
             }
             let title = if e.title.is_empty() { tr("New Event") } else { &e.title };
             text_fit(
@@ -413,6 +425,30 @@ impl App {
             );
             if !is_draft {
                 chips.push((e.id, r));
+            }
+        }
+        // what the last row holds back, a chip per day; it opens that day
+        let mut more: Vec<(NaiveDate, Rect)> = vec![];
+        if cap {
+            for (i, d) in days.iter().enumerate() {
+                let hidden = placed.iter().filter(|(e, row)| *row >= MAX_ROWS - 1 && e.start.date() <= *d && end_of(e) > *d).count();
+                if hidden == 0 {
+                    continue;
+                }
+                let y = hrect.top() + 47.0 + (MAX_ROWS - 1) as f32 * CHIP_PITCH;
+                let r = Rect::from_min_max(pos2(x0 + i as f32 * col_w + 2.0, y), pos2(x0 + (i + 1) as f32 * col_w - 4.0, y + CHIP_H));
+                let over = hresp.hover_pos().is_some_and(|q| r.contains(q));
+                hp.rect_filled(r, theme::radius::CHIP, if over { self.pal.fill_hover } else { self.pal.fill });
+                text_fit(
+                    &hp.with_clip_rect(r.shrink(2.0)),
+                    r.left_center() + vec2(6.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    trf("+{} more", &[&hidden]),
+                    FontId::proportional(theme::size::SMALL),
+                    self.pal.muted,
+                    r.right() - 4.0,
+                );
+                more.push((*d, r));
             }
         }
         let due_chips = self.paint_deadlines(&ctx, &hp, &hresp, &due_by_day, slot.map(|s| s.1), (x0, top, rows_top, col_w), snap, now_s);
@@ -451,6 +487,9 @@ impl App {
                     self.edit_task(*tid);
                 } else if let Some((id, _)) = chips.iter().find(|(_, r)| r.contains(pos)) {
                     self.selected = Some(*id);
+                } else if let Some((d, _)) = more.iter().find(|(_, r)| r.contains(pos)) {
+                    self.anchor = *d;
+                    self.view = View::Days(1);
                 } else if pos.x >= x0 && pos.y > hrect.top() + 44.0 {
                     let di = (((pos.x - x0) / col_w) as usize).min(n - 1);
                     self.open_new_event(midnight(days[di]), 1440, true);
