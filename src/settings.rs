@@ -1773,7 +1773,7 @@ impl App {
                         let r = field(ui, &mut self.acct_pass, tr("App password"), true);
                         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         help(ui, tr("Make an app password in the server's security settings and use it here, not your main password. It is kept in your desktop's keyring, never in katlendar's files."));
-                        let connecting = self.data.accounts.iter().any(|a| a.home.is_none() && self.syncing.contains(&a.id));
+                        let connecting = self.data.accounts.iter().any(|a| a.home.is_none() && self.sync.syncing.contains(&a.id));
                         ui.horizontal(|ui| {
                             if (go(ui, tr("Connect"), !connecting) || enter) && !connecting {
                                 self.connect_account(ctx);
@@ -1845,7 +1845,7 @@ impl App {
                         setup_links(ui, &[(tr("Open Todoist's developer settings"), crate::sync::todoist::TOKEN_PAGE)]);
                         let r = field(ui, &mut self.acct_pass, tr("API token"), true);
                         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        let connecting = self.data.accounts.iter().any(|a| a.todoist && a.home.is_none() && self.syncing.contains(&a.id));
+                        let connecting = self.data.accounts.iter().any(|a| a.todoist && a.home.is_none() && self.sync.syncing.contains(&a.id));
                         ui.horizontal(|ui| {
                             if (go(ui, tr("Connect"), !connecting) || enter) && !connecting {
                                 self.connect_todoist(ctx);
@@ -1926,7 +1926,7 @@ impl App {
                         }
                     });
                     ui.add_space(12.0);
-                    if self.syncing.contains(&i) {
+                    if self.sync.syncing.contains(&i) {
                         ui.label(RichText::new(tr("Refreshing…")).size(theme::size::LARGE).color(muted));
                         ui.spinner();
                     } else if let Some(e) = &c.error {
@@ -1975,7 +1975,7 @@ impl App {
         let mut changed = false;
         // a calendar whose tasks are to be brought in, or no longer
         let mut tasks_toggle: Option<(u64, bool)> = None;
-        let with_tasks: std::collections::HashSet<u64> = self.data.calendars.iter().filter(|c| self.calendar_tasks_on(c.id)).map(|c| c.id).collect();
+        let with_tasks: std::collections::HashSet<u64> = self.data.calendars.iter().filter(|c| self.data.calendar_tasks_on(c.id)).map(|c| c.id).collect();
         // accounts still signing in for the first time are not listed yet
         let accounts: Vec<Account> = self.data.accounts.iter().filter(|a| a.home.is_some()).cloned().collect();
         for a in &accounts {
@@ -1994,7 +1994,7 @@ impl App {
                         }
                     });
                     ui.add_space(12.0);
-                    let busy = self.syncing.contains(&a.id) || self.data.calendars.iter().any(|c| c.account == Some(a.id) && self.syncing.contains(&c.id));
+                    let busy = self.sync.syncing.contains(&a.id) || self.data.calendars.iter().any(|c| c.account == Some(a.id) && self.sync.syncing.contains(&c.id));
                     if busy {
                         ui.label(RichText::new(tr("Syncing…")).size(theme::size::LARGE).color(muted));
                         ui.spinner();
@@ -2069,7 +2069,7 @@ impl App {
             self.set_calendar_tasks(ctx, cal, on);
         }
         if let Some(id) = sync_now {
-            self.backoff.remove(&id);
+            self.sync.backoff.remove(&id);
             self.sync_account(ctx, id, None);
         }
         if let Some(id) = remove {
