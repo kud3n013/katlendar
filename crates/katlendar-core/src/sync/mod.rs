@@ -1,6 +1,7 @@
 //! Calendars kept in step with a server.
 
 pub mod caldav;
+pub mod engine;
 pub mod google;
 pub mod graph;
 pub mod nextcloud;
@@ -9,6 +10,8 @@ pub mod proton;
 pub mod proton_keys;
 pub mod proton_srp;
 pub mod todoist;
+
+pub use engine::{account_error, open_account, Job, Report, SyncEngine, Taken, TokenCache};
 
 use crate::strings::{tr, trf};
 use crate::ics::{FeedEvent, FeedTask};

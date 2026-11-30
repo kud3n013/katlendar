@@ -117,12 +117,12 @@ fn task_edits_in_a_synced_list_are_marked_to_send() {
 
     // saved: the flag goes; a conflict keeps the edit in the Inbox
     let sent = app.data.task(a).unwrap().clone();
-    app.take_push_results(&ctx, 950, vec![sync::PushResult::TaskSaved { sent, uid: "a".into(), href: "https://x.example/dav/t/a.ics".into(), etag: Some("\"2\"".into()) }]);
+    app.take_report(&ctx, sync::Report::Pushed { cal: 950, results: vec![sync::PushResult::TaskSaved { sent, uid: "a".into(), href: "https://x.example/dav/t/a.ics".into(), etag: Some("\"2\"".into()) }] }, 0.0);
     assert!(!app.data.task(a).unwrap().dirty && app.data.task(a).unwrap().etag.as_deref() == Some("\"2\""));
     app.reshadow();
     app.data.task_mut(b).unwrap().title = "My B".into();
     app.commit();
-    app.take_push_results(&ctx, 950, vec![sync::PushResult::TaskConflict { task: b }]);
+    app.take_report(&ctx, sync::Report::Pushed { cal: 950, results: vec![sync::PushResult::TaskConflict { task: b }] }, 0.0);
     let copy = app.data.tasks.last().unwrap();
     assert_eq!((copy.title.as_str(), copy.list, copy.href.is_none()), ("My B", 0, true));
     assert!(!app.data.task(b).unwrap().dirty);
@@ -172,19 +172,19 @@ fn push_results_are_taken_in() {
     app.data.events.push(Event { id: 501, title: "New".into(), calendar: 901, ..Default::default() });
     app.commit();
     let sent = app.data.event(501).unwrap().clone();
-    app.take_push_results(&ctx, 901, vec![sync::PushResult::Saved { sent: sent.clone(), uid: "n".into(), href: "h".into(), etag: Some("e".into()) }]);
+    app.take_report(&ctx, sync::Report::Pushed { cal: 901, results: vec![sync::PushResult::Saved { sent: sent.clone(), uid: "n".into(), href: "h".into(), etag: Some("e".into()) }] }, 0.0);
     let e = app.data.event(501).unwrap();
     assert!(!e.dirty && e.remote && e.href.as_deref() == Some("h") && e.etag.as_deref() == Some("e"));
     // changed again while on its way: it stays marked
     app.data.event_mut(501).unwrap().title = "Newer".into();
-    app.take_push_results(&ctx, 901, vec![sync::PushResult::Saved { sent, uid: "n".into(), href: "h".into(), etag: Some("e2".into()) }]);
+    app.take_report(&ctx, sync::Report::Pushed { cal: 901, results: vec![sync::PushResult::Saved { sent, uid: "n".into(), href: "h".into(), etag: Some("e2".into()) }] }, 0.0);
     assert!(app.data.event(501).unwrap().dirty);
 
     // a conflict: the edit is kept as a copy in one's own calendar
     app.data.event_mut(500).unwrap().title = "My edit".into();
     app.commit();
     let before = app.data.events.len();
-    app.take_push_results(&ctx, 901, vec![sync::PushResult::Conflict { event: 500 }]);
+    app.take_report(&ctx, sync::Report::Pushed { cal: 901, results: vec![sync::PushResult::Conflict { event: 500 }] }, 0.0);
     assert_eq!(app.data.events.len(), before + 1);
     let copy = app.data.events.last().unwrap();
     assert_eq!((copy.title.as_str(), copy.calendar, copy.href.is_none()), ("My edit", app.data.first_own_calendar(), true));
@@ -205,18 +205,18 @@ fn push_results_are_taken_in() {
     // server's fresh copy is deleted too, at its new version
     let mut gone = app.data.event(501).unwrap().clone();
     gone.id = 777;
-    app.take_push_results(&ctx, 901, vec![sync::PushResult::Saved { sent: gone.clone(), uid: "g".into(), href: "gone".into(), etag: Some("1".into()) }]);
+    app.take_report(&ctx, sync::Report::Pushed { cal: 901, results: vec![sync::PushResult::Saved { sent: gone.clone(), uid: "g".into(), href: "gone".into(), etag: Some("1".into()) }] }, 0.0);
     assert_eq!(app.data.outbox, vec![PendingDelete { calendar: 901, href: "gone".into(), etag: Some("1".into()) }]);
-    app.take_push_results(&ctx, 901, vec![sync::PushResult::Saved { sent: gone, uid: "g".into(), href: "gone".into(), etag: Some("2".into()) }]);
+    app.take_report(&ctx, sync::Report::Pushed { cal: 901, results: vec![sync::PushResult::Saved { sent: gone, uid: "g".into(), href: "gone".into(), etag: Some("2".into()) }] }, 0.0);
     assert_eq!(app.data.outbox, vec![PendingDelete { calendar: 901, href: "gone".into(), etag: Some("2".into()) }]);
     assert!(app.outbox_changed.is_some());
 
     // deletions leave the outbox either way
     app.data.outbox = vec![PendingDelete { calendar: 901, href: "a".into(), etag: None }, PendingDelete { calendar: 901, href: "b".into(), etag: None }];
-    app.take_push_results(&ctx, 901, vec![sync::PushResult::Deleted { href: "a".into() }, sync::PushResult::DeleteConflict { href: "b".into() }]);
+    app.take_report(&ctx, sync::Report::Pushed { cal: 901, results: vec![sync::PushResult::Deleted { href: "a".into() }, sync::PushResult::DeleteConflict { href: "b".into() }] }, 0.0);
     assert!(app.data.outbox.is_empty());
     // a failure keeps the event marked and shows on the calendar
-    app.take_push_results(&ctx, 901, vec![sync::PushResult::Failed { error: sync::SyncError::RateLimited }]);
+    app.take_report(&ctx, sync::Report::Pushed { cal: 901, results: vec![sync::PushResult::Failed { error: sync::SyncError::RateLimited }] }, 0.0);
     assert!(app.data.calendar(901).unwrap().error.is_some() && app.data.event(500).unwrap().dirty);
 }
 
