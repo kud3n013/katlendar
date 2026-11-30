@@ -56,30 +56,18 @@ impl App {
                 chips(ui, keys);
                 ui.add_space(theme::space::INSET);
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.add(egui::Label::new(RichText::new(label).size(theme::size::TITLE).color(mix(muted, text, 0.6))).truncate());
+                    ui.add(egui::Label::new(RichText::new(label).size(theme::size::UI).color(mix(muted, text, 0.6))).truncate());
                 });
             });
         };
-        let section_head = |ui: &mut egui::Ui, sec: &str, first: bool| {
-            if !first {
-                ui.add_space(theme::space::SECTION);
-            }
-            ui.label(RichText::new(sec).font(theme::bold(20.0)));
-            ui.add_space(theme::space::SNUG);
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-            ui.painter().rect_filled(r, 0.0, muted);
-            ui.add_space(theme::space::INSET);
-        };
+        let section_head = |ui: &mut egui::Ui, sec: &str, _first: bool| section(ui, sec);
         // in the settings search the matches come without section headings,
         // under the page's own; on the page a field narrows the list
         let searching = finding(ui);
         let words = search_words(&self.shortcut_query);
         if !searching {
-            ui.horizontal(|ui| {
-                search_field(ui, &mut self.shortcut_query, tr("Search shortcuts"), (ui.available_width() * 0.5).clamp(220.0, 360.0));
-                ui.add_space(theme::space::INSET);
-                ui.add(egui::Label::new(RichText::new(tr("Click a shortcut to change it, then press the new keys. Esc cancels.")).size(theme::size::UI).color(muted)).wrap());
-            });
+            page_top(ui, tr("Shortcuts"), tr("Click a shortcut to change it, then press the new keys. Esc cancels."));
+            search_field(ui, &mut self.shortcut_query, tr("Search shortcuts"), (ui.available_width() * 0.5).clamp(220.0, 360.0));
             ui.add_space(theme::space::INSET);
         }
         // a section name only counts on this page, where the sections show;
@@ -146,7 +134,7 @@ impl App {
                 }
                 ui.add_space(theme::space::INSET);
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.add(egui::Label::new(RichText::new(*label).size(theme::size::TITLE).color(mix(muted, text, 0.6))).truncate());
+                    ui.add(egui::Label::new(RichText::new(*label).size(theme::size::UI).color(mix(muted, text, 0.6))).truncate());
                     if !clash.is_empty() {
                         ui.label(RichText::new(icons::INFO).size(theme::size::BODY).color(theme::danger(ui.visuals().dark_mode))).on_hover_text(trf("Also used by: {}", &[&clash.join(", ")]));
                     }

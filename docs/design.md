@@ -137,8 +137,9 @@ choice. A multi-line field such as Notes gets the same fill.
 
 ### Toggles and checkboxes
 
-A yes/no setting is a checkbox with a `control_edge` box and an `accent` fill when checked. A
-settings row whose value is yes/no uses a checkbox, not a Yes/No combo. Day pickers (Mo … Su) are
+A settings row whose value is yes/no uses `switch` (an `accent` track when on), not a Yes/No
+combo. A yes/no inside a dialog or list is a checkbox with a `control_edge` box and an `accent`
+fill when checked. Day pickers (Mo … Su) are
 toggle chips: `fill` when off, `accent` when on.
 
 ### Settings rows
@@ -151,7 +152,8 @@ Pages are built from the helpers in `src/settings/mod.rs` only.
   space, not dividers.
 - A `row` is the name on the left, with its (i) right after it, and the control right-aligned in
   a fixed-width column. Rows are 36 px apart.
-- `add_row` is a field and a secondary "+ Add …" button. The Frames page uses it like the others.
+- `add_row` is a field and a secondary "+ Add …" button. Frames is the exception: a new frame
+  needs more than a name, so "+ New frame" opens the frame editor.
 - A calendar row and a task list row are built alike: show box, colour button, icon, name, then
   actions on hover.
 
@@ -222,8 +224,8 @@ name's line, and never at the end of the row. `guide::info` draws it everywhere.
 
 ```
 Settings row                     before                         after
-                 Dim past events            [ No        ▾]    Dim past events                [✓]
-                 (Yes/No combo, 70 px tall)                   (checkbox, 28 px)
+                 Dim past events            [ No        ▾]    Dim past events              [ ●]
+                 (Yes/No combo, 56 px row)                    (switch, 36 px row)
 
 Event editor buttons
                  [Save] [Cancel] [Skip] [Delete]             [Delete]          [Cancel] [ Save ]

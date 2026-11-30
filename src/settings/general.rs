@@ -4,21 +4,22 @@ use super::*;
 
 impl App {
     pub(super) fn page_general(&mut self, ui: &mut egui::Ui) {
-        let border = self.pal.border;
+        let accent = self.pal.accent;
+        page_top(ui, tr("General"), tr("How tasks get their dates, how the calendar opens and what it shows."));
         let p = &mut self.data.prefs;
         row(ui, tr("Move task due date"), tr("When a task is scheduled after its due date: move the due date, ask, or leave it."), |ui| {
             combo(ui, "dm", &mut p.due_move, &[(DueMove::Always, tr("Always").into()), (DueMove::Ask, tr("Ask every time").into()), (DueMove::Never, tr("Never").into())]);
         });
         row(ui, tr("Automatically assign due dates"), tr("A task put on the calendar gets that day as its due date."), |ui| {
-            combo(ui, "ad", &mut p.auto_due, &[(true, tr("Yes").into()), (false, tr("No").into())]);
+            switch(ui, &mut p.auto_due, accent);
         });
         row(ui, tr("Default block length"), tr("How long a task's block is when the task has no time given."), |ui| {
             let opts: Vec<(i64, String)> = [15, 30, 45, 60, 90, 120].iter().map(|m| (*m, fmt_duration(*m))).collect();
             combo(ui, "pd", &mut p.default_task_min, &opts);
         });
-        divider(ui, border);
+        gap(ui);
         row(ui, tr("Time format"), "", |ui| {
-            combo(ui, "tf", &mut p.hour12, &[(false, "24 hours".into()), (true, "12 hours (AM/PM)".into())]);
+            combo(ui, "tf", &mut p.hour12, &[(false, tr("24 hours").into()), (true, tr("12 hours (AM/PM)").into())]);
         });
         row(ui, tr("First day of the week"), "", |ui| {
             let names = [tr("Sunday"), tr("Monday"), tr("Tuesday"), tr("Wednesday"), tr("Thursday"), tr("Friday"), tr("Saturday")];
@@ -36,7 +37,7 @@ impl App {
                 p.initial_view = v;
             }
         });
-        divider(ui, border);
+        gap(ui);
         let snapshot = p.clone();
         row(ui, tr("Time grid start"), "", |ui| {
             let opts: Vec<(i64, String)> = (0..24).map(|h| (h, hour_label(&snapshot, h))).collect();
@@ -66,26 +67,25 @@ impl App {
             let opts: Vec<(usize, String)> = (2..=20).map(|n| (n, n.to_string())).collect();
             combo(ui, "dx", &mut p.day_max_events, &opts);
         });
-        divider(ui, border);
+        gap(ui);
         row(ui, tr("Undo grace period"), "", |ui| {
             let opts: Vec<(u32, String)> = UNDO_CHOICES.iter().map(|s| (*s, if *s == 0 { tr("Disabled").into() } else { trn(*s, "1 second", "{} seconds", &[&s]) })).collect();
             combo(ui, "ug", &mut p.undo_grace_s, &opts);
         });
-        divider(ui, border);
-        let yes_no = [(true, tr("Yes").to_string()), (false, tr("No").to_string())];
-        row(ui, tr("Show weekends"), "", |ui| combo(ui, "we", &mut p.weekends_visible, &yes_no));
-        row(ui, tr("Dim past events"), "", |ui| combo(ui, "dp", &mut p.dim_past, &yes_no));
-        row(ui, tr("Show completed tasks"), tr("On the calendar."), |ui| combo(ui, "ct", &mut p.show_completed_tasks, &yes_no));
-        row(ui, tr("Show scheduled tasks in the list"), "", |ui| combo(ui, "st", &mut p.show_scheduled_tasks, &yes_no));
-        row(ui, tr("Due dates on the calendar"), "", |ui| combo(ui, "dc", &mut p.due_on_calendar, &yes_no));
-        divider(ui, border);
+        gap(ui);
+        row(ui, tr("Show weekends"), "", |ui| { switch(ui, &mut p.weekends_visible, accent); });
+        row(ui, tr("Dim past events"), "", |ui| { switch(ui, &mut p.dim_past, accent); });
+        row(ui, tr("Show completed tasks"), tr("On the calendar."), |ui| { switch(ui, &mut p.show_completed_tasks, accent); });
+        row(ui, tr("Show scheduled tasks in the list"), "", |ui| { switch(ui, &mut p.show_scheduled_tasks, accent); });
+        row(ui, tr("Due dates on the calendar"), "", |ui| { switch(ui, &mut p.due_on_calendar, accent); });
+        gap(ui);
         row(ui, tr("Close to tray"), tr("Closing the window keeps Katlendar running in the system tray; quit from the tray icon's menu. Where there is no tray, closing quits."), |ui| {
-            combo(ui, "tt", &mut p.close_to_tray, &yes_no)
+            switch(ui, &mut p.close_to_tray, accent);
         });
     }
 
     pub(super) fn page_appearance(&mut self, ui: &mut egui::Ui) {
-        heading(ui, tr("Appearance"));
+        page_top(ui, tr("Appearance"), tr("Theme, accent colour and where the task panel sits."));
         let p = &mut self.data.prefs;
         row(ui, tr("Theme"), "", |ui| {
             combo(ui, "th", &mut p.theme, &[(Theme::System, tr("System").into()), (Theme::Light, tr("Light").into()), (Theme::Dark, tr("Dark").into())]);
