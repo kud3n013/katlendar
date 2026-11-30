@@ -15,7 +15,7 @@ impl App {
         let (muted, border, side, text, accent) = (self.pal.muted, self.pal.border, self.pal.side, self.pal.text, self.pal.accent);
         heading(ui, tr("Tags"));
         ui.add(egui::Label::new(RichText::new(tr("Rename a tag by editing its name, or click its dot to change its colour. Tick several to rename, merge or remove them together; tasks, frames and the planner follow.")).size(theme::size::UI).color(muted)).wrap());
-        ui.add_space(12.0);
+        ui.add_space(theme::space::INSET);
         if tags.is_empty() {
             ui.label(RichText::new(tr("No tags yet. Type #tag in a task's title or add tags in a task's details.")).size(theme::size::UI).color(muted));
             return;
@@ -26,7 +26,7 @@ impl App {
         // what to do with the ticked ones
         let mut apply: Option<(Vec<String>, Option<String>)> = None;
         let mut bad = false;
-        egui::Frame::new().fill(mix(side, text, 0.04)).stroke(Stroke::new(1.0, border)).corner_radius(theme::CARD_RADIUS).inner_margin(Margin::symmetric(12, 10)).show(ui, |ui| {
+        egui::Frame::new().fill(mix(side, text, 0.04)).stroke(Stroke::new(theme::stroke::HAIR, border)).corner_radius(theme::radius::BLOCK).inner_margin(Margin::symmetric(12, 10)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 let all = picked.len() == tags.len();
@@ -35,7 +35,7 @@ impl App {
                 if ui.checkbox(&mut tick, RichText::new(label).size(theme::size::UI)).changed() {
                     self.tag_sel = if tick { tags.iter().map(|u| u.name.to_lowercase()).collect() } else { Default::default() };
                 }
-                ui.add_space(8.0);
+                ui.add_space(theme::space::ITEM);
                 ui.add_enabled_ui(!picked.is_empty(), |ui| {
                     let r = ui.add(
                         egui::TextEdit::singleline(&mut self.tag_to)
@@ -48,24 +48,24 @@ impl App {
                     let name = self.tag_to.trim().trim_start_matches('#').to_string();
                     let ok = !name.is_empty() && !name.contains(char::is_whitespace);
                     let verb = if picked.len() > 1 { tr("Merge") } else { tr("Rename") };
-                    let b = egui::Button::new(RichText::new(verb).size(theme::size::BODY).color(Color32::WHITE)).fill(accent).corner_radius(theme::BUTTON_RADIUS);
+                    let b = egui::Button::new(RichText::new(verb).size(theme::size::BODY).color(Color32::WHITE)).fill(accent).corner_radius(theme::radius::CONTROL);
                     if (ui.add_enabled(ok, b).on_disabled_hover_text(tr("Type one word for the new name")).clicked() || (enter && ok)) && !picked.is_empty() {
                         apply = Some((picked.clone(), Some(name)));
                     }
-                    let b = egui::Button::new(RichText::new(tr("Remove")).size(theme::size::BODY).color(theme::DANGER)).fill(mix(side, text, 0.07)).corner_radius(theme::BUTTON_RADIUS);
+                    let b = egui::Button::new(RichText::new(tr("Remove")).size(theme::size::BODY).color(theme::danger(ui.visuals().dark_mode))).fill(mix(side, text, 0.07)).corner_radius(theme::radius::CONTROL);
                     if ui.add(b).on_hover_text(tr("Take these tags off every task and frame")).clicked() {
                         apply = Some((picked.clone(), None));
                     }
                 });
             });
         });
-        ui.add_space(8.0);
+        ui.add_space(theme::space::ITEM);
 
         for u in &tags {
             let key = u.name.to_lowercase();
             let id = crate::ids::tag_name(&key);
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 44.0), Layout::right_to_left(Align::Center), |ui| {
-                let b = egui::Button::new(RichText::new(tr("Remove")).size(theme::size::BODY).color(theme::DANGER)).fill(mix(side, text, 0.07)).corner_radius(theme::BUTTON_RADIUS);
+                let b = egui::Button::new(RichText::new(tr("Remove")).size(theme::size::BODY).color(theme::danger(ui.visuals().dark_mode))).fill(mix(side, text, 0.07)).corner_radius(theme::radius::CONTROL);
                 if ui.add(b).on_hover_text(tr("Take this tag off every task and frame")).clicked() {
                     apply = Some((vec![u.name.clone()], None));
                 }
@@ -75,7 +75,7 @@ impl App {
                         let f = trn(u.frames, "1 frame", "{} frames", &[&u.frames]);
                         what += &format!(", {f}");
                     }
-                    ui.label(RichText::new(what).size(theme::size::CAPTION).color(muted));
+                    ui.label(RichText::new(what).size(theme::size::LABEL).color(muted));
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     let mut on = self.tag_sel.contains(&key);
@@ -98,11 +98,11 @@ impl App {
                             self.data.set_tag_color(&u.name, c);
                         }
                     });
-                    ui.label(RichText::new("#").size(theme::size::LARGE).color(muted));
+                    ui.label(RichText::new("#").size(theme::size::UI).color(muted));
                     let mut name = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| u.name.clone());
                     let r = ui.add(
                         egui::TextEdit::singleline(&mut name)
-                            .font(FontId::proportional(theme::size::LARGE))
+                            .font(FontId::proportional(theme::size::UI))
                             .desired_width((ui.available_width() - 8.0).clamp(60.0, 240.0))
                             .id_salt(("tagedit", &key)),
                     );

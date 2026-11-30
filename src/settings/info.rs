@@ -12,19 +12,19 @@ impl App {
         let muted = self.pal.muted;
         let accent = self.pal.accent;
         heading(ui, tr("Katlendar"));
-        ui.label(RichText::new(trf("Version {}", &[&env!("CARGO_PKG_VERSION")])).size(theme::size::LARGE));
-        ui.add_space(4.0);
+        ui.label(RichText::new(trf("Version {}", &[&env!("CARGO_PKG_VERSION")])).size(theme::size::UI));
+        ui.add_space(theme::space::TIGHT);
         row(ui, tr("Check for updates"), tr("Ask GitHub on start and twice a day whether a newer version is out. Only the list of releases is fetched; nothing about you or your calendars is sent."), |ui| {
             switch(ui, &mut self.data.prefs.check_updates, accent);
         });
         self.update_status(ui);
-        ui.add_space(8.0);
+        ui.add_space(theme::space::ITEM);
         ui.label(RichText::new(tr("Your calendars and tasks are kept on this computer, in:")).size(theme::size::UI).color(muted));
         ui.label(RichText::new(data_path().display().to_string()).size(theme::size::UI).monospace());
-        ui.add_space(8.0);
+        ui.add_space(theme::space::ITEM);
         ui.label(RichText::new(tr("Your settings and shortcuts are kept in:")).size(theme::size::UI).color(muted));
         ui.label(RichText::new(config_path().display().to_string()).size(theme::size::UI).monospace());
-        ui.add_space(8.0);
+        ui.add_space(theme::space::ITEM);
         ui.label(
             RichText::new(tr("Account passwords and Proton Calendar links are kept in your desktop's keyring, not in these files. Links of other subscribed calendars are stored in data.json as plain text. Without a running keyring a Proton link stays in data.json too; it contains the keys that give access to that calendar, so keep that file private."))
                 .size(theme::size::UI)

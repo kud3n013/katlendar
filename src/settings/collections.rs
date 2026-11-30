@@ -11,11 +11,11 @@ impl App {
     fn collection_top(&mut self, ui: &mut egui::Ui, title: &str, desc: &str, default: impl FnOnce(&mut Self, &mut egui::Ui), add: impl FnOnce(&mut Self, &mut egui::Ui)) {
         heading(ui, title);
         ui.add(egui::Label::new(RichText::new(desc).size(theme::size::UI).color(self.pal.muted)).wrap());
-        ui.add_space(12.0);
+        ui.add_space(theme::space::INSET);
         default(self, ui);
-        ui.add_space(8.0);
+        ui.add_space(theme::space::ITEM);
         add(self, ui);
-        ui.add_space(10.0);
+        ui.add_space(theme::space::INSET);
     }
 
     /// Manage calendars: show or hide, rename, recolour, add and remove.
@@ -48,7 +48,7 @@ impl App {
                 // add a calendar of one's own
                 let mut subscribe = false;
                 let added = add_row(ui, &mut app.new_cal_name, tr("New calendar name"), tr("+ Add calendar"), app.pal.accent, |ui| {
-                    subscribe = ui.add(egui::Button::new(RichText::new(tr("Subscribe by link…")).size(theme::size::UI)).corner_radius(theme::RADIUS)).clicked();
+                    subscribe = ui.add(egui::Button::new(RichText::new(tr("Subscribe by link…")).size(theme::size::UI)).corner_radius(theme::radius::CONTROL)).clicked();
                 });
                 if let Some(name) = added {
                     let _ = app.act(Command::AddCalendar { name });
@@ -72,17 +72,17 @@ impl App {
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 52.0), Layout::right_to_left(Align::Center), |ui| {
                 {
                     if self.confirm_remove == Some(cid) {
-                        if ui.add(egui::Button::new(RichText::new(tr("Cancel")).size(theme::size::BODY)).corner_radius(theme::BUTTON_RADIUS)).clicked() {
+                        if ui.add(egui::Button::new(RichText::new(tr("Cancel")).size(theme::size::BODY)).corner_radius(theme::radius::CONTROL)).clicked() {
                             ask = Some(None);
                         }
                         let label = if subscribed { tr("Unsubscribe").to_string() } else { trn(counts[i], "Remove with its event", "Remove with its {} events", &[&counts[i]]) };
-                        if ui.add(egui::Button::new(RichText::new(label).size(theme::size::BODY).color(Color32::WHITE)).fill(theme::DANGER).corner_radius(theme::BUTTON_RADIUS)).clicked() {
+                        if ui.add(egui::Button::new(RichText::new(label).size(theme::size::BODY).color(Color32::WHITE)).fill(theme::DANGER).corner_radius(theme::radius::CONTROL)).clicked() {
                             remove = Some(cid);
                         }
                     } else {
                         // an account's calendar goes when the account is signed out
                         let last_own = (!subscribed && own_count <= 1) || synced;
-                        let b = egui::Button::new(RichText::new(if subscribed { tr("Unsubscribe") } else { tr("Remove") }).size(theme::size::BODY).color(theme::DANGER)).fill(mix(side, text, 0.07)).corner_radius(theme::BUTTON_RADIUS);
+                        let b = egui::Button::new(RichText::new(if subscribed { tr("Unsubscribe") } else { tr("Remove") }).size(theme::size::BODY).color(theme::danger(ui.visuals().dark_mode))).fill(mix(side, text, 0.07)).corner_radius(theme::radius::CONTROL);
                         let resp = ui.add_enabled(!last_own, b);
                         if synced {
                             resp.on_disabled_hover_text(tr("Untick it under Integrations to stop syncing it, or sign out of its account there"));
@@ -95,7 +95,7 @@ impl App {
                 }
                 // the count only where there is room for it and a name
                 if ui.available_width() > 300.0 {
-                    ui.label(RichText::new(what).size(theme::size::CAPTION).color(muted));
+                    ui.label(RichText::new(what).size(theme::size::LABEL).color(muted));
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     // colour: a dot that opens the palette
@@ -117,8 +117,8 @@ impl App {
                     let w = (ui.available_width() - 8.0).clamp(60.0, 280.0);
                     ui.add(
                         egui::TextEdit::singleline(&mut c.name)
-                            .hint_text(RichText::new(tr("Calendar name")).size(theme::size::LARGE))
-                            .font(FontId::proportional(theme::size::LARGE))
+                            .hint_text(RichText::new(tr("Calendar name")).size(theme::size::UI))
+                            .font(FontId::proportional(theme::size::UI))
                             .desired_width(w)
                             .id_salt(("calname", cid)),
                     );
@@ -182,24 +182,24 @@ impl App {
             // the button first; the name takes what is left
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 52.0), Layout::right_to_left(Align::Center), |ui| {
                 if lid == 0 {
-                    ui.label(RichText::new(tr("always there")).size(theme::size::CAPTION).color(muted));
+                    ui.label(RichText::new(tr("always there")).size(theme::size::LABEL).color(muted));
                 } else {
-                    let b = egui::Button::new(RichText::new(tr("Remove")).size(theme::size::BODY).color(theme::DANGER)).fill(mix(side, text, 0.07)).corner_radius(theme::BUTTON_RADIUS);
+                    let b = egui::Button::new(RichText::new(tr("Remove")).size(theme::size::BODY).color(theme::danger(ui.visuals().dark_mode))).fill(mix(side, text, 0.07)).corner_radius(theme::radius::CONTROL);
                     let resp = ui.add_enabled(!synced, b).on_hover_text(self.data.removed_tasks_go(lid));
                     if resp.on_disabled_hover_text(tr("Untick it under Integrations to stop syncing it, or sign out of its account there")).clicked() {
                         remove = Some(lid);
                     }
                 }
                 if ui.available_width() > 300.0 {
-                    ui.label(RichText::new(what).size(theme::size::CAPTION).color(muted));
+                    ui.label(RichText::new(what).size(theme::size::LABEL).color(muted));
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 // the ring or icon opens colours and icons; a list has no show box
                 let (r, resp) = row_lead(ui, None, mix(side, text, 0.08));
                 if icon.is_empty() {
-                    ui.painter().circle_stroke(r.center(), 6.5, Stroke::new(2.0, rgb(color)));
+                    ui.painter().circle_stroke(r.center(), 6.5, Stroke::new(theme::stroke::FOCUS, rgb(color)));
                 } else {
-                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, &icon, FontId::proportional(theme::size::HEADING), rgb(color));
+                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, &icon, FontId::proportional(theme::size::TITLE), rgb(color));
                 }
                 let resp = resp.on_hover_text(tr("Colour and icon"));
                 egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
@@ -208,8 +208,8 @@ impl App {
                     self.list_fields(ui, lid, false, false, &mut snapped);
                 });
                 let edit = egui::TextEdit::singleline(&mut name)
-                    .hint_text(RichText::new(if lid == 0 { tr("Inbox") } else { tr("List name") }).size(theme::size::LARGE))
-                    .font(FontId::proportional(theme::size::LARGE))
+                    .hint_text(RichText::new(if lid == 0 { tr("Inbox") } else { tr("List name") }).size(theme::size::UI))
+                    .font(FontId::proportional(theme::size::UI))
                     .desired_width((ui.available_width() - 8.0).clamp(60.0, 280.0))
                     .id_salt(("listname", lid));
                 if ui.add(edit).changed() {

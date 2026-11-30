@@ -12,8 +12,8 @@ impl App {
         }
         let (muted, border, side, text) = (self.pal.muted, self.pal.border, self.pal.side, self.pal.text);
         heading(ui, tr("Integrate your calendars"));
-        ui.add(egui::Label::new(RichText::new(tr("Bring calendars in from a link or from an account. Pick a kind to set it up.")).size(theme::size::LARGE).color(muted)).wrap());
-        ui.add_space(12.0);
+        ui.add(egui::Label::new(RichText::new(tr("Bring calendars in from a link or from an account. Pick a kind to set it up.")).size(theme::size::UI).color(muted)).wrap());
+        ui.add_space(theme::space::INSET);
         // one button per kind; the chosen one shows its form below
         const KINDS: [(u8, &str); 7] = [(1, later("Calendar feed")), (2, "CalDAV"), (3, "Nextcloud"), (4, "Google"), (5, "Microsoft"), (6, "Proton"), (7, "Todoist")];
         ui.horizontal_wrapped(|ui| {
@@ -23,9 +23,9 @@ impl App {
                 let on = self.sub_kind == kind;
                 let b = egui::Button::new(RichText::new(tr(label)).size(theme::size::UI))
                     .min_size(vec2(w, 48.0))
-                    .corner_radius(theme::RADIUS)
+                    .corner_radius(theme::radius::CONTROL)
                     .fill(mix(side, text, if on { 0.2 } else { 0.09 }))
-                    .stroke(Stroke::new(1.0, if on { self.pal.accent } else { Color32::TRANSPARENT }));
+                    .stroke(Stroke::new(theme::stroke::HAIR, if on { self.pal.accent } else { Color32::TRANSPARENT }));
                 if ui.add(b).clicked() {
                     self.sub_kind = if on { 0 } else { kind };
                     self.acct_error = None;
@@ -33,11 +33,11 @@ impl App {
             }
         });
         if self.sub_kind != 0 {
-            ui.add_space(12.0);
-            egui::Frame::new().fill(mix(side, text, 0.04)).stroke(Stroke::new(1.0, border)).corner_radius(theme::CARD_RADIUS).inner_margin(Margin::same(16)).show(ui, |ui| {
+            ui.add_space(theme::space::INSET);
+            egui::Frame::new().fill(mix(side, text, 0.04)).stroke(Stroke::new(theme::stroke::HAIR, border)).corner_radius(theme::radius::BLOCK).inner_margin(Margin::same(16)).show(ui, |ui| {
                 let help = |ui: &mut egui::Ui, t: &str| {
                     ui.add(egui::Label::new(RichText::new(t).size(theme::size::BODY).color(muted)).wrap());
-                    ui.add_space(6.0);
+                    ui.add_space(theme::space::SNUG);
                 };
                 let field = |ui: &mut egui::Ui, value: &mut String, hint: &str, secret: bool| {
                     let r = ui.add(
@@ -48,13 +48,13 @@ impl App {
                             .margin(Margin::symmetric(10, 8))
                             .desired_width(f32::INFINITY),
                     );
-                    ui.add_space(4.0);
+                    ui.add_space(theme::space::TIGHT);
                     r
                 };
                 let accent = self.pal.accent;
                 let go = |ui: &mut egui::Ui, label: &str, enabled: bool| {
-                    ui.add_space(2.0);
-                    ui.add_enabled(enabled, egui::Button::new(RichText::new(label).size(theme::size::UI).color(Color32::WHITE)).fill(accent).corner_radius(theme::RADIUS)).clicked()
+                    ui.add_space(theme::space::HAIR);
+                    ui.add_enabled(enabled, egui::Button::new(RichText::new(label).size(theme::size::UI).color(Color32::WHITE)).fill(accent).corner_radius(theme::radius::CONTROL)).clicked()
                 };
                 let waiting = self.nextcloud_wait.is_some();
                 let both_ways = tr("Its calendars come in and stay in step both ways: what you change here is sent to the server. Repeating events can't be changed here yet.");
@@ -66,11 +66,11 @@ impl App {
                         let r = field(ui, &mut self.sub_url, "https://…/calendar.ics  or  webcal://…", false);
                         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         if ics::normalize_url(&self.sub_url).ok().as_deref().map(ics::is_proton).unwrap_or(false) {
-                            ui.label(RichText::new(tr("Proton Calendar link recognised")).size(theme::size::CAPTION).color(theme::SUCCESS));
+                            ui.label(RichText::new(tr("Proton Calendar link recognised")).size(theme::size::LABEL).color(theme::SUCCESS));
                         }
                         ui.horizontal(|ui| {
                             ui.add(egui::TextEdit::singleline(&mut self.sub_name).hint_text(tr("Name (optional)")).font(FontId::proportional(theme::size::UI)).margin(Margin::symmetric(10, 8)).desired_width(260.0));
-                            let b = egui::Button::new(RichText::new(tr("Subscribe")).size(theme::size::UI).color(Color32::WHITE)).fill(accent).corner_radius(theme::RADIUS);
+                            let b = egui::Button::new(RichText::new(tr("Subscribe")).size(theme::size::UI).color(Color32::WHITE)).fill(accent).corner_radius(theme::radius::CONTROL);
                             if ui.add(b).clicked() || enter {
                                 let count = self.data.calendars.len();
                                 self.subscribe(ctx);
@@ -169,8 +169,8 @@ impl App {
                                 ui.label(RichText::new(tr("Connecting…")).size(theme::size::UI).color(muted));
                             }
                         });
-                        ui.add_space(4.0);
-                        ui.label(RichText::new(tr("katlendar is not created by, affiliated with, or supported by Todoist.")).size(theme::size::CAPTION).color(muted));
+                        ui.add_space(theme::space::TIGHT);
+                        ui.label(RichText::new(tr("katlendar is not created by, affiliated with, or supported by Todoist.")).size(theme::size::LABEL).color(muted));
                     }
                     _ => {
                         let builtin = !crate::sync::graph::CLIENT_ID.is_empty();
@@ -197,24 +197,24 @@ impl App {
                 }
                 // a sign-in that is waiting for the browser
                 if let Some((login, _)) = self.nextcloud_wait.clone().filter(|_| self.sub_kind >= 3) {
-                    ui.add_space(6.0);
+                    ui.add_space(theme::space::SNUG);
                     ui.horizontal(|ui| {
                         ui.spinner();
                         ui.label(RichText::new(tr("Waiting for you to sign in on the page that opened in your browser…")).size(theme::size::BODY).color(muted));
-                        if ui.add(egui::Button::new(RichText::new(tr("Cancel")).size(theme::size::BODY)).corner_radius(theme::BUTTON_RADIUS)).clicked() {
+                        if ui.add(egui::Button::new(RichText::new(tr("Cancel")).size(theme::size::BODY)).corner_radius(theme::radius::CONTROL)).clicked() {
                             self.cancel_nextcloud();
                         }
                     });
                     if !login.is_empty() {
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new(tr("If no page opened, open this one:")).size(theme::size::CAPTION).color(muted));
-                            ui.hyperlink_to(RichText::new("the sign-in page").size(theme::size::CAPTION), &login);
+                            ui.label(RichText::new(tr("If no page opened, open this one:")).size(theme::size::LABEL).color(muted));
+                            ui.hyperlink_to(RichText::new("the sign-in page").size(theme::size::LABEL), &login);
                         });
                     }
                 }
                 if let Some(e) = self.acct_error.as_ref().filter(|_| self.sub_kind >= 2) {
-                    ui.add_space(4.0);
-                    ui.add(egui::Label::new(RichText::new(e).size(theme::size::BODY).color(theme::DANGER)).wrap());
+                    ui.add_space(theme::space::TIGHT);
+                    ui.add(egui::Label::new(RichText::new(e).size(theme::size::BODY).color(theme::danger(ui.visuals().dark_mode))).wrap());
                 }
             });
         }
@@ -229,26 +229,26 @@ impl App {
         for (i, c) in subs {
             let url = c.url.clone().unwrap_or_default();
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 70.0), Layout::right_to_left(Align::Center), |ui| {
-                    ui.menu_button(RichText::new(icons::ELLIPSIS).size(theme::size::HEADING).color(muted), |ui| {
+                    ui.menu_button(RichText::new(icons::ELLIPSIS).size(theme::size::TITLE).color(muted), |ui| {
                         if ui.button(tr("Refresh")).clicked() {
                             refresh = Some(i);
                             ui.close();
                         }
-                        if ui.button(RichText::new(tr("Unsubscribe")).color(theme::DANGER)).clicked() {
+                        if ui.button(RichText::new(tr("Unsubscribe")).color(theme::danger(ui.visuals().dark_mode))).clicked() {
                             remove = Some(i);
                             ui.close();
                         }
                     });
-                    ui.add_space(12.0);
+                    ui.add_space(theme::space::INSET);
                     if self.sync.syncing.contains(&i) {
-                        ui.label(RichText::new(tr("Refreshing…")).size(theme::size::LARGE).color(muted));
+                        ui.label(RichText::new(tr("Refreshing…")).size(theme::size::UI).color(muted));
                         ui.spinner();
                     } else if let Some(e) = &c.error {
-                        ui.label(RichText::new(tr("Not connected")).size(theme::size::LARGE).color(theme::DANGER)).on_hover_text(e);
+                        ui.label(RichText::new(tr("Not connected")).size(theme::size::UI).color(theme::danger(ui.visuals().dark_mode))).on_hover_text(e);
                     } else if c.last_sync.is_some() {
-                        ui.label(RichText::new(format!("{} Connected", icons::CHECK)).size(theme::size::LARGE).color(theme::SUCCESS));
+                        ui.label(RichText::new(format!("{} Connected", icons::CHECK)).size(theme::size::UI).color(theme::SUCCESS));
                     } else {
-                        ui.label(RichText::new(tr("Waiting")).size(theme::size::LARGE).color(muted));
+                        ui.label(RichText::new(tr("Waiting")).size(theme::size::UI).color(muted));
                     }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 let (r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
@@ -256,7 +256,7 @@ impl App {
                 ui.painter().circle_stroke(r.center(), 13.0, Stroke::new(1.5, muted));
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.add_space(12.0);
+                    ui.add_space(theme::space::INSET);
                     ui.add(egui::Label::new(RichText::new(&c.name).size(theme::size::TITLE)).truncate());
                     let kind = if url == SECRET_URL {
                         tr("Private link, kept in the keyring").to_string()
@@ -267,7 +267,7 @@ impl App {
                 });
             });
             if let Some(e) = &c.error {
-                ui.add(egui::Label::new(RichText::new(e).size(theme::size::CAPTION).color(theme::DANGER)).wrap());
+                ui.add(egui::Label::new(RichText::new(e).size(theme::size::LABEL).color(theme::danger(ui.visuals().dark_mode))).wrap());
             }
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
             ui.painter().rect_filled(r, 0.0, border);
@@ -293,35 +293,35 @@ impl App {
         // accounts still signing in for the first time are not listed yet
         let accounts: Vec<Account> = self.data.accounts.iter().filter(|a| a.home.is_some()).cloned().collect();
         for a in &accounts {
-            ui.add_space(6.0);
+            ui.add_space(theme::space::SNUG);
             // the status and menu first; the name takes what is left
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 64.0), Layout::right_to_left(Align::Center), |ui| {
                 {
-                    ui.menu_button(RichText::new(icons::ELLIPSIS).size(theme::size::HEADING).color(muted), |ui| {
+                    ui.menu_button(RichText::new(icons::ELLIPSIS).size(theme::size::TITLE).color(muted), |ui| {
                         if ui.button(tr("Sync now")).clicked() {
                             sync_now = Some(a.id);
                             ui.close();
                         }
-                        if ui.button(RichText::new(tr("Sign out and remove")).color(theme::DANGER)).clicked() {
+                        if ui.button(RichText::new(tr("Sign out and remove")).color(theme::danger(ui.visuals().dark_mode))).clicked() {
                             remove = Some(a.id);
                             ui.close();
                         }
                     });
-                    ui.add_space(12.0);
+                    ui.add_space(theme::space::INSET);
                     let busy = self.sync.syncing.contains(&a.id) || self.data.calendars.iter().any(|c| c.account == Some(a.id) && self.sync.syncing.contains(&c.id));
                     if busy {
-                        ui.label(RichText::new(tr("Syncing…")).size(theme::size::LARGE).color(muted));
+                        ui.label(RichText::new(tr("Syncing…")).size(theme::size::UI).color(muted));
                         ui.spinner();
                     } else if let Some(e) = &a.error {
-                        ui.label(RichText::new(tr("Not connected")).size(theme::size::LARGE).color(theme::DANGER)).on_hover_text(e);
+                        ui.label(RichText::new(tr("Not connected")).size(theme::size::UI).color(theme::danger(ui.visuals().dark_mode))).on_hover_text(e);
                     } else {
-                        ui.label(RichText::new(format!("{} Connected", icons::CHECK)).size(theme::size::LARGE).color(theme::SUCCESS));
+                        ui.label(RichText::new(format!("{} Connected", icons::CHECK)).size(theme::size::UI).color(theme::SUCCESS));
                     }
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.add_space(10.0);
+                        ui.add_space(theme::space::INSET);
                         ui.add(egui::Label::new(RichText::new(a.label()).size(theme::size::TITLE)).truncate());
                         let when = a.last_sync.as_ref().map(|t| format!("  ·  synced {t}")).unwrap_or_default();
                         let kind = if a.todoist { tr("Todoist account") } else if a.proton { tr("Proton account") } else if a.microsoft { tr("Microsoft account") } else if a.google { tr("Google account") } else if a.nextcloud { tr("Nextcloud account") } else { tr("CalDAV account") };
@@ -330,12 +330,12 @@ impl App {
                 });
             });
             if let Some(e) = &a.error {
-                ui.add(egui::Label::new(RichText::new(e).size(theme::size::CAPTION).color(theme::DANGER)).wrap());
+                ui.add(egui::Label::new(RichText::new(e).size(theme::size::LABEL).color(theme::danger(ui.visuals().dark_mode))).wrap());
             }
             // its calendars: a tick brings one in and keeps it in step
             for c in self.data.calendars.iter_mut().filter(|c| c.account == Some(a.id)) {
                 ui.horizontal_wrapped(|ui| {
-                    ui.add_space(14.0);
+                    ui.add_space(theme::space::INSET);
                     if ui.checkbox(&mut c.visible, "").on_hover_text(tr("Show and sync this calendar")).changed() {
                         changed = true;
                         if c.visible {
@@ -346,14 +346,14 @@ impl App {
                     ui.painter().circle_filled(r.center(), 6.0, rgb(c.color));
                     ui.label(RichText::new(&c.name).size(theme::size::UI));
                     if c.read_only {
-                        ui.label(RichText::new("read-only").size(theme::size::CAPTION).color(muted));
+                        ui.label(RichText::new("read-only").size(theme::size::LABEL).color(muted));
                     }
                     if let Some(e) = &c.error {
-                        ui.label(RichText::new("could not sync").size(theme::size::CAPTION).color(theme::DANGER)).on_hover_text(e);
+                        ui.label(RichText::new("could not sync").size(theme::size::LABEL).color(theme::danger(ui.visuals().dark_mode))).on_hover_text(e);
                     }
                     if c.holds_tasks {
                         let mut on = with_tasks.contains(&c.id);
-                        if ui.checkbox(&mut on, RichText::new("tasks too").size(theme::size::CAPTION).color(muted)).on_hover_text(tr("Bring the tasks kept in this calendar in as a task list")).changed() {
+                        if ui.checkbox(&mut on, RichText::new("tasks too").size(theme::size::LABEL).color(muted)).on_hover_text(tr("Bring the tasks kept in this calendar in as a task list")).changed() {
                             tasks_toggle = Some((c.id, on));
                         }
                     }
@@ -366,13 +366,13 @@ impl App {
                     let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
                     ui.painter().circle_filled(r.center(), 6.0, rgb(l.color));
                     ui.label(RichText::new(&l.name).size(theme::size::UI));
-                    ui.label(RichText::new(if l.read_only { "task list, read-only" } else { "task list" }).size(theme::size::CAPTION).color(muted));
+                    ui.label(RichText::new(if l.read_only { "task list, read-only" } else { "task list" }).size(theme::size::LABEL).color(muted));
                     if let Some(e) = &l.error {
-                        ui.label(RichText::new("could not sync").size(theme::size::CAPTION).color(theme::DANGER)).on_hover_text(e);
+                        ui.label(RichText::new("could not sync").size(theme::size::LABEL).color(theme::danger(ui.visuals().dark_mode))).on_hover_text(e);
                     }
                 });
             }
-            ui.add_space(6.0);
+            ui.add_space(theme::space::SNUG);
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
             ui.painter().rect_filled(r, 0.0, border);
         }
@@ -389,7 +389,7 @@ impl App {
         if let Some(id) = remove {
             self.remove_account(id);
         }
-        ui.add_space(14.0);
+        ui.add_space(theme::space::INSET);
         ui.checkbox(&mut self.data.prefs.plaintext_secrets, RichText::new(tr("Keep passwords in a file when no keyring is running")).size(theme::size::BODY))
             .on_hover_text(trf("Off by default. When on, and only if no keyring answers, passwords go to {} as plain text that only you can read.", &[&secrets::file_path().display()]));
     }

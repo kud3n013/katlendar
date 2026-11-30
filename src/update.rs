@@ -204,17 +204,17 @@ impl App {
             .show(ctx, |ui| {
                 egui::Frame::new()
                     .fill(fill)
-                    .stroke(Stroke::new(1.0, border))
-                    .corner_radius(theme::CARD_RADIUS)
+                    .stroke(Stroke::new(theme::stroke::HAIR, border))
+                    .corner_radius(theme::radius::POPUP)
                     .inner_margin(Margin::symmetric(14, 10))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(icons::DOWNLOAD).size(theme::size::LARGE).color(accent));
+                            ui.label(RichText::new(icons::DOWNLOAD).size(theme::size::UI).color(accent));
                             ui.vertical(|ui| {
                                 ui.label(RichText::new(trf("Katlendar {} is available", &[&r.version])).font(theme::bold(theme::size::BODY)));
-                                ui.label(RichText::new(trf("You have {}.", &[&current()])).size(theme::size::CAPTION).color(muted));
+                                ui.label(RichText::new(trf("You have {}.", &[&current()])).size(theme::size::LABEL).color(muted));
                             });
-                            ui.add_space(6.0);
+                            ui.add_space(theme::space::SNUG);
                             if ui.button(tr("Download")).on_hover_text(&r.url).clicked() {
                                 crate::platform::open_url(&r.url);
                             }

@@ -16,8 +16,8 @@ The values live in `src/theme.rs`, and app code names a role there, never a numb
 
 ## Tokens
 
-`theme.rs` has two layers. The raw ramps (`space::S8`) say what values exist. The roles
-(`space::ITEM`) say what a value is for, and app code uses only the roles.
+`theme.rs` names each value by its role. The ramps below say what values exist. The roles
+(`space::ITEM`) say what a value is for. App code uses the roles; a number stays only where it is geometry, such as an indent that lines text up with a checkbox.
 
 ### Spacing
 
@@ -27,13 +27,12 @@ The ramp is 2, 4, 6, 8, 12, 16, 24 and 32, with nothing in between.
 |---|---|---|
 | `HAIR` | 2 | between an icon and its badge; a chip's inner gap |
 | `TIGHT` | 4 | between the parts of one control (icon and label, value and unit) |
+| `SNUG` | 6 | between the lines of one item, such as a task and its chips |
 | `ITEM` | 8 | between neighbouring controls in a row; egui's item spacing |
 | `INSET` | 12 | inside a card, popup or menu; a row's side padding |
 | `GROUP` | 16 | between groups on a page or in a dialog |
 | `SECTION` | 24 | above a settings heading |
 | `PAGE` | 32 | a settings page's side margin |
-
-The step of 6 is kept only for vertical rhythm inside the dense task panel (`ROW_GAP`).
 
 ### Type
 
@@ -99,11 +98,13 @@ padding gets 6. Corners stay squircles.
 
 | Token | ms | Use |
 |---|---|---|
-| `motion::FAST` | 100 | hover and press |
-| `motion::POPUP` | 150 | opening a menu, popup or tooltip |
-| `motion::VIEW` | 250 | switching views, sliding the rail |
+| `motion::HOVER` | 100 | hover, press, switches flipping |
+| `motion::FOLLOW` | 60 | a dragged block catching up with the pointer |
+| `motion::NORMAL` | 175 | opening and folding, fading, blocks settling |
+| `motion::LONG` | 275 | a window resizing, another view fading in |
+| `motion::SLIDE` | 550 | one calendar page sliding to the next |
 
-All motion uses one ease-out curve and is skipped when the system asks for reduced motion.
+These live in `src/motion.rs`. All motion eases out and stops when Appearance › Animations is off.
 
 ## Components
 

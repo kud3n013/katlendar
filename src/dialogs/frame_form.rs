@@ -91,7 +91,7 @@ impl App {
             if ed.from_block.is_some() {
                 ui.horizontal(|ui| {
                     for (kind, label) in [(CreateKind::Task, tr("Task")), (CreateKind::Event, tr("Event")), (CreateKind::Frame, tr("Frame"))] {
-                        if ui.selectable_label(kind == CreateKind::Frame, RichText::new(label).size(theme::size::CAPTION)).clicked() && kind != CreateKind::Frame {
+                        if ui.selectable_label(kind == CreateKind::Frame, RichText::new(label).size(theme::size::LABEL)).clicked() && kind != CreateKind::Frame {
                             *back = Some(kind);
                         }
                     }
@@ -105,7 +105,7 @@ impl App {
             let mut morph = morph_begin(ui, 2);
             p.save = self.frame_form(&mut morph, ed, new_list);
             morph_end(ui, &morph);
-            ui.add_space(4.0);
+            ui.add_space(theme::space::TIGHT);
             ui.horizontal(|ui| {
                 if ui.button(RichText::new(tr("Save")).strong()).on_hover_text(tr("Ctrl+Enter")).clicked() {
                     p.save = true;
@@ -131,7 +131,7 @@ impl App {
         let lists = self.list_items(false);
         let hour12 = self.data.prefs.hour12;
         let save = editor_title(ui, &mut ed.frame.name, tr("Frame name, e.g. Deep work"), &mut ed.focus);
-        ui.add_space(4.0);
+        ui.add_space(theme::space::TIGHT);
                 let label = |ui: &mut egui::Ui, t: &str| {
                     ui.label(RichText::new(t).color(muted));
                 };
@@ -219,13 +219,13 @@ impl App {
                     }
                 });
 
-                ui.add_space(6.0);
+                ui.add_space(theme::space::SNUG);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(tr("Tasks it takes")).strong());
                     crate::guide::info_sized(ui, tr("Which tasks the planner may put into this frame: those of chosen lists, with chosen tags, or up to a length."), crate::guide::page::FRAMES, "Tasks it takes", theme::size::SMALL);
                 });
-                ui.label(RichText::new(tr("With no list and no tags it takes any task.")).size(theme::size::TINY).color(muted));
-                ui.add_space(2.0);
+                ui.label(RichText::new(tr("With no list and no tags it takes any task.")).size(theme::size::SMALL).color(muted));
+                ui.add_space(theme::space::HAIR);
                 egui::Grid::new("framefilter").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
                     label(ui, tr("Lists"));
                     ui.horizontal(|ui| {
@@ -290,7 +290,7 @@ impl App {
                     });
                     ui.end_row();
                 });
-                ui.add_space(4.0);
+                ui.add_space(theme::space::TIGHT);
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut ed.frame.exclusive, tr("Keep other tasks out")).on_hover_text(tr("The planner puts no other task here"));
                     crate::guide::info_sized(ui, tr("The planner puts no other task here"), crate::guide::page::FRAMES, "Keep other tasks out", theme::size::SMALL);

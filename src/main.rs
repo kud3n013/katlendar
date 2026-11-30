@@ -61,11 +61,11 @@ fn already_open() {
     let options = eframe::NativeOptions { viewport: vb, ..Default::default() };
     let _ = eframe::run_ui_native("Katlendar", options, |ui, _| {
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.add_space(6.0);
-            ui.label(egui::RichText::new(strings::tr("Katlendar is already open")).font(theme::bold(18.0)));
-            ui.add_space(4.0);
+            ui.add_space(theme::space::SNUG);
+            ui.label(egui::RichText::new(strings::tr("Katlendar is already open")).font(theme::bold(theme::size::TITLE)));
+            ui.add_space(theme::space::TIGHT);
             ui.add(egui::Label::new(strings::tr("Use the window that is open. Two copies would overwrite each other's changes.")).wrap());
-            ui.add_space(10.0);
+            ui.add_space(theme::space::INSET);
             if ui.button(strings::tr("OK")).clicked() {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
