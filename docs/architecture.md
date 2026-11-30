@@ -113,6 +113,14 @@ crates (`git` / `git_ui`). We take helix's split and ripgrep's layout.
 ```
 Cargo.toml              the workspace, and the `katlendar` app package
 src/                    the egui app (the shell): window state and drawing
+  app.rs                the App struct
+  syncing/              the window's side of sync: threads, toasts
+  views/                the calendar: time_grid, month, agenda, menu
+  panel/                the task panel: toolbar, lists, rail
+  dialogs/              pop-ups: event_form beside task_form, create,
+                        frame_form, pickers, bars, toast
+  settings/             mod.rs holds the row helpers; one file per page,
+                        collections.rs holds Active calendars beside Task lists
 crates/
   katlendar-core/       everything that is not drawing; no egui
     src/
@@ -194,7 +202,8 @@ a one-person data set that fits in memory).
 Each stage is one PR, keeps behaviour and visible text unchanged, and
 passes `cargo test` (including the sibling layout test) and a before/after
 screenshot comparison. Stages 1 and 2 landed in #43, stage 3 in #44,
-stage 4 in #47 (editors) and #48 (settings), stage 5 in #49.
+stage 4 in #47 (editors) and #48 (settings), stage 5 in #49, stage 6 in
+#50.
 
 1. **This document.**
 2. **Workspace and core crate.** Move the egui-free modules (`model`,
@@ -228,9 +237,12 @@ stage 4 in #47 (editors) and #48 (settings), stage 5 in #49.
    over its channel; `SyncEngine::sync_now` runs the jobs in place, so
    the CLI can run `katlendar sync`. `crates/katlendar-core/tests/sync.rs`
    syncs a feed served from the test, with no window.
-6. **Later: split the big UI files** (`dialogs.rs`, `settings.rs`,
-   `views.rs`, `panel.rs`) into folders by feature, keeping sibling pairs
-   side by side (`dialogs/event_form.rs` next to `dialogs/task_form.rs`).
+6. **Split the big UI files** (`dialogs.rs`, `settings.rs`, `views.rs`,
+   `panel.rs`) into folders by feature, keeping sibling pairs side by side
+   (`dialogs/event_form.rs` next to `dialogs/task_form.rs`,
+   `settings/collections.rs` holding both collection pages). Each `mod.rs`
+   keeps what its files share; a method called from another file is
+   `pub(super)`. No file in `src/` is over 1,200 lines now.
 7. **Later: the CLI and MCP server**, and the local socket for talking to
    an open window.
 
@@ -253,7 +265,7 @@ Drawing code, the part changed most often, builds faster; a change in the
 core rebuilds both crates and costs a little more. Clean builds are
 dominated by dependencies (egui, the font and image stack, zbus, pgp)
 either way. Runtime hot paths are the grid
-layout (`views.rs`), the planner (`model/plan.rs`) and applying a sync
+layout (`views/time_grid.rs`), the planner (`model/plan.rs`) and applying a sync
 delta (`Data::apply`). Each now sits behind a boundary where it can be
 benchmarked alone; the core can take `criterion` benches without pulling in
 egui.
