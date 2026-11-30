@@ -106,11 +106,12 @@ impl App {
             p.save = self.frame_form(&mut morph, ed, new_list);
             morph_end(ui, &morph);
             ui.add_space(theme::space::TIGHT);
-            ui.horizontal(|ui| {
-                if ui.button(RichText::new(tr("Save")).strong()).on_hover_text(tr("Ctrl+Enter")).clicked() {
+            crate::controls::button_row(ui, |_| {}, |ui| {
+                use crate::controls::{button, Btn};
+                if ui.add(button(ui, Btn::Primary, tr("Save"))).on_hover_text(tr("Ctrl+Enter")).clicked() {
                     p.save = true;
                 }
-                if ui.button(tr("Cancel")).on_hover_text(tr("Esc")).clicked() {
+                if ui.add(button(ui, Btn::Secondary, tr("Cancel"))).on_hover_text(tr("Esc")).clicked() {
                     p.cancel = true;
                 }
             });

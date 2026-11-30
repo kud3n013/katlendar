@@ -215,10 +215,10 @@ impl App {
                                 ui.label(RichText::new(trf("You have {}.", &[&current()])).size(theme::size::LABEL).color(muted));
                             });
                             ui.add_space(theme::space::SNUG);
-                            if ui.button(tr("Download")).on_hover_text(&r.url).clicked() {
+                            if ui.add(crate::controls::button(ui, crate::controls::Btn::Primary, tr("Download"))).on_hover_text(&r.url).clicked() {
                                 crate::platform::open_url(&r.url);
                             }
-                            if ui.button(RichText::new(icons::X).size(theme::size::BODY)).on_hover_text(tr("Not now")).clicked() {
+                            if ui.add(crate::controls::button(ui, crate::controls::Btn::Ghost, icons::X)).on_hover_text(tr("Not now")).clicked() {
                                 close = true;
                             }
                         });
@@ -243,15 +243,15 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(text).size(theme::size::UI).color(muted));
             if let Some(url) = link {
-                if ui.button(tr("Download")).clicked() {
+                if ui.add(crate::controls::button(ui, crate::controls::Btn::Primary, tr("Download"))).clicked() {
                     crate::platform::open_url(&url);
                 }
             }
             let running = self.update == Check::Running;
-            if ui.add_enabled(!running, egui::Button::new(tr("Check now"))).clicked() {
+            if ui.add_enabled(!running, crate::controls::button(ui, crate::controls::Btn::Secondary, tr("Check now"))).clicked() {
                 self.check_for_update(ui.ctx());
             }
-            if ui.button(tr("All releases")).clicked() {
+            if ui.add(crate::controls::button(ui, crate::controls::Btn::Secondary, tr("All releases"))).clicked() {
                 crate::platform::open_url(RELEASES_PAGE);
             }
         });

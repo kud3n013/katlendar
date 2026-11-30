@@ -216,6 +216,13 @@ pub struct Menu {
     /// heights of the lines between parts, drawn once the width is known:
     /// a separator would take all the room it is offered
     seps: Vec<f32>,
+    /// how wide the menu's content was last frame; every row is made this
+    /// wide so its hover reaches both edges without widening the menu
+    width: f32,
+}
+
+fn width_id(ui: &egui::Ui) -> egui::Id {
+    ui.scope_id().with("menu-width")
 }
 
 impl Menu {
@@ -223,8 +230,11 @@ impl Menu {
     pub fn start(ui: &mut egui::Ui) -> Self {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         ui.spacing_mut().button_padding = vec2(10.0, 7.0);
+        // rows are ghost buttons: no fill until hovered
+        ui.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
         ui.add_space(theme::space::HAIR);
-        Menu { seps: vec![] }
+        let width = ui.ctx().data(|d| d.get_temp(width_id(ui))).unwrap_or(0.0);
+        Menu { seps: vec![], width }
     }
 
     /// A row: an icon, then its words. A red one removes something.
@@ -235,7 +245,7 @@ impl Menu {
     /// A row that can be greyed out.
     pub fn item_if(&self, ui: &mut egui::Ui, enabled: bool, icon: &str, label: &str, red: bool) -> egui::Response {
         let w = words(icon, label, red, ui.visuals().dark_mode);
-        ui.add_enabled(enabled, egui::Button::new(w))
+        ui.add_enabled(enabled, egui::Button::new(w).min_size(vec2(self.width, 0.0)))
     }
 
     /// A row that opens a smaller menu beside it.
@@ -262,6 +272,7 @@ impl Menu {
     pub fn end(self, ui: &mut egui::Ui) {
         ui.add_space(theme::space::HAIR);
         let x = ui.min_rect().x_range();
+        ui.ctx().data_mut(|d| d.insert_temp(width_id(ui), x.span()));
         let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
         for y in self.seps {
             ui.painter().hline(x, y, stroke);

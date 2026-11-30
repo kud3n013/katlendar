@@ -29,9 +29,10 @@ impl App {
                 }
             }
             ui.add_space(theme::space::ITEM);
-            ui.horizontal(|ui| {
-                go = ui.button(RichText::new(tr("Plan here")).strong()).on_hover_text(tr("Enter")).clicked();
-                back = ui.button(tr("Cancel")).on_hover_text(tr("Esc")).clicked();
+            crate::controls::button_row(ui, |_| {}, |ui| {
+                use crate::controls::{button, Btn};
+                go = ui.add(button(ui, Btn::Primary, tr("Plan here"))).on_hover_text(tr("Enter")).clicked();
+                back = ui.add(button(ui, Btn::Secondary, tr("Cancel"))).on_hover_text(tr("Esc")).clicked();
             });
             if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 go = true;

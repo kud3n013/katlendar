@@ -287,17 +287,18 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
             ui.label(RichText::new(t).size(theme::size::SMALL).color(if bad { warn } else { muted }));
         }
         ui.add_space(theme::space::SNUG);
-        ui.horizontal(|ui| {
-            let use_it = ui.add_enabled(can_use, egui::Button::new(RichText::new(tr("Use this place")).strong())).on_hover_text(tr("Enter"));
+        crate::controls::button_row(ui, |_| {}, |ui| {
+            use crate::controls::{button, Btn};
+            let use_it = ui.add_enabled(can_use, button(ui, Btn::Primary, tr("Use this place"))).on_hover_text(tr("Enter"));
             if use_it.clicked() {
                 closed = Some(Closed::Use(p.place(&p.text, p.pin)));
             }
-            let words_only = ui.add_enabled(!words.is_empty(), egui::Button::new(tr("Text only"))).on_hover_text(tr("Keep the words, without a spot on the map"));
+            if ui.add(button(ui, Btn::Secondary, tr("Cancel"))).on_hover_text(tr("Esc")).clicked() {
+                closed = Some(Closed::Cancel);
+            }
+            let words_only = ui.add_enabled(!words.is_empty(), button(ui, Btn::Secondary, tr("Text only"))).on_hover_text(tr("Keep the words, without a spot on the map"));
             if words_only.clicked() {
                 closed = Some(Closed::Use(p.place(&words, None)));
-            }
-            if ui.button(tr("Cancel")).on_hover_text(tr("Esc")).clicked() {
-                closed = Some(Closed::Cancel);
             }
         });
     });
