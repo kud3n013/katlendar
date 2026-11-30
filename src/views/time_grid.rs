@@ -243,7 +243,7 @@ impl App {
     /// One deadline on the all-day rows: a flag and the task's title.
     fn paint_deadline(&self, p: &egui::Painter, r: Rect, title: &str, glow: f32) {
         p.rect_filled(r, 4.0, mix(self.pal.bg, self.pal.text, 0.03 + 0.07 * glow));
-        p.rect_stroke(r, 4.0, Stroke::new(1.0, mix(self.pal.border, self.pal.text, 0.25)), StrokeKind::Inside);
+        p.rect_stroke(r, 4.0, Stroke::new(theme::stroke::HAIR, mix(self.pal.border, self.pal.text, 0.25)), StrokeKind::Inside);
         let c = p.with_clip_rect(r.shrink(2.0).intersect(p.clip_rect()));
         c.text(r.left_center() + vec2(5.0, 0.0), Align2::LEFT_CENTER, icons::FLAG, FontId::proportional(theme::size::SMALL), self.pal.text);
         c.text(r.left_center() + vec2(22.0, 0.0), Align2::LEFT_CENTER, title, theme::bold(theme::size::SMALL), self.pal.text);
@@ -259,17 +259,17 @@ impl App {
         let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, ids::ghost()));
         let h = if misfit { 50.0 } else { 34.0 };
         let r = Rect::from_min_size(pos + vec2(10.0, 8.0), vec2(230.0, h));
-        fill_squircle(&p, r, theme::RADIUS, mix(self.pal.side, self.pal.text, 0.12));
-        stroke_squircle(&p, r.shrink(0.5), theme::RADIUS, Stroke::new(1.0, rgb(self.data.list_look(t.list).1)));
+        fill_squircle(&p, r, theme::radius::BLOCK, mix(self.pal.side, self.pal.text, 0.12));
+        stroke_squircle(&p, r.shrink(0.5), theme::radius::BLOCK, Stroke::new(theme::stroke::HAIR, rgb(self.data.list_look(t.list).1)));
         let clip = p.with_clip_rect(r.shrink(4.0));
         let title_y = if misfit { r.top() + 17.0 } else { r.center().y };
-        clip.text(pos2(r.left() + 10.0, title_y), Align2::LEFT_CENTER, &t.title, FontId::proportional(theme::size::CAPTION), self.pal.text);
+        clip.text(pos2(r.left() + 10.0, title_y), Align2::LEFT_CENTER, &t.title, FontId::proportional(theme::size::LABEL), self.pal.text);
         if misfit {
             clip.text(
                 pos2(r.left() + 10.0, r.bottom() - 14.0),
                 Align2::LEFT_CENTER,
                 if refused == Some(true) { tr("This frame keeps other tasks out") } else { tr("Not in this frame's filter") },
-                FontId::proportional(theme::size::MICRO),
+                FontId::proportional(theme::size::CAPTION),
                 self.pal.muted,
             );
         }
@@ -353,12 +353,12 @@ impl App {
         let (hrect, hresp) = ui.allocate_exact_size(vec2(full_w, head_h), Sense::click_and_drag());
         self.due_chips.head = Some(hrect);
         let hp = ui.painter_at(hrect);
-        hp.text(pos2(x0 - 8.0, hrect.top() + 50.0), Align2::RIGHT_TOP, "all-day", FontId::proportional(theme::size::MINI), self.pal.muted);
+        hp.text(pos2(x0 - 8.0, hrect.top() + 50.0), Align2::RIGHT_TOP, "all-day", FontId::proportional(theme::size::CAPTION), self.pal.muted);
         hp.text(
             pos2(x0 - 8.0, hrect.top() + 22.0),
             Align2::RIGHT_CENTER,
             format!("W{}", days[0].iso_week().week()),
-            FontId::proportional(theme::size::MINI),
+            FontId::proportional(theme::size::CAPTION),
             self.pal.muted,
         );
         for (i, d) in days.iter().enumerate() {
@@ -379,13 +379,13 @@ impl App {
                 hp.circle_filled(dc, 12.0, theme::DANGER);
             }
             hp.galley(dc - gd.size() / 2.0, gd, self.pal.muted);
-            hp.line_segment([pos2(cx, hrect.top() + 44.0), pos2(cx, hrect.bottom())], Stroke::new(1.0, self.pal.border_minor));
+            hp.line_segment([pos2(cx, hrect.top() + 44.0), pos2(cx, hrect.bottom())], Stroke::new(theme::stroke::HAIR, self.pal.border_minor));
         }
         hp.line_segment(
             [pos2(hrect.left(), hrect.top() + 44.0), pos2(hrect.right(), hrect.top() + 44.0)],
-            Stroke::new(1.0, self.pal.border_minor),
+            Stroke::new(theme::stroke::HAIR, self.pal.border_minor),
         );
-        hp.line_segment([hrect.left_bottom(), hrect.right_bottom()], Stroke::new(1.0, self.pal.border));
+        hp.line_segment([hrect.left_bottom(), hrect.right_bottom()], Stroke::new(theme::stroke::HAIR, self.pal.border));
         let mut chips: Vec<(u64, Rect)> = vec![];
         for (e, row) in &placed {
             let end = end_of(e);
@@ -436,7 +436,7 @@ impl App {
             if let Some(q) = ctx.input(|i| i.pointer.latest_pos()).filter(|q| !self.over_flyer(*q) && hrect.contains(*q) && q.x >= x0 && q.y > hrect.top() + 44.0) {
                 let di = (((q.x - x0) / col_w) as usize).min(n - 1);
                 let col = Rect::from_min_max(pos2(x0 + di as f32 * col_w, hrect.top() + 44.0), pos2(x0 + (di + 1) as f32 * col_w, hrect.bottom()));
-                hp.rect_stroke(col.shrink(1.0), 4.0, Stroke::new(2.0, self.pal.accent), StrokeKind::Inside);
+                hp.rect_stroke(col.shrink(1.0), 4.0, Stroke::new(theme::stroke::FOCUS, self.pal.accent), StrokeKind::Inside);
                 if ctx.input(|i| i.pointer.any_released()) {
                     self.set_due(&ctx, tid, days[di]);
                     self.drag_task = None;
@@ -556,19 +556,19 @@ impl App {
         while m <= ge {
             let y = y_of(m);
             if m % 60 == 0 {
-                painter.line_segment([pos2(x0, y), pos2(rect.right(), y)], Stroke::new(1.0, self.pal.border));
+                painter.line_segment([pos2(x0, y), pos2(rect.right(), y)], Stroke::new(theme::stroke::HAIR, self.pal.border));
                 if m > gs && m < ge {
                     let t = chrono::NaiveTime::from_hms_opt((m / 60) as u32 % 24, 0, 0).unwrap();
-                    painter.text(pos2(x0 - 8.0, y), Align2::RIGHT_CENTER, p.fmt_hour(t), FontId::proportional(theme::size::MICRO), self.pal.muted);
+                    painter.text(pos2(x0 - 8.0, y), Align2::RIGHT_CENTER, p.fmt_hour(t), FontId::proportional(theme::size::CAPTION), self.pal.muted);
                 }
             } else if slot_px >= 12.0 {
-                painter.line_segment([pos2(x0, y), pos2(rect.right(), y)], Stroke::new(1.0, self.pal.border_minor));
+                painter.line_segment([pos2(x0, y), pos2(rect.right(), y)], Stroke::new(theme::stroke::HAIR, self.pal.border_minor));
             }
             m += p.slot_min;
         }
         for i in 0..=n {
             let x = x0 + i as f32 * col_w;
-            painter.line_segment([pos2(x, top), pos2(x, rect.bottom())], Stroke::new(1.0, self.pal.border));
+            painter.line_segment([pos2(x, top), pos2(x, rect.bottom())], Stroke::new(theme::stroke::HAIR, self.pal.border));
         }
 
         // frames: tinted bands under the events; painting only, so clicks
@@ -598,7 +598,7 @@ impl App {
                 // see-through, so the grid lines stay visible: lightened on a
                 // dark theme, a plain tint on a light one
                 let wash = if self.pal.dark { mix(color, Color32::WHITE, 0.25).gamma_multiply(0.14) } else { color.gamma_multiply(0.09) };
-                fill_squircle(&painter, r, theme::RADIUS, wash);
+                fill_squircle(&painter, r, theme::radius::BLOCK, wash);
                 // a line of its colour along the top and the bottom
                 if r.height() > 8.0 {
                     for y in [r.top() + 1.0, r.bottom() - 3.0] {
@@ -609,7 +609,7 @@ impl App {
                     r.left_top() + vec2(6.0, 5.0),
                     Align2::LEFT_TOP,
                     if skipped { format!("{} (skipped)", f.name) } else { f.name.clone() },
-                    FontId::proportional(theme::size::MICRO),
+                    FontId::proportional(theme::size::CAPTION),
                     mix(self.pal.muted, mix(self.pal.muted, self.pal.bg, 0.3), g),
                 );
                 frame_boxes.push(FrameBox { id: f.id, day: *day, rect: r, label, color, skipped });
@@ -628,7 +628,7 @@ impl App {
                 let r = Rect::from_min_max(pos2(col_l + 2.0, y_of(s)), pos2(col_l + col_w - 2.0, y_of(e)));
                 let color = rgb(self.data.event_color(ev));
                 let wash = if self.pal.dark { mix(color, Color32::WHITE, 0.25).gamma_multiply(0.12) } else { color.gamma_multiply(0.08) };
-                fill_squircle(&painter, r, theme::RADIUS, wash);
+                fill_squircle(&painter, r, theme::radius::BLOCK, wash);
                 if r.height() > 4.0 {
                     let y = if o.before { r.top() + 1.0 } else { r.bottom() - 3.0 };
                     painter.rect_filled(Rect::from_min_max(pos2(r.left() + 4.0, y), pos2(r.right() - 4.0, y + 2.0)), 1.0, color.gamma_multiply(0.7));
@@ -638,7 +638,7 @@ impl App {
                 let crowded = frame_boxes.iter().any(|b| b.day == *day && b.label.expand(2.0).intersects(Rect::from_min_size(at, vec2(r.width() - 12.0, 14.0))));
                 if r.height() >= 18.0 && !crowded {
                     let mins = (o.end - o.start).num_minutes();
-                    painter.with_clip_rect(r.intersect(painter.clip_rect())).text(at, Align2::LEFT_TOP, trf("Buffer {} min", &[&mins]), FontId::proportional(theme::size::MICRO), self.pal.muted);
+                    painter.with_clip_rect(r.intersect(painter.clip_rect())).text(at, Align2::LEFT_TOP, trf("Buffer {} min", &[&mins]), FontId::proportional(theme::size::CAPTION), self.pal.muted);
                 }
             }
         }
@@ -1105,9 +1105,9 @@ impl App {
                         Some(b) => (mix(bg, b.color, 0.10), mix(bg, b.color, 0.40), self.pal.muted),
                         None => (mix(bg, own, 0.25), own, self.pal.text),
                     };
-                    fill_squircle(&painter, r, theme::RADIUS, fill);
-                    stroke_squircle(&painter, r.shrink(0.5), theme::RADIUS, Stroke::new(1.0, line));
-                    painter.text(r.left_top() + vec2(8.0, 4.0), Align2::LEFT_TOP, p.fmt_time(start.time()), FontId::proportional(theme::size::MICRO), text);
+                    fill_squircle(&painter, r, theme::radius::BLOCK, fill);
+                    stroke_squircle(&painter, r.shrink(0.5), theme::radius::BLOCK, Stroke::new(theme::stroke::HAIR, line));
+                    painter.text(r.left_top() + vec2(8.0, 4.0), Align2::LEFT_TOP, p.fmt_time(start.time()), FontId::proportional(theme::size::CAPTION), text);
                     if !fits || kept_out.is_some() {
                         // shown under the title by ui_drag_ghost, which runs after the grid
                         ctx.data_mut(|d| d.insert_temp(ids::drag_misfit(), kept_out.is_some()));
@@ -1135,9 +1135,9 @@ impl App {
                 let r = Rect::from_min_max(pos2(x0 + di as f32 * col_w, y_of(s)), pos2(x0 + (di + 1) as f32 * col_w - 8.0, y_of(s + mins)));
                 let bg = self.pal.bg;
                 let own = rgb(self.data.block_color(self.data.task(plan.task), self.data.default_calendar()));
-                fill_squircle(&painter, r, theme::RADIUS, mix(bg, own, 0.25));
-                stroke_squircle(&painter, r.shrink(0.5), theme::RADIUS, Stroke::new(1.5, own));
-                painter.text(r.left_top() + vec2(8.0, 4.0), Align2::LEFT_TOP, p.fmt_time(start.time()), FontId::proportional(theme::size::MICRO), self.pal.text);
+                fill_squircle(&painter, r, theme::radius::BLOCK, mix(bg, own, 0.25));
+                stroke_squircle(&painter, r.shrink(0.5), theme::radius::BLOCK, Stroke::new(1.5, own));
+                painter.text(r.left_top() + vec2(8.0, 4.0), Align2::LEFT_TOP, p.fmt_time(start.time()), FontId::proportional(theme::size::CAPTION), self.pal.text);
                 if let Some(t) = self.data.task(plan.task) {
                     let c = painter.with_clip_rect(r.shrink(2.0).intersect(painter.clip_rect()));
                     c.text(r.left_top() + vec2(8.0, 18.0), Align2::LEFT_TOP, &t.title, theme::bold(theme::size::SMALL), self.pal.text);

@@ -102,7 +102,7 @@ fn shown(ui: &mut egui::Ui, texts: &[&str]) -> bool {
     ui.data_mut(|d| d.insert_temp(find_id(), f));
     if let Some((page, name)) = head {
         if !first {
-            ui.add_space(22.0);
+            ui.add_space(theme::space::SECTION);
         }
         let r = ui.add(egui::Label::new(RichText::new(name).font(theme::bold(20.0))).sense(Sense::click()));
         if r.hovered() {
@@ -111,7 +111,7 @@ fn shown(ui: &mut egui::Ui, texts: &[&str]) -> bool {
         if r.on_hover_text(tr("Open this page")).clicked() {
             ui.data_mut(|d| d.get_temp_mut_or_default::<Find>(find_id()).jump = Some(page));
         }
-        ui.add_space(4.0);
+        ui.add_space(theme::space::TIGHT);
     }
     true
 }
@@ -132,7 +132,7 @@ fn page_result(ui: &mut egui::Ui, page: Page, title: &str, desc: &str, extra: &[
     let p = ui.painter();
     p.text(r.left_center() + vec2(0.0, -9.0), egui::Align2::LEFT_CENTER, title, FontId::proportional(theme::size::TITLE), text);
     p.text(r.left_center() + vec2(0.0, 12.0), egui::Align2::LEFT_CENTER, desc, FontId::proportional(theme::size::BODY), muted);
-    p.text(r.right_center() - vec2(10.0, 0.0), egui::Align2::RIGHT_CENTER, icons::CHEVRON_RIGHT, FontId::proportional(theme::size::LARGE), muted);
+    p.text(r.right_center() - vec2(10.0, 0.0), egui::Align2::RIGHT_CENTER, icons::CHEVRON_RIGHT, FontId::proportional(theme::size::UI), muted);
     if resp.clicked() {
         ui.data_mut(|d| d.get_temp_mut_or_default::<Find>(find_id()).jump = Some(page));
     }
@@ -171,7 +171,7 @@ fn add_row(ui: &mut egui::Ui, name: &mut String, hint: &str, button: &str, accen
                 .desired_width((ui.available_width() - 330.0).clamp(120.0, 300.0)),
         );
         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let b = egui::Button::new(RichText::new(button).size(theme::size::UI).color(Color32::WHITE)).fill(accent).corner_radius(theme::RADIUS);
+        let b = egui::Button::new(RichText::new(button).size(theme::size::UI).color(Color32::WHITE)).fill(accent).corner_radius(theme::radius::CONTROL);
         if (ui.add(b).clicked() || enter) && !name.trim().is_empty() {
             added = Some(std::mem::take(name).trim().to_string());
         }
@@ -235,11 +235,11 @@ fn row(ui: &mut egui::Ui, label: &str, tip: &str, add: impl FnOnce(&mut egui::Ui
     };
     let control = |ui: &mut egui::Ui| control_box(ui, cw, add);
     if stack {
-        ui.add_space(6.0);
+        ui.add_space(theme::space::SNUG);
         ui.horizontal(name);
-        ui.add_space(2.0);
+        ui.add_space(theme::space::HAIR);
         control(ui);
-        ui.add_space(8.0);
+        ui.add_space(theme::space::ITEM);
         return;
     }
     ui.allocate_ui_with_layout(vec2(avail, ROW_H), Layout::left_to_right(Align::Center), |ui| {
@@ -259,7 +259,7 @@ fn control_box(ui: &mut egui::Ui, cw: f32, add: impl FnOnce(&mut egui::Ui)) {
         ui.set_max_width(cw);
         ui.spacing_mut().interact_size.y = 44.0;
         ui.spacing_mut().button_padding = vec2(14.0, 10.0);
-        ui.style_mut().override_font_id = Some(FontId::proportional(theme::size::LARGE));
+        ui.style_mut().override_font_id = Some(FontId::proportional(theme::size::UI));
         add(ui);
     });
 }
@@ -281,7 +281,7 @@ fn cal_col(avail: f32, need: f32) -> (f32, bool) {
 
 /// How wide a `pick` has to be to show the longest of its `options` whole.
 fn pick_need<T>(ui: &egui::Ui, options: &[(T, String)]) -> f32 {
-    let font = FontId::proportional(theme::size::LARGE);
+    let font = FontId::proportional(theme::size::UI);
     let text = options.iter().map(|(_, l)| ui.painter().layout_no_wrap(l.clone(), font.clone(), Color32::WHITE).size().x).fold(0.0, f32::max);
     // the padding of a row's controls, and the arrow after the text
     text + 2.0 * 14.0 + ui.spacing().icon_width + ui.spacing().item_spacing.x
@@ -299,11 +299,11 @@ fn cal_row(ui: &mut egui::Ui, name: &str, need: f32, add: impl FnOnce(&mut egui:
     let (cw, stack) = cal_col(avail, need);
     ui.data_mut(|d| d.insert_temp(ids::control_w(), cw));
     if stack {
-        ui.add_space(6.0);
+        ui.add_space(theme::space::SNUG);
         ui.add(egui::Label::new(RichText::new(name).size(theme::size::TITLE)).truncate());
-        ui.add_space(2.0);
+        ui.add_space(theme::space::HAIR);
         control_box(ui, cw, add);
-        ui.add_space(8.0);
+        ui.add_space(theme::space::ITEM);
         return;
     }
     ui.allocate_ui_with_layout(vec2(avail, ROW_H), Layout::left_to_right(Align::Center), |ui| {
@@ -329,7 +329,7 @@ fn column_heads(ui: &mut egui::Ui, need: f32, heads: &[(f32, f32, &str)], muted:
     for &(x, w, text) in heads {
         let cell = egui::Rect::from_min_size(egui::pos2(r.left() + left + x + 4.0, r.top()), vec2((w - 4.0).max(0.0), r.height()));
         ui.scope_builder(egui::UiBuilder::new().max_rect(cell).layout(Layout::left_to_right(Align::Center)), |ui| {
-            ui.add(egui::Label::new(RichText::new(text).size(theme::size::CAPTION).color(muted)).truncate());
+            ui.add(egui::Label::new(RichText::new(text).size(theme::size::LABEL).color(muted)).truncate());
         });
     }
 }
@@ -385,7 +385,7 @@ fn google_key_row(ui: &mut egui::Ui, allow_file: bool) {
         _ => None,
     };
     if let Some(line) = line.filter(|_| !finding(ui)) {
-        ui.label(RichText::new(line).size(theme::size::CAPTION).weak());
+        ui.label(RichText::new(line).size(theme::size::LABEL).weak());
     }
     ui.data_mut(|d| d.insert_temp(id, f));
 }
@@ -426,19 +426,19 @@ fn divider(ui: &mut egui::Ui, color: Color32) {
     if finding(ui) {
         return;
     }
-    ui.add_space(8.0);
+    ui.add_space(theme::space::ITEM);
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     ui.painter().rect_filled(r, 0.0, color);
-    ui.add_space(8.0);
+    ui.add_space(theme::space::ITEM);
 }
 
 fn heading(ui: &mut egui::Ui, text: &str) {
     if finding(ui) {
         return;
     }
-    ui.add_space(6.0);
+    ui.add_space(theme::space::SNUG);
     ui.label(RichText::new(text).font(theme::bold(20.0)));
-    ui.add_space(6.0);
+    ui.add_space(theme::space::SNUG);
 }
 
 /// An on/off switch: a pill with a knob that slides across.
@@ -528,15 +528,15 @@ impl App {
         let (nav_rect, page_rect) = full.split_left_right_at_x(full.left() + nav_w);
         ui.painter().rect_filled(nav_rect, 0.0, side);
         ui.painter().rect_filled(page_rect, 0.0, bg);
-        ui.painter().line_segment([nav_rect.right_top(), nav_rect.right_bottom()], Stroke::new(1.0, border));
+        ui.painter().line_segment([nav_rect.right_top(), nav_rect.right_bottom()], Stroke::new(theme::stroke::HAIR, border));
 
         // page list
         ui.scope_builder(egui::UiBuilder::new().max_rect(nav_rect.shrink2(vec2(10.0, 0.0))), |ui| {
             egui::ScrollArea::vertical().id_salt("nav").show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
-                ui.add_space(22.0);
+                ui.add_space(theme::space::SECTION);
                 search_field(ui, &mut self.settings_query, tr("Search settings"), ui.available_width());
-                ui.add_space(20.0);
+                ui.add_space(theme::space::SECTION);
                 let searching = !self.settings_query.trim().is_empty();
                 for (group, pages) in [
                     (tr("Explore"), vec![(Page::Shortcuts, icons::KEYBOARD, tr("Shortcuts"))]),
@@ -558,10 +558,10 @@ impl App {
                     (tr("About"), vec![(Page::Info, icons::INFO, tr("Info"))]),
                 ] {
                     ui.horizontal(|ui| {
-                        ui.add_space(8.0);
-                        ui.label(RichText::new(group).size(theme::size::LARGE).color(muted));
+                        ui.add_space(theme::space::ITEM);
+                        ui.label(RichText::new(group).size(theme::size::UI).color(muted));
                     });
-                    ui.add_space(6.0);
+                    ui.add_space(theme::space::SNUG);
                     for (page, icon, name) in pages {
                         let on = self.settings_page == page && !searching;
                         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
@@ -569,14 +569,14 @@ impl App {
                         if glow > 0.0 {
                             ui.painter().rect_filled(r, 9.0, mix(side, text, if on { 0.10 } else { 0.05 } * glow));
                         }
-                        ui.painter().text(r.left_center() + vec2(28.0, 0.0), egui::Align2::CENTER_CENTER, icon, FontId::proportional(theme::size::LARGE), muted);
+                        ui.painter().text(r.left_center() + vec2(28.0, 0.0), egui::Align2::CENTER_CENTER, icon, FontId::proportional(theme::size::UI), muted);
                         ui.painter().text(r.left_center() + vec2(52.0, 0.0), egui::Align2::LEFT_CENTER, name, FontId::proportional(theme::size::TITLE), text);
                         if resp.clicked() {
                             self.settings_page = page;
                             self.settings_query.clear();
                         }
                     }
-                    ui.add_space(20.0);
+                    ui.add_space(theme::space::SECTION);
                 }
             });
         });
@@ -669,10 +669,10 @@ fn setup_links(ui: &mut egui::Ui, links: &[(&str, &str)]) {
     ui.horizontal_wrapped(|ui| {
         for (i, (name, url)) in links.iter().enumerate() {
             if i > 0 {
-                ui.label(RichText::new("·").size(theme::size::CAPTION).weak());
+                ui.label(RichText::new("·").size(theme::size::LABEL).weak());
             }
-            ui.hyperlink_to(RichText::new(*name).size(theme::size::CAPTION), *url);
+            ui.hyperlink_to(RichText::new(*name).size(theme::size::LABEL), *url);
         }
     });
-    ui.add_space(2.0);
+    ui.add_space(theme::space::HAIR);
 }

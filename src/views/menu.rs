@@ -39,12 +39,12 @@ impl App {
         for row in 0..2 {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                ui.add_space(8.0);
+                ui.add_space(theme::space::ITEM);
                 if row == 0 {
                     let (r, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
                     let c = if resp.hovered() { self.pal.text } else { muted };
-                    ui.painter().circle_stroke(r.center(), 8.5, Stroke::new(2.0, c));
-                    ui.painter().line_segment([r.center() + vec2(-6.0, -6.0), r.center() + vec2(6.0, 6.0)], Stroke::new(2.0, c));
+                    ui.painter().circle_stroke(r.center(), 8.5, Stroke::new(theme::stroke::FOCUS, c));
+                    ui.painter().line_segment([r.center() + vec2(-6.0, -6.0), r.center() + vec2(6.0, 6.0)], Stroke::new(theme::stroke::FOCUS, c));
                     if resp.on_hover_text(tr("Calendar colour")).clicked() {
                         pick = Some(None);
                     }
@@ -93,16 +93,16 @@ impl App {
                     .iter()
                     .map(|l| ui.painter().layout_no_wrap(format!("{}   {l}", icons::CHECK), font.clone(), muted).size().x)
                     .fold(0.0, f32::max);
-                let keys = ui.painter().layout_no_wrap("Shift+R".into(), FontId::monospace(theme::size::MICRO), muted).size().x;
+                let keys = ui.painter().layout_no_wrap("Shift+R".into(), FontId::monospace(theme::size::CAPTION), muted).size().x;
                 ui.set_width(longest + 2.0 * 10.0 + 16.0 + keys + 10.0 + 2.0 * 8.0);
                 // each row keeps its keys at the far end
                 let row = |ui: &mut egui::Ui, s: &Menu, icon: &str, label: &str, keys: &str, enabled: bool| -> bool {
                     ui.horizontal(|ui| {
                         let hit = s.item_if(ui, enabled, icon, label, false).clicked();
-                        ui.add_space(16.0);
+                        ui.add_space(theme::space::GROUP);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.add_space(10.0);
-                            ui.label(RichText::new(keys).monospace().size(theme::size::MICRO).color(muted));
+                            ui.add_space(theme::space::INSET);
+                            ui.label(RichText::new(keys).monospace().size(theme::size::CAPTION).color(muted));
                         });
                         hit
                     })
@@ -131,10 +131,10 @@ impl App {
             // the tick sits right after the words: a right-aligned one would
             // stretch the menu to its widest
             ui.horizontal(|ui| {
-                ui.add_space(10.0);
+                ui.add_space(theme::space::INSET);
                 ui.label(RichText::new(format!("{}   {}", icons::SHUFFLE, tr("Flexible task"))).size(theme::size::UI));
                 crate::guide::info_sized(ui, tr("The planner may move flexible tasks to make room for more important ones."), crate::guide::page::PLANNER, "Flexible tasks", theme::size::SMALL);
-                ui.add_space(6.0);
+                ui.add_space(theme::space::SNUG);
                 if ui.checkbox(&mut flexible, "").changed() {
                     self.snapshot();
                     if let Some(t) = self.data.task_mut(tid) {
@@ -223,7 +223,7 @@ impl Menu {
     pub fn start(ui: &mut egui::Ui) -> Self {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         ui.spacing_mut().button_padding = vec2(10.0, 7.0);
-        ui.add_space(2.0);
+        ui.add_space(theme::space::HAIR);
         Menu { seps: vec![] }
     }
 
@@ -234,19 +234,19 @@ impl Menu {
 
     /// A row that can be greyed out.
     pub fn item_if(&self, ui: &mut egui::Ui, enabled: bool, icon: &str, label: &str, red: bool) -> egui::Response {
-        let w = words(icon, label, red);
+        let w = words(icon, label, red, ui.visuals().dark_mode);
         ui.add_enabled(enabled, egui::Button::new(w))
     }
 
     /// A row that opens a smaller menu beside it.
     pub fn sub(&self, ui: &mut egui::Ui, icon: &str, label: &str, add: impl FnOnce(&mut egui::Ui)) {
-        ui.menu_button(words(icon, label, false), add);
+        ui.menu_button(words(icon, label, false, ui.visuals().dark_mode), add);
     }
 
     /// A small grey heading over the next part.
     pub fn heading(&self, ui: &mut egui::Ui, text: &str) {
         ui.horizontal(|ui| {
-            ui.add_space(10.0);
+            ui.add_space(theme::space::INSET);
             let c = ui.visuals().weak_text_color();
             ui.label(RichText::new(text).size(theme::size::BODY).color(c));
         });
@@ -260,7 +260,7 @@ impl Menu {
 
     /// Draws the lines across the width the menu took.
     pub fn end(self, ui: &mut egui::Ui) {
-        ui.add_space(2.0);
+        ui.add_space(theme::space::HAIR);
         let x = ui.min_rect().x_range();
         let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
         for y in self.seps {
@@ -269,10 +269,10 @@ impl Menu {
     }
 }
 
-fn words(icon: &str, label: &str, red: bool) -> RichText {
+fn words(icon: &str, label: &str, red: bool, dark: bool) -> RichText {
     let t = RichText::new(format!("{icon}   {label}")).size(theme::size::UI);
     if red {
-        t.color(theme::DANGER)
+        t.color(theme::danger(dark))
     } else {
         t
     }

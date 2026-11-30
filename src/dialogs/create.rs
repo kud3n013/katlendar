@@ -36,7 +36,7 @@ impl App {
                 // what the block becomes: a task session, a plain event or a frame
                 ui.horizontal(|ui| {
                     for (kind, label) in [(CreateKind::Task, tr("Task")), (CreateKind::Event, tr("Event")), (CreateKind::Frame, tr("Frame"))] {
-                        let r = ui.selectable_label(c.kind == kind, RichText::new(label).size(theme::size::CAPTION));
+                        let r = ui.selectable_label(c.kind == kind, RichText::new(label).size(theme::size::LABEL));
                         let r = if kind == CreateKind::Frame { r.on_hover_text(tr("Reserve this time every week for a kind of work")) } else { r };
                         if r.clicked() {
                             c.kind = kind;
@@ -53,7 +53,7 @@ impl App {
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut c.ev.title)
                         .hint_text(hint)
-                        .font(FontId::proportional(theme::size::HEADING))
+                        .font(FontId::proportional(theme::size::TITLE))
                         .desired_width(f32::INFINITY),
                 );
                 if c.focus {
@@ -68,7 +68,7 @@ impl App {
                 let outer_ui = ui;
                 let mut morph = morph_begin(outer_ui, c.kind as u8);
                 let ui = &mut morph;
-                ui.add_space(4.0);
+                ui.add_space(theme::space::TIGHT);
                 let label = |ui: &mut egui::Ui, t: &str| ui.label(RichText::new(t).color(muted));
                 egui::Grid::new("creategrid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
                     // a task leads with its list, where an event has its calendar,
@@ -187,7 +187,7 @@ impl App {
                 });
                 morph_end(outer_ui, &morph);
                 let ui = outer_ui;
-                ui.add_space(4.0);
+                ui.add_space(theme::space::TIGHT);
                 ui.horizontal(|ui| {
                     if ui.button(RichText::new(tr("Save")).strong()).on_hover_text(tr("Enter")).clicked() {
                         save = true;

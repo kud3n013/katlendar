@@ -96,9 +96,9 @@ impl App {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_width(236.0);
                 self.look_fields(ui, &mut d.look, "", Some(tr("List name")), d.fresh);
-                ui.add_space(8.0);
+                ui.add_space(theme::space::ITEM);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(tr("Enter to add")).size(theme::size::TINY).color(muted));
+                    ui.label(RichText::new(tr("Enter to add")).size(theme::size::SMALL).color(muted));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let named = !d.look.0.trim().is_empty();
                         ui.add_enabled(named, egui::Button::new(tr("Add list"))).clicked()
@@ -135,7 +135,7 @@ impl App {
             if focus {
                 r.request_focus();
             }
-            ui.add_space(6.0);
+            ui.add_space(theme::space::SNUG);
         }
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
@@ -150,18 +150,18 @@ impl App {
                 }
             }
         });
-        ui.add_space(6.0);
+        ui.add_space(theme::space::SNUG);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
             for glyph in std::iter::once(default).chain(icons::LIST_ICONS) {
                 let (gr, gresp) = ui.allocate_exact_size(vec2(27.0, 27.0), Sense::click());
                 let on = look.2 == glyph;
                 if on || gresp.hovered() {
-                    fill_squircle(ui.painter(), gr, theme::RADIUS, mix(side, text, if on { 0.16 } else { 0.08 }));
+                    fill_squircle(ui.painter(), gr, theme::radius::BLOCK, mix(side, text, if on { 0.16 } else { 0.08 }));
                 }
                 let c = if on { rgb(look.1) } else { muted };
                 if glyph.is_empty() {
-                    ui.painter().circle_stroke(gr.center(), 5.5, Stroke::new(2.0, c));
+                    ui.painter().circle_stroke(gr.center(), 5.5, Stroke::new(theme::stroke::FOCUS, c));
                 } else {
                     ui.painter().text(gr.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(theme::size::UI), c);
                 }

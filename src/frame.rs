@@ -108,13 +108,14 @@ impl eframe::App for App {
             s.visuals.override_text_color = Some(text);
             s.visuals.selection.bg_fill = theme::ACCENT;
             s.visuals.selection.stroke.color = Color32::WHITE;
-            s.spacing.item_spacing = egui::vec2(8.0, 6.0);
-            s.spacing.button_padding = egui::vec2(8.0, 4.0);
+            s.spacing.item_spacing = egui::vec2(theme::space::ITEM, theme::space::SNUG);
+            s.spacing.button_padding = egui::vec2(theme::space::ITEM, theme::space::TIGHT);
             s.animation_time = motion::NORMAL.secs();
-            // the one corner radius, everywhere
-            let cr = egui::CornerRadius::same(theme::RADIUS as u8);
-            s.visuals.window_corner_radius = cr;
-            s.visuals.menu_corner_radius = cr;
+            // controls get the control corner, what floats above the page the popup corner
+            let cr = egui::CornerRadius::same(theme::radius::CONTROL as u8);
+            let popup = egui::CornerRadius::same(theme::radius::POPUP as u8);
+            s.visuals.window_corner_radius = popup;
+            s.visuals.menu_corner_radius = popup;
             for w in [
                 &mut s.visuals.widgets.noninteractive,
                 &mut s.visuals.widgets.inactive,

@@ -123,12 +123,12 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
         (ink, mix(ink, fill, 0.25))
     };
     match it.grad {
-        Some(g) => theme::fill_gradient_squircle(p, r, theme::RADIUS, g.map(fill_of)),
-        None => fill_squircle(p, r, theme::RADIUS, fill),
+        Some(g) => theme::fill_gradient_squircle(p, r, theme::radius::BLOCK, g.map(fill_of)),
+        None => fill_squircle(p, r, theme::radius::BLOCK, fill),
     }
     if selected || is_task || it.grad.is_none() {
         let edge = if selected { pal.text } else if is_task { mix(pal.bg, it.color, 0.75) } else { fill };
-        stroke_squircle(p, r.shrink(0.5), theme::RADIUS, Stroke::new(if selected { 1.5 } else { 1.0 }, edge));
+        stroke_squircle(p, r.shrink(0.5), theme::radius::BLOCK, Stroke::new(if selected { 1.5 } else { 1.0 }, edge));
     }
     let mut x = r.left() + 6.0;
     let tall = r.height() >= 36.0;
@@ -141,10 +141,10 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
     }
     let clip = p.with_clip_rect(r.shrink(2.0).intersect(p.clip_rect()));
     let title = if it.title.is_empty() { tr("New Event") } else { &it.title };
-    let title_font = theme::bold(theme::size::CAPTION);
+    let title_font = theme::bold(theme::size::LABEL);
     let mut ty = r.top() + 2.5;
     if tall {
-        clip.text(pos2(x, r.top() + 3.0), Align2::LEFT_TOP, &it.sub, FontId::proportional(theme::size::TINY), sub);
+        clip.text(pos2(x, r.top() + 3.0), Align2::LEFT_TOP, &it.sub, FontId::proportional(theme::size::SMALL), sub);
         ty = r.top() + 18.0;
     }
     let mut tx = x;
@@ -160,7 +160,7 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
         }
         tx = c.right() + 7.0;
     }
-    let font = if !tall && r.height() < 20.0 { theme::bold(theme::size::MICRO) } else { title_font };
+    let font = if !tall && r.height() < 20.0 { theme::bold(theme::size::CAPTION) } else { title_font };
     clip.text(pos2(tx, ty), Align2::LEFT_TOP, title, font, text);
 }
 

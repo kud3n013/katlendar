@@ -22,7 +22,7 @@ impl App {
                 )
                 .wrap(),
             );
-            ui.add_space(10.0);
+            ui.add_space(theme::space::INSET);
         }
         let q = &mut self.data.prefs.quick;
         let presets: Vec<(QuickPreset, String)> = QuickPreset::ALL.iter().map(|p| (*p, p.label().to_string())).collect();
@@ -43,7 +43,7 @@ impl App {
             let tip = trf("Marks for the {}, split by spaces. A mark of two or more letters is a word before the value.", &[&k.label().to_lowercase()]);
             row(ui, k.label(), &tip, |ui| {
                 ui.add(egui::TextEdit::singleline(toks.get_mut(k)).desired_width(110.0).hint_text(tr("none")));
-                ui.add_space(10.0);
+                ui.add_space(theme::space::INSET);
                 ui.label(RichText::new(sample).size(theme::size::UI).color(muted));
             });
         }
@@ -57,9 +57,9 @@ impl App {
             return;
         }
         ui.label(RichText::new(tr("Abbreviations")).font(theme::bold(20.0)));
-        ui.add_space(2.0);
+        ui.add_space(theme::space::HAIR);
         ui.label(RichText::new(tr("A word of yours that stands for others: \"eod\" for \"at 17:00\", \"w\" for \">Work\".")).size(theme::size::UI).color(muted));
-        ui.add_space(6.0);
+        ui.add_space(theme::space::SNUG);
         let mut remove = None;
         for (i, (short, long)) in q.abbrevs.iter_mut().enumerate() {
             ui.horizontal(|ui| {
@@ -79,14 +79,14 @@ impl App {
         }
         divider(ui, border);
         ui.label(RichText::new(tr("Try it")).font(theme::bold(20.0)));
-        ui.add_space(4.0);
+        ui.add_space(theme::space::TIGHT);
         let id = ids::quick_try();
         let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
         ui.add(egui::TextEdit::singleline(&mut text).hint_text(q.tokens().hint()).desired_width(f32::INFINITY));
         let now = App::now();
         let r = parse_quick(&text, now.date(), q);
         if !text.trim().is_empty() {
-            ui.add_space(4.0);
+            ui.add_space(theme::space::TIGHT);
             ui.label(RichText::new(format!("\u{201c}{}\u{201d}", r.title)).size(theme::size::UI));
             let chips = r.chips(now, hour12);
             if !chips.is_empty() {
