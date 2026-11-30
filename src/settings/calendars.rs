@@ -1,0 +1,396 @@
+//! Settings › Calendars: accounts, feeds and signing in.
+
+use super::*;
+
+impl App {
+    pub(super) fn page_calendars(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        if finding(ui) {
+            let names: Vec<&str> = self.data.calendars.iter().filter(|c| c.url.is_some()).map(|c| c.name.as_str()).collect();
+            let words = [&["integration", "subscription", "link", "url", "ics", "webcal", "feed", "proton", "import", "refresh", "unsubscribe", "account", "caldav", "nextcloud", "fastmail", "radicale", "sync", "password", "keyring", "sign in", "server", "google", "gmail", "oauth", "client id", "microsoft", "outlook", "office 365", "entra", "todoist", "api token", "tasks", "to-do"][..], &names].concat();
+            page_result(ui, Page::Calendars, tr("Subscribe to a calendar"), tr("Bring other calendars in by their link, such as Proton Calendar"), &words);
+            return;
+        }
+        let (muted, border, side, text) = (self.pal.muted, self.pal.border, self.pal.side, self.pal.text);
+        heading(ui, tr("Integrate your calendars"));
+        ui.add(egui::Label::new(RichText::new(tr("Bring calendars in from a link or from an account. Pick a kind to set it up.")).size(theme::size::LARGE).color(muted)).wrap());
+        ui.add_space(12.0);
+        // one button per kind; the chosen one shows its form below
+        const KINDS: [(u8, &str); 7] = [(1, later("Calendar feed")), (2, "CalDAV"), (3, "Nextcloud"), (4, "Google"), (5, "Microsoft"), (6, "Proton"), (7, "Todoist")];
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+            let w = ((ui.available_width() - 60.0) / KINDS.len() as f32).floor().clamp(96.0, 230.0);
+            for (kind, label) in KINDS {
+                let on = self.sub_kind == kind;
+                let b = egui::Button::new(RichText::new(tr(label)).size(theme::size::UI))
+                    .min_size(vec2(w, 48.0))
+                    .corner_radius(theme::RADIUS)
+                    .fill(mix(side, text, if on { 0.2 } else { 0.09 }))
+                    .stroke(Stroke::new(1.0, if on { self.pal.accent } else { Color32::TRANSPARENT }));
+                if ui.add(b).clicked() {
+                    self.sub_kind = if on { 0 } else { kind };
+                    self.acct_error = None;
+                }
+            }
+        });
+        if self.sub_kind != 0 {
+            ui.add_space(12.0);
+            egui::Frame::new().fill(mix(side, text, 0.04)).stroke(Stroke::new(1.0, border)).corner_radius(theme::CARD_RADIUS).inner_margin(Margin::same(16)).show(ui, |ui| {
+                let help = |ui: &mut egui::Ui, t: &str| {
+                    ui.add(egui::Label::new(RichText::new(t).size(theme::size::BODY).color(muted)).wrap());
+                    ui.add_space(6.0);
+                };
+                let field = |ui: &mut egui::Ui, value: &mut String, hint: &str, secret: bool| {
+                    let r = ui.add(
+                        egui::TextEdit::singleline(value)
+                            .hint_text(hint)
+                            .password(secret)
+                            .font(FontId::proportional(theme::size::UI))
+                            .margin(Margin::symmetric(10, 8))
+                            .desired_width(f32::INFINITY),
+                    );
+                    ui.add_space(4.0);
+                    r
+                };
+                let accent = self.pal.accent;
+                let go = |ui: &mut egui::Ui, label: &str, enabled: bool| {
+                    ui.add_space(2.0);
+                    ui.add_enabled(enabled, egui::Button::new(RichText::new(label).size(theme::size::UI).color(Color32::WHITE)).fill(accent).corner_radius(theme::RADIUS)).clicked()
+                };
+                let waiting = self.nextcloud_wait.is_some();
+                let both_ways = tr("Its calendars come in and stay in step both ways: what you change here is sent to the server. Repeating events can't be changed here yet.");
+                match self.sub_kind {
+                    1 => {
+                        // one field takes every kind of link: plain .ics feeds, webcal,
+                        // and shared links from Proton, Google, Outlook or iCloud
+                        help(ui, tr("Paste the calendar's link: an https://, http:// or webcal:// address, such as a .ics feed or a shared link from Proton, Google, Outlook or iCloud. A calendar brought in by its link is read-only. For Proton Calendar, open Settings > Calendars, pick the calendar, choose \"Share with anyone\" and copy the link."));
+                        let r = field(ui, &mut self.sub_url, "https://…/calendar.ics  or  webcal://…", false);
+                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if ics::normalize_url(&self.sub_url).ok().as_deref().map(ics::is_proton).unwrap_or(false) {
+                            ui.label(RichText::new(tr("Proton Calendar link recognised")).size(theme::size::CAPTION).color(theme::SUCCESS));
+                        }
+                        ui.horizontal(|ui| {
+                            ui.add(egui::TextEdit::singleline(&mut self.sub_name).hint_text(tr("Name (optional)")).font(FontId::proportional(theme::size::UI)).margin(Margin::symmetric(10, 8)).desired_width(260.0));
+                            let b = egui::Button::new(RichText::new(tr("Subscribe")).size(theme::size::UI).color(Color32::WHITE)).fill(accent).corner_radius(theme::RADIUS);
+                            if ui.add(b).clicked() || enter {
+                                let count = self.data.calendars.len();
+                                self.subscribe(ctx);
+                                if self.data.calendars.len() > count {
+                                    self.sub_kind = 0;
+                                }
+                            }
+                        });
+                    }
+                    2 => {
+                        help(ui, &trf("Sign in to a calendar server that speaks CalDAV, such as Fastmail, Radicale or Baïkal. {}", &[&both_ways]));
+                        field(ui, &mut self.acct_server, tr("Server address, such as https://cloud.example.org"), false);
+                        field(ui, &mut self.acct_user, tr("User name"), false);
+                        let r = field(ui, &mut self.acct_pass, tr("App password"), true);
+                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        help(ui, tr("Make an app password in the server's security settings and use it here, not your main password. It is kept in your desktop's keyring, never in katlendar's files."));
+                        let connecting = self.data.accounts.iter().any(|a| a.home.is_none() && self.sync.syncing.contains(&a.id));
+                        ui.horizontal(|ui| {
+                            if (go(ui, tr("Connect"), !connecting) || enter) && !connecting {
+                                self.connect_account(ctx);
+                            }
+                            if connecting {
+                                ui.spinner();
+                                ui.label(RichText::new(tr("Connecting…")).size(theme::size::UI).color(muted));
+                            }
+                        });
+                    }
+                    3 => {
+                        help(ui, &trf("Only the server's address is needed. Nextcloud's own sign-in page opens in your browser and hands katlendar an app password of its own, which goes into your desktop's keyring. {}", &[&both_ways]));
+                        field(ui, &mut self.acct_server, tr("Server address, such as https://cloud.example.org"), false);
+                        if go(ui, tr("Sign in with Nextcloud…"), !waiting) {
+                            self.connect_nextcloud(ctx);
+                        }
+                    }
+                    4 => {
+                        let builtin = !crate::sync::google::CLIENT_ID.is_empty();
+                        let guide = crate::guide::url(crate::guide::page::GOOGLE, if builtin { "Use your own app registration" } else { "" });
+                        let clients = "https://console.cloud.google.com/auth/clients";
+                        let own = |ui: &mut egui::Ui, id: &mut String, secret: &mut String| {
+                            field(ui, id, tr("Client ID, ending in .apps.googleusercontent.com"), false);
+                            // the client file Google offers for download fills both fields
+                            if id.trim_start().starts_with('{') {
+                                if let Some((i, s)) = crate::sync::google::from_client_json(id) {
+                                    *id = i;
+                                    *secret = s;
+                                }
+                            }
+                            field(ui, secret, tr("Client secret"), true);
+                        };
+                        if !builtin {
+                            help(ui, tr("katlendar has no registration of its own with Google, so you bring one: in the Google Cloud console, make a project, switch on the CalDAV API, set up the sign-in screen, choose Publish app under Audience, and make an OAuth client ID of the type \"Desktop app\". Paste its client ID and client secret here, or the whole JSON file it lets you download. Google then says the app isn't verified, because it hasn't reviewed a project you made yourself; go on through Advanced. A project left in Testing asks you to sign in again every 7 days."));
+                            field(ui, &mut self.g_email, tr("Your Google address"), false);
+                            setup_links(ui, &[(tr("Step-by-step guide"), &guide), (tr("Google Cloud console"), clients)]);
+                            own(ui, &mut self.g_client_id, &mut self.g_secret);
+                        } else {
+                            help(ui, tr("For Gmail and Google Workspace accounts. Google's sign-in page opens in your browser; katlendar is asked only to read and change your calendars, and the sign-in goes into your desktop's keyring. Changes go both ways."));
+                            field(ui, &mut self.g_email, tr("Your Google address"), false);
+                            egui::CollapsingHeader::new(RichText::new(tr("Use your own app registration")).size(theme::size::BODY).color(muted)).id_salt("g-own-app").show(ui, |ui| {
+                                help(ui, tr("Only if your organisation allows no outside apps. Make an OAuth client in the Google Cloud console as the guide shows and paste its client ID and secret, or its downloaded JSON file; leave these empty to sign in as katlendar."));
+                                setup_links(ui, &[(tr("Step-by-step guide"), &guide), (tr("Google Cloud console"), clients)]);
+                                own(ui, &mut self.g_client_id, &mut self.g_secret);
+                            });
+                        }
+                        if go(ui, tr("Sign in with Google…"), !waiting) {
+                            self.connect_google(ctx);
+                        }
+                    }
+                    6 => {
+                        help(ui, tr("Proton has no official way in for other calendar programs. katlendar signs in the way Proton's own apps do and decrypts your events on this computer. Your password is used once to sign in and is not kept; the keyring holds the session. Calendars of your own stay in step both ways; calendars shared with you, events with guests and repeating events can only be read. Proton may stop this from working at any time."));
+                        field(ui, &mut self.pr_user, tr("Your Proton address or user name"), false);
+                        field(ui, &mut self.pr_pass, tr("Password"), true);
+                        field(ui, &mut self.pr_code, tr("Two-factor code, if you use one"), false);
+                        field(ui, &mut self.pr_second, tr("Second (mailbox) password, if your account has one"), true);
+                        if self.pr_busy {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label(RichText::new(tr("Signing in to Proton…")).size(theme::size::BODY).color(muted));
+                            });
+                        } else if go(ui, tr("Sign in to Proton"), true) {
+                            self.connect_proton(ctx);
+                        }
+                    }
+                    7 => {
+                        help(ui, tr("Each Todoist project comes in as a task list, and stays in step both ways: tasks you add, change, finish or delete here are sent to Todoist."));
+                        help(ui, tr("Paste your API token. In Todoist, open Settings > Integrations > Developer and copy it. It is kept in your desktop's keyring, never in katlendar's files. Anyone with the token can read and change your tasks, so don't share it."));
+                        setup_links(ui, &[(tr("Open Todoist's developer settings"), crate::sync::todoist::TOKEN_PAGE)]);
+                        let r = field(ui, &mut self.acct_pass, tr("API token"), true);
+                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        let connecting = self.data.accounts.iter().any(|a| a.todoist && a.home.is_none() && self.sync.syncing.contains(&a.id));
+                        ui.horizontal(|ui| {
+                            if (go(ui, tr("Connect"), !connecting) || enter) && !connecting {
+                                self.connect_todoist(ctx);
+                            }
+                            if connecting {
+                                ui.spinner();
+                                ui.label(RichText::new(tr("Connecting…")).size(theme::size::UI).color(muted));
+                            }
+                        });
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(tr("katlendar is not created by, affiliated with, or supported by Todoist.")).size(theme::size::CAPTION).color(muted));
+                    }
+                    _ => {
+                        let builtin = !crate::sync::graph::CLIENT_ID.is_empty();
+                        let guide = crate::guide::url(crate::guide::page::MICROSOFT, if builtin { "Use your own app registration" } else { "" });
+                        let registrations = "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade";
+                        if !builtin {
+                            help(ui, tr("For Microsoft 365 and Outlook.com. katlendar has no registration of its own with Microsoft, so you bring one: in the Microsoft Entra admin center, register an app for accounts in any organisation and personal accounts, add the platform \"Mobile and desktop applications\" with the redirect address http://localhost, and allow the delegated Graph permission Calendars.ReadWrite. Paste its Application (client) ID here; there is no secret."));
+                            field(ui, &mut self.ms_email, tr("Your Microsoft address"), false);
+                            setup_links(ui, &[(tr("Step-by-step guide"), &guide), (tr("App registrations"), registrations)]);
+                            field(ui, &mut self.ms_client_id, tr("Application (client) ID"), false);
+                        } else {
+                            help(ui, tr("For Microsoft 365 work and school accounts and for Outlook.com, Hotmail and Live. Microsoft's sign-in page opens in your browser; katlendar is asked only to read and change your calendars, and the sign-in goes into your desktop's keyring. Changes go both ways."));
+                            field(ui, &mut self.ms_email, tr("Your Microsoft address"), false);
+                            egui::CollapsingHeader::new(RichText::new(tr("Use your own app registration")).size(theme::size::BODY).color(muted)).id_salt("ms-own-app").show(ui, |ui| {
+                                help(ui, tr("Only if your organisation allows no outside apps. Register an app in the Microsoft Entra admin center as the guide shows and paste its Application (client) ID; leave this empty to sign in as katlendar."));
+                                setup_links(ui, &[(tr("Step-by-step guide"), &guide), (tr("App registrations"), registrations)]);
+                                field(ui, &mut self.ms_client_id, tr("Application (client) ID"), false);
+                            });
+                        }
+                        if go(ui, tr("Sign in with Microsoft…"), !waiting) {
+                            self.connect_microsoft(ctx);
+                        }
+                    }
+                }
+                // a sign-in that is waiting for the browser
+                if let Some((login, _)) = self.nextcloud_wait.clone().filter(|_| self.sub_kind >= 3) {
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(RichText::new(tr("Waiting for you to sign in on the page that opened in your browser…")).size(theme::size::BODY).color(muted));
+                        if ui.add(egui::Button::new(RichText::new(tr("Cancel")).size(theme::size::BODY)).corner_radius(theme::BUTTON_RADIUS)).clicked() {
+                            self.cancel_nextcloud();
+                        }
+                    });
+                    if !login.is_empty() {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new(tr("If no page opened, open this one:")).size(theme::size::CAPTION).color(muted));
+                            ui.hyperlink_to(RichText::new("the sign-in page").size(theme::size::CAPTION), &login);
+                        });
+                    }
+                }
+                if let Some(e) = self.acct_error.as_ref().filter(|_| self.sub_kind >= 2) {
+                    ui.add_space(4.0);
+                    ui.add(egui::Label::new(RichText::new(e).size(theme::size::BODY).color(theme::DANGER)).wrap());
+                }
+            });
+        }
+        divider(ui, border);
+        heading(ui, tr("Manage integrations"));
+        let mut refresh: Option<u64> = None;
+        let mut remove: Option<u64> = None;
+        let subs: Vec<(u64, Calendar)> = self.data.calendars.iter().filter(|c| c.url.is_some()).map(|c| (c.id, c.clone())).collect();
+        if subs.is_empty() && !self.data.accounts.iter().any(|a| a.home.is_some()) {
+            ui.label(RichText::new(tr("Nothing is connected yet.")).size(theme::size::UI).color(muted));
+        }
+        for (i, c) in subs {
+            let url = c.url.clone().unwrap_or_default();
+            ui.allocate_ui_with_layout(vec2(ui.available_width(), 70.0), Layout::right_to_left(Align::Center), |ui| {
+                    ui.menu_button(RichText::new(icons::ELLIPSIS).size(theme::size::HEADING).color(muted), |ui| {
+                        if ui.button(tr("Refresh")).clicked() {
+                            refresh = Some(i);
+                            ui.close();
+                        }
+                        if ui.button(RichText::new(tr("Unsubscribe")).color(theme::DANGER)).clicked() {
+                            remove = Some(i);
+                            ui.close();
+                        }
+                    });
+                    ui.add_space(12.0);
+                    if self.sync.syncing.contains(&i) {
+                        ui.label(RichText::new(tr("Refreshing…")).size(theme::size::LARGE).color(muted));
+                        ui.spinner();
+                    } else if let Some(e) = &c.error {
+                        ui.label(RichText::new(tr("Not connected")).size(theme::size::LARGE).color(theme::DANGER)).on_hover_text(e);
+                    } else if c.last_sync.is_some() {
+                        ui.label(RichText::new(format!("{} Connected", icons::CHECK)).size(theme::size::LARGE).color(theme::SUCCESS));
+                    } else {
+                        ui.label(RichText::new(tr("Waiting")).size(theme::size::LARGE).color(muted));
+                    }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
+                ui.painter().circle_filled(r.center(), 7.0, rgb(c.color));
+                ui.painter().circle_stroke(r.center(), 13.0, Stroke::new(1.5, muted));
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.add_space(12.0);
+                    ui.add(egui::Label::new(RichText::new(&c.name).size(theme::size::TITLE)).truncate());
+                    let kind = if url == SECRET_URL {
+                        tr("Private link, kept in the keyring").to_string()
+                    } else if ics::is_proton(&url) { tr("Proton Calendar").to_string() } else { trf("Feed from {}", &[&ics::default_name(&url)]) };
+                    let when = c.last_sync.as_ref().map(|t| format!("  ·  refreshed {t}")).unwrap_or_default();
+                    ui.add(egui::Label::new(RichText::new(trf("{}{}", &[&kind, &when])).size(theme::size::BODY).color(muted)).truncate());
+                });
+                });
+            });
+            if let Some(e) = &c.error {
+                ui.add(egui::Label::new(RichText::new(e).size(theme::size::CAPTION).color(theme::DANGER)).wrap());
+            }
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+            ui.painter().rect_filled(r, 0.0, border);
+        }
+        if let Some(id) = refresh {
+            self.sync_feed(ctx, id);
+        }
+        if let Some(i) = remove {
+            let _ = self.drop_calendar(i);
+        }
+        self.accounts_section(ui, ctx);
+    }
+
+    /// The accounts the person signed in to, each with its calendars.
+    fn accounts_section(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let (muted, border) = (self.pal.muted, self.pal.border);
+        let mut sync_now: Option<u64> = None;
+        let mut remove: Option<u64> = None;
+        let mut changed = false;
+        // a calendar whose tasks are to be brought in, or no longer
+        let mut tasks_toggle: Option<(u64, bool)> = None;
+        let with_tasks: std::collections::HashSet<u64> = self.data.calendars.iter().filter(|c| self.data.calendar_tasks_on(c.id)).map(|c| c.id).collect();
+        // accounts still signing in for the first time are not listed yet
+        let accounts: Vec<Account> = self.data.accounts.iter().filter(|a| a.home.is_some()).cloned().collect();
+        for a in &accounts {
+            ui.add_space(6.0);
+            // the status and menu first; the name takes what is left
+            ui.allocate_ui_with_layout(vec2(ui.available_width(), 64.0), Layout::right_to_left(Align::Center), |ui| {
+                {
+                    ui.menu_button(RichText::new(icons::ELLIPSIS).size(theme::size::HEADING).color(muted), |ui| {
+                        if ui.button(tr("Sync now")).clicked() {
+                            sync_now = Some(a.id);
+                            ui.close();
+                        }
+                        if ui.button(RichText::new(tr("Sign out and remove")).color(theme::DANGER)).clicked() {
+                            remove = Some(a.id);
+                            ui.close();
+                        }
+                    });
+                    ui.add_space(12.0);
+                    let busy = self.sync.syncing.contains(&a.id) || self.data.calendars.iter().any(|c| c.account == Some(a.id) && self.sync.syncing.contains(&c.id));
+                    if busy {
+                        ui.label(RichText::new(tr("Syncing…")).size(theme::size::LARGE).color(muted));
+                        ui.spinner();
+                    } else if let Some(e) = &a.error {
+                        ui.label(RichText::new(tr("Not connected")).size(theme::size::LARGE).color(theme::DANGER)).on_hover_text(e);
+                    } else {
+                        ui.label(RichText::new(format!("{} Connected", icons::CHECK)).size(theme::size::LARGE).color(theme::SUCCESS));
+                    }
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.add_space(10.0);
+                        ui.add(egui::Label::new(RichText::new(a.label()).size(theme::size::TITLE)).truncate());
+                        let when = a.last_sync.as_ref().map(|t| format!("  ·  synced {t}")).unwrap_or_default();
+                        let kind = if a.todoist { tr("Todoist account") } else if a.proton { tr("Proton account") } else if a.microsoft { tr("Microsoft account") } else if a.google { tr("Google account") } else if a.nextcloud { tr("Nextcloud account") } else { tr("CalDAV account") };
+                        ui.add(egui::Label::new(RichText::new(trf("{}{}", &[&kind, &when])).size(theme::size::BODY).color(muted)).truncate());
+                    });
+                });
+            });
+            if let Some(e) = &a.error {
+                ui.add(egui::Label::new(RichText::new(e).size(theme::size::CAPTION).color(theme::DANGER)).wrap());
+            }
+            // its calendars: a tick brings one in and keeps it in step
+            for c in self.data.calendars.iter_mut().filter(|c| c.account == Some(a.id)) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(14.0);
+                    if ui.checkbox(&mut c.visible, "").on_hover_text(tr("Show and sync this calendar")).changed() {
+                        changed = true;
+                        if c.visible {
+                            sync_now = Some(a.id);
+                        }
+                    }
+                    let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                    ui.painter().circle_filled(r.center(), 6.0, rgb(c.color));
+                    ui.label(RichText::new(&c.name).size(theme::size::UI));
+                    if c.read_only {
+                        ui.label(RichText::new("read-only").size(theme::size::CAPTION).color(muted));
+                    }
+                    if let Some(e) = &c.error {
+                        ui.label(RichText::new("could not sync").size(theme::size::CAPTION).color(theme::DANGER)).on_hover_text(e);
+                    }
+                    if c.holds_tasks {
+                        let mut on = with_tasks.contains(&c.id);
+                        if ui.checkbox(&mut on, RichText::new("tasks too").size(theme::size::CAPTION).color(muted)).on_hover_text(tr("Bring the tasks kept in this calendar in as a task list")).changed() {
+                            tasks_toggle = Some((c.id, on));
+                        }
+                    }
+                });
+            }
+            // lists on the server that hold only tasks
+            for l in self.data.lists.iter().filter(|l| l.account == Some(a.id) && !self.data.calendars.iter().any(|c| c.account == l.account && c.remote_id == l.remote_id)) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add_space(42.0);
+                    let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                    ui.painter().circle_filled(r.center(), 6.0, rgb(l.color));
+                    ui.label(RichText::new(&l.name).size(theme::size::UI));
+                    ui.label(RichText::new(if l.read_only { "task list, read-only" } else { "task list" }).size(theme::size::CAPTION).color(muted));
+                    if let Some(e) = &l.error {
+                        ui.label(RichText::new("could not sync").size(theme::size::CAPTION).color(theme::DANGER)).on_hover_text(e);
+                    }
+                });
+            }
+            ui.add_space(6.0);
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+            ui.painter().rect_filled(r, 0.0, border);
+        }
+        if changed {
+            self.commit();
+        }
+        if let Some((cal, on)) = tasks_toggle {
+            self.set_calendar_tasks(ctx, cal, on);
+        }
+        if let Some(id) = sync_now {
+            self.sync.backoff.remove(&id);
+            self.sync_account(ctx, id, None);
+        }
+        if let Some(id) = remove {
+            self.remove_account(id);
+        }
+        ui.add_space(14.0);
+        ui.checkbox(&mut self.data.prefs.plaintext_secrets, RichText::new(tr("Keep passwords in a file when no keyring is running")).size(theme::size::BODY))
+            .on_hover_text(trf("Off by default. When on, and only if no keyring answers, passwords go to {} as plain text that only you can read.", &[&secrets::file_path().display()]));
+    }
+}
