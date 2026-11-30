@@ -6,7 +6,7 @@ impl App {
     /// How the quick task field reads text: a preset of marks like another
     /// app's, each mark changeable, plain dates, and the person's own words.
     pub(super) fn page_quick_add(&mut self, ui: &mut egui::Ui) {
-        let (muted, border, accent) = (self.pal.muted, self.pal.border, self.pal.accent);
+        let (muted, accent) = (self.pal.muted, self.pal.accent);
         let hour12 = self.data.prefs.hour12;
         heading(ui, tr("Quick add"));
         let searching = finding(ui);
@@ -35,7 +35,7 @@ impl App {
         row(ui, tr("Numeric dates"), "", |ui| {
             combo(ui, "qd", &mut q.day_first, &[(true, tr("Day/Month (12/4 is 12 April)").into()), (false, tr("Month/Day (12/4 is December 4)").into())])
         });
-        divider(ui, border);
+        gap(ui);
         let mut toks = q.tokens();
         let before = toks.clone();
         for k in Kind::ALL {
@@ -51,14 +51,13 @@ impl App {
             q.custom = toks;
             q.preset = QuickPreset::Custom;
         }
-        divider(ui, border);
+        gap(ui);
         if searching {
             page_result(ui, Page::QuickAdd, tr("Abbreviations"), tr("Your own short words, each standing for others"), &["tmr", "shortcut", "natural language", "todoist", "ticktick", "things"]);
             return;
         }
-        ui.label(RichText::new(tr("Abbreviations")).font(theme::bold(20.0)));
-        ui.add_space(theme::space::HAIR);
-        ui.label(RichText::new(tr("A word of yours that stands for others: \"eod\" for \"at 17:00\", \"w\" for \">Work\".")).size(theme::size::UI).color(muted));
+        heading(ui, tr("Abbreviations"));
+        ui.label(RichText::new(tr("A word of yours that stands for others: \u{201c}eod\u{201d} for \u{201c}at 17:00\u{201d}, \u{201c}w\u{201d} for \u{201c}>Work\u{201d}.")).size(theme::size::LABEL).color(muted));
         ui.add_space(theme::space::SNUG);
         let mut remove = None;
         for (i, (short, long)) in q.abbrevs.iter_mut().enumerate() {
@@ -77,9 +76,7 @@ impl App {
         if ui.add(controls::button(ui, Btn::Ghost, format!("{}  {}", icons::PLUS, tr("Add abbreviation")))).clicked() {
             q.abbrevs.push((String::new(), String::new()));
         }
-        divider(ui, border);
-        ui.label(RichText::new(tr("Try it")).font(theme::bold(20.0)));
-        ui.add_space(theme::space::TIGHT);
+        heading(ui, tr("Try it"));
         let id = ids::quick_try();
         let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
         ui.add(egui::TextEdit::singleline(&mut text).hint_text(q.tokens().hint()).desired_width(f32::INFINITY));

@@ -11,9 +11,7 @@ impl App {
         }
         let muted = self.pal.muted;
         let accent = self.pal.accent;
-        heading(ui, tr("Katlendar"));
-        ui.label(RichText::new(trf("Version {}", &[&env!("CARGO_PKG_VERSION")])).size(theme::size::UI));
-        ui.add_space(theme::space::TIGHT);
+        page_top(ui, tr("Katlendar"), &trf("Version {}", &[&env!("CARGO_PKG_VERSION")]));
         row(ui, tr("Check for updates"), tr("Ask GitHub on start and twice a day whether a newer version is out. Only the list of releases is fetched; nothing about you or your calendars is sent."), |ui| {
             switch(ui, &mut self.data.prefs.check_updates, accent);
         });

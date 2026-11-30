@@ -16,16 +16,11 @@ impl App {
             page_result(ui, Page::Colors, tr("Colour priority"), tr("Whose colour a block takes first: its tag's, its list's or its calendar's"), &["colour", "color", "priority", "order", "tag", "list", "calendar"]);
             return;
         }
-        let (muted, border) = (self.pal.muted, self.pal.border);
-        heading(ui, tr("Colours"));
-        ui.add(egui::Label::new(RichText::new(tr("Choose where a block on the calendar takes its colour from: its task's tag, its task's list or its calendar. A colour picked for a block or a task always wins.")).size(theme::size::UI).color(muted)).wrap());
-        ui.add_space(theme::space::INSET);
+        let muted = self.pal.muted;
+        page_top(ui, tr("Colours"), tr("Choose where a block on the calendar takes its colour from: its task's tag, its task's list or its calendar. A colour picked for a block or a task always wins."));
         let p = &mut self.data.prefs;
         row(ui, tr("Block colours"), scheme_tip, |ui| combo(ui, "scheme", &mut p.block_scheme, &schemes));
-        divider(ui, border);
-
-        ui.label(RichText::new(tr("Colour priority")).font(theme::bold(20.0)));
-        ui.add_space(theme::space::HAIR);
+        heading(ui, tr("Colour priority"));
         ui.add(egui::Label::new(RichText::new(tr("Drag to reorder: the one on top comes first. Untick one to leave its colour out.")).size(theme::size::UI).color(muted)).wrap());
         ui.add_space(theme::space::ITEM);
         let mut order = p.color_order();
@@ -35,11 +30,8 @@ impl App {
         if order != before {
             p.color_order = order;
         }
-        divider(ui, border);
-
         // what that looks like, with colours of the palette
-        ui.label(RichText::new(tr("Preview")).font(theme::bold(20.0)));
-        ui.add_space(theme::space::SNUG);
+        heading(ui, tr("Preview"));
         let sample = BlockColors { list: Some(EVENT_COLORS[8].0), tag: Some(EVENT_COLORS[2].0), cal: Some(EVENT_COLORS[6].0) };
         let blocks = [
             (tr("Task with a tag"), sample, true),

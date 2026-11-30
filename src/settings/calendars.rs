@@ -11,9 +11,7 @@ impl App {
             return;
         }
         let (muted, border, side, text) = (self.pal.muted, self.pal.border, self.pal.side, self.pal.text);
-        heading(ui, tr("Integrate your calendars"));
-        ui.add(egui::Label::new(RichText::new(tr("Bring calendars in from a link or from an account. Pick a kind to set it up.")).size(theme::size::UI).color(muted)).wrap());
-        ui.add_space(theme::space::INSET);
+        page_top(ui, tr("Integrate your calendars"), tr("Bring calendars in from a link or from an account. Pick a kind to set it up."));
         // one button per kind; the chosen one shows its form below
         const KINDS: [(u8, &str); 7] = [(1, later("Calendar feed")), (2, "CalDAV"), (3, "Nextcloud"), (4, "Google"), (5, "Microsoft"), (6, "Proton"), (7, "Todoist")];
         ui.horizontal_wrapped(|ui| {
@@ -217,7 +215,6 @@ impl App {
                 }
             });
         }
-        divider(ui, border);
         heading(ui, tr("Manage integrations"));
         let mut refresh: Option<u64> = None;
         let mut remove: Option<u64> = None;
@@ -256,7 +253,7 @@ impl App {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.add_space(theme::space::INSET);
-                    ui.add(egui::Label::new(RichText::new(&c.name).size(theme::size::TITLE)).truncate());
+                    ui.add(egui::Label::new(RichText::new(&c.name).size(theme::size::UI)).truncate());
                     let kind = if url == SECRET_URL {
                         tr("Private link, kept in the keyring").to_string()
                     } else if ics::is_proton(&url) { tr("Proton Calendar").to_string() } else { trf("Feed from {}", &[&ics::default_name(&url)]) };
@@ -321,7 +318,7 @@ impl App {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         ui.add_space(theme::space::INSET);
-                        ui.add(egui::Label::new(RichText::new(a.label()).size(theme::size::TITLE)).truncate());
+                        ui.add(egui::Label::new(RichText::new(a.label()).size(theme::size::UI)).truncate());
                         let when = a.last_sync.as_ref().map(|t| format!("  ·  synced {t}")).unwrap_or_default();
                         let kind = if a.todoist { tr("Todoist account") } else if a.proton { tr("Proton account") } else if a.microsoft { tr("Microsoft account") } else if a.google { tr("Google account") } else if a.nextcloud { tr("Nextcloud account") } else { tr("CalDAV account") };
                         ui.add(egui::Label::new(RichText::new(trf("{}{}", &[&kind, &when])).size(theme::size::BODY).color(muted)).truncate());
@@ -348,7 +345,7 @@ impl App {
                         ui.label(RichText::new("read-only").size(theme::size::LABEL).color(muted));
                     }
                     if let Some(e) = &c.error {
-                        ui.label(RichText::new("could not sync").size(theme::size::LABEL).color(theme::danger(ui.visuals().dark_mode))).on_hover_text(e);
+                        ui.label(RichText::new(tr("could not sync")).size(theme::size::LABEL).color(theme::danger(ui.visuals().dark_mode))).on_hover_text(e);
                     }
                     if c.holds_tasks {
                         let mut on = with_tasks.contains(&c.id);
@@ -367,7 +364,7 @@ impl App {
                     ui.label(RichText::new(&l.name).size(theme::size::UI));
                     ui.label(RichText::new(if l.read_only { "task list, read-only" } else { "task list" }).size(theme::size::LABEL).color(muted));
                     if let Some(e) = &l.error {
-                        ui.label(RichText::new("could not sync").size(theme::size::LABEL).color(theme::danger(ui.visuals().dark_mode))).on_hover_text(e);
+                        ui.label(RichText::new(tr("could not sync")).size(theme::size::LABEL).color(theme::danger(ui.visuals().dark_mode))).on_hover_text(e);
                     }
                 });
             }

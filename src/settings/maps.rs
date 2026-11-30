@@ -4,13 +4,7 @@ use super::*;
 
 impl App {
     pub(super) fn page_maps(&mut self, ui: &mut egui::Ui) {
-        let muted = self.pal.muted;
-        heading(ui, tr("Maps"));
-        if !finding(ui) {
-            let note = tr("Searching for a place sends what you type, and the part of the world the map shows, to Photon (komoot's, unless you set your own) or to Google. A map under a place is fetched from OpenStreetMap or Google when it is shown. Spots found with Google stay on this computer for 30 days and are never sent to your calendar servers.");
-            ui.add(egui::Label::new(RichText::new(note).size(theme::size::UI).color(muted)).wrap());
-            ui.add_space(theme::space::INSET);
-        }
+        page_top(ui, tr("Maps"), tr("Searching for a place sends what you type, and the part of the world the map shows, to Photon (komoot's, unless you set your own) or to Google. A map under a place is fetched from OpenStreetMap or Google when it is shown. Spots found with Google stay on this computer for 30 days and are never sent to your calendar servers."));
         let p = &mut self.data.prefs;
         row(ui, tr("Open places in"), tr("The map the button beside a place opens it on: Google Maps, Apple Maps, OpenStreetMap or the map app. Also for directions."), |ui| {
             let opts: Vec<(OpenIn, String)> = OpenIn::all().into_iter().map(|o| (o, o.name().to_string())).collect();
@@ -52,7 +46,7 @@ impl App {
             return;
         }
         heading(ui, title);
-        ui.add(egui::Label::new(RichText::new(what).size(theme::size::UI).color(muted)).wrap());
+        ui.add(egui::Label::new(RichText::new(what).size(theme::size::LABEL).color(muted)).wrap());
         ui.add_space(theme::space::SNUG);
         let follow = tr("As above").to_string();
         let providers = [(None, follow.clone()), (Some(MapProvider::OpenStreetMap), MapProvider::OpenStreetMap.name().to_string()), (Some(MapProvider::Google), MapProvider::Google.name().to_string())];
