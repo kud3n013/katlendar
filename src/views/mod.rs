@@ -144,7 +144,7 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
     let title_font = theme::bold(theme::size::LABEL);
     let mut ty = r.top() + 2.5;
     if tall {
-        clip.text(pos2(x, r.top() + 3.0), Align2::LEFT_TOP, &it.sub, FontId::proportional(theme::size::SMALL), sub);
+        text_fit(&clip, pos2(x, r.top() + 3.0), Align2::LEFT_TOP, &it.sub, FontId::proportional(theme::size::SMALL), sub, r.right() - 4.0);
         ty = r.top() + 18.0;
     }
     let mut tx = x;
@@ -161,10 +161,20 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
         tx = c.right() + 7.0;
     }
     let font = if !tall && r.height() < 20.0 { theme::bold(theme::size::CAPTION) } else { title_font };
-    clip.text(pos2(tx, ty), Align2::LEFT_TOP, title, font, text);
+    text_fit(&clip, pos2(tx, ty), Align2::LEFT_TOP, title, font, text, r.right() - 4.0);
 }
 
 /// A block drawn as on the calendar, for a preview: a task's when `task`.
+/// Text on one line that ends in "…" where it would pass `right`, rather
+/// than being cut off by the block's edge.
+pub(crate) fn text_fit(p: &egui::Painter, pos: Pos2, align: Align2, text: impl Into<String>, font: FontId, color: Color32, right: f32) {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width((right - pos.x).max(0.0));
+    let g = p.layout_job(job);
+    let at = align.anchor_size(pos, g.size()).min;
+    p.galley(at, g, color);
+}
+
 pub(crate) fn sample_block(p: &egui::Painter, pal: &Palette, rect: Rect, title: &str, sub: &str, paint: BlockPaint, task: bool) {
     let (color, grad) = match paint {
         BlockPaint::Solid(c) => (rgb(c), None),
