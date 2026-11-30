@@ -65,7 +65,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new(tr("Frames")).font(theme::bold(20.0)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let b = egui::Button::new(RichText::new("+ New frame").size(theme::size::UI).color(Color32::WHITE)).fill(self.pal.accent).corner_radius(theme::radius::CONTROL);
+                let b = controls::button(ui, Btn::Secondary, tr("+ New frame"));
                 if ui.add(b).clicked() {
                     let cal = self.data.first_own_calendar();
                     self.open_new_frame(App::now().date(), 9 * 60, 11 * 60, cal, String::new());
@@ -106,7 +106,7 @@ impl App {
             // the buttons first, so the text is cut short rather than run under them
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 56.0), Layout::right_to_left(Align::Center), |ui| {
                 switch(ui, &mut f.enabled, accent).on_hover_text(if f.enabled { tr("On: the planner uses it") } else { tr("Off: the planner skips it") });
-                let b = egui::Button::new(RichText::new(format!("{} Edit", icons::PEN)).size(theme::size::BODY)).fill(mix(side, text, 0.07)).corner_radius(theme::radius::CONTROL);
+                let b = controls::compact(ui, Btn::Secondary, format!("{} {}", icons::PEN, tr("Edit")));
                 if ui.add(b).clicked() {
                     edit = Some(id);
                 }

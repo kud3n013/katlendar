@@ -102,6 +102,8 @@ impl eframe::App for App {
         self.pal = Palette::new(ctx.global_style().visuals.dark_mode);
         self.pal.accent = crate::rgb(self.data.main_color());
         let (bg, side, text) = (self.pal.bg, self.pal.side, self.pal.text);
+        let (fill, fill_hover) = (self.pal.fill, self.pal.fill_hover);
+        crate::controls::set_accent(ctx, self.pal.accent);
         ctx.global_style_mut(|s| {
             s.visuals.panel_fill = bg;
             s.visuals.window_fill = side;
@@ -125,6 +127,18 @@ impl eframe::App for App {
             ] {
                 w.corner_radius = cr;
             }
+            // buttons, combos and fields sit on a quiet fill that darkens on
+            // hover, with no edge (a field gets one when focused)
+            let w = &mut s.visuals.widgets;
+            w.inactive.weak_bg_fill = fill;
+            w.hovered.weak_bg_fill = fill_hover;
+            w.active.weak_bg_fill = crate::mix(fill_hover, text, 0.06);
+            w.open.weak_bg_fill = fill_hover;
+            w.hovered.bg_stroke = egui::Stroke::NONE;
+            w.active.bg_stroke = egui::Stroke::NONE;
+            w.hovered.expansion = 0.0;
+            w.active.expansion = 0.0;
+            s.visuals.text_edit_bg_color = Some(fill);
         });
 
         self.poll_sync(ctx);

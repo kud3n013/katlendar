@@ -74,7 +74,7 @@ impl App {
         if let Some(i) = remove {
             q.abbrevs.remove(i);
         }
-        if ui.add(egui::Button::new(RichText::new(format!("{}  {}", icons::PLUS, tr("Add abbreviation"))).size(theme::size::UI)).frame(false)).clicked() {
+        if ui.add(controls::button(ui, Btn::Ghost, format!("{}  {}", icons::PLUS, tr("Add abbreviation")))).clicked() {
             q.abbrevs.push((String::new(), String::new()));
         }
         divider(ui, border);

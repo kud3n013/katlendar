@@ -255,9 +255,10 @@ fn editor_buttons(ui: &mut egui::Ui, offer: Offer, asking: bool) -> Pressed {
         ui.horizontal(|ui| {
             ui.label(RichText::new(tr("Discard unsaved changes?")).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                out.keep = ui.button(tr("Keep editing")).on_hover_text(tr("Esc")).clicked();
-                out.discard = ui.button(tr("Discard")).clicked();
-                out.save = ui.button(RichText::new(tr("Save")).strong()).on_hover_text(tr("Ctrl+Enter")).clicked();
+                use crate::controls::{button, Btn};
+                out.save = ui.add(button(ui, Btn::Primary, tr("Save"))).on_hover_text(tr("Ctrl+Enter")).clicked();
+                out.keep = ui.add(button(ui, Btn::Secondary, tr("Keep editing"))).on_hover_text(tr("Esc")).clicked();
+                out.discard = ui.add(button(ui, Btn::Danger, tr("Discard"))).clicked();
             });
         });
         return out;
@@ -269,7 +270,8 @@ fn editor_buttons(ui: &mut egui::Ui, offer: Offer, asking: bool) -> Pressed {
         ui.label(RichText::new(ask).strong());
         ui.horizontal_wrapped(|ui| {
             for (scope, text) in [(SeriesScope::This, tr("This event")), (SeriesScope::Following, tr("This and following")), (SeriesScope::All, tr("All events"))] {
-                if ui.button(text).clicked() {
+                let kind = if what == ScopeFor::Delete { crate::controls::Btn::Danger } else { crate::controls::Btn::Secondary };
+                if ui.add(crate::controls::button(ui, kind, text)).clicked() {
                     out.scope = Some(scope);
                     match what {
                         ScopeFor::Save => out.save = true,
@@ -278,28 +280,32 @@ fn editor_buttons(ui: &mut egui::Ui, offer: Offer, asking: bool) -> Pressed {
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                out.keep = ui.button(tr("Back")).on_hover_text(tr("Esc")).clicked();
+                out.keep = ui.add(crate::controls::button(ui, crate::controls::Btn::Secondary, tr("Back"))).on_hover_text(tr("Esc")).clicked();
             });
         });
         return out;
     }
-    ui.horizontal(|ui| {
-        out.save = ui.button(RichText::new(tr("Save")).strong()).on_hover_text(tr("Ctrl+Enter")).clicked();
-        out.cancel = ui.button(tr("Cancel")).on_hover_text(tr("Esc")).clicked();
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    use crate::controls::{button, button_row, Btn};
+    button_row(
+        ui,
+        |ui| {
             if offer.delete {
-                out.delete = ui.button(tr("Delete")).clicked();
+                out.delete = ui.add(button(ui, Btn::Danger, tr("Delete"))).clicked();
             }
+        },
+        |ui| {
+            out.save = ui.add(button(ui, Btn::Primary, tr("Save"))).on_hover_text(tr("Ctrl+Enter")).clicked();
+            out.cancel = ui.add(button(ui, Btn::Secondary, tr("Cancel"))).on_hover_text(tr("Esc")).clicked();
             if let Some(skipped) = offer.skip {
                 let (text, tip) = if skipped {
                     (tr("Unskip"), tr("Show it as a usual event again"))
                 } else {
                     (tr("Skip"), tr("Keep it on the calendar, greyed, and let other blocks go over it"))
                 };
-                out.skip = ui.button(text).on_hover_text(tip).clicked();
+                out.skip = ui.add(button(ui, Btn::Secondary, text)).on_hover_text(tip).clicked();
             }
-        });
-    });
+        },
+    );
     out
 }
 
