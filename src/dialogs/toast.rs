@@ -32,7 +32,7 @@ impl App {
         let (mut do_undo, mut do_move, mut dismiss) = (false, false, false);
         let fill = mix(self.pal.side, self.pal.text, 0.12);
         // a warning wears a bright orange edge and sign, so it is not missed
-        let border = if warn { Stroke::new(2.0, theme::WARNING) } else { Stroke::new(1.0, self.pal.border) };
+        let border = if warn { Stroke::new(theme::stroke::FOCUS, theme::WARNING) } else { Stroke::new(theme::stroke::HAIR, self.pal.border) };
         let accent = self.pal.accent;
         let left = (((until - now) / (until - born).max(0.001)) as f32).clamp(0.0, 1.0);
         egui::Area::new(ids::toast())
@@ -43,12 +43,12 @@ impl App {
                 let frame = egui::Frame::new()
                     .fill(fill)
                     .stroke(border)
-                    .corner_radius(theme::CARD_RADIUS)
+                    .corner_radius(theme::radius::POPUP)
                     .inner_margin(Margin::symmetric(14, 8))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             if warn {
-                                ui.label(RichText::new(icons::ALERT).size(theme::size::LARGE).color(theme::WARNING));
+                                ui.label(RichText::new(icons::ALERT).size(theme::size::UI).color(theme::WARNING));
                             }
                             ui.label(text);
                             if undo && ui.button(tr("Undo")).clicked() {
@@ -67,11 +67,11 @@ impl App {
                 // the time left shows as a theme-coloured line that runs out
                 {
                     let r = frame.response.rect;
-                    let inset = theme::CARD_RADIUS;
+                    let inset = theme::radius::POPUP;
                     let y = r.bottom() - 4.0;
                     let x0 = r.left() + inset;
                     let x1 = x0 + (r.width() - 2.0 * inset).max(0.0) * left;
-                    ui.painter().line_segment([egui::pos2(x0, y), egui::pos2(x1, y)], Stroke::new(2.0, accent));
+                    ui.painter().line_segment([egui::pos2(x0, y), egui::pos2(x1, y)], Stroke::new(theme::stroke::FOCUS, accent));
                 }
             });
         if do_undo {

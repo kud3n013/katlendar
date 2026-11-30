@@ -15,12 +15,12 @@ impl App {
             return;
         };
         let p = self.data.prefs.clone();
-        let (muted, warn) = (self.pal.muted, theme::DANGER);
+        let (muted, warn) = (self.pal.muted, self.pal.danger);
         let (mut go, mut back) = (false, false);
         let resp = egui::Modal::new(ids::due_plan()).show(ctx, |ui| {
             ui.set_width(360.0);
-            ui.label(RichText::new(trf("Plan \"{}\" here?", &[&t.title])).size(theme::size::LARGE).strong());
-            ui.add_space(4.0);
+            ui.label(RichText::new(trf("Plan \"{}\" here?", &[&t.title])).size(theme::size::UI).strong());
+            ui.add_space(theme::space::TIGHT);
             ui.label(format!("{}, {}", start.format("%A, %b %-d"), p.fmt_time(start.time())));
             if let Some(due) = t.due {
                 ui.label(RichText::new(trf("Its deadline stays on {}.", &[&due.format("%A, %b %-d")])).color(muted));
@@ -28,7 +28,7 @@ impl App {
                     ui.label(RichText::new(tr("This is after the deadline.")).color(warn));
                 }
             }
-            ui.add_space(8.0);
+            ui.add_space(theme::space::ITEM);
             ui.horizontal(|ui| {
                 go = ui.button(RichText::new(tr("Plan here")).strong()).on_hover_text(tr("Enter")).clicked();
                 back = ui.button(tr("Cancel")).on_hover_text(tr("Esc")).clicked();
@@ -72,11 +72,11 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_width(520.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(icons::SQUARE_CHECK).size(theme::size::LARGE).color(muted));
+                    ui.label(RichText::new(icons::SQUARE_CHECK).size(theme::size::UI).color(muted));
                     let r = ui.add(
                         egui::TextEdit::singleline(&mut self.new_task_text)
                             .hint_text(hint)
-                            .font(FontId::proportional(theme::size::LARGE))
+                            .font(FontId::proportional(theme::size::UI))
                             .desired_width(ui.available_width() - 24.0),
                     );
                     crate::guide::info(
@@ -105,14 +105,14 @@ impl App {
                 let q = parse_quick(&self.new_task_text, now.date(), &self.data.prefs.quick);
                 let chips = q.chips(now, self.data.prefs.hour12);
                 if !chips.is_empty() {
-                    ui.label(RichText::new(chips.join("   ")).size(theme::size::CAPTION).color(accent));
+                    ui.label(RichText::new(chips.join("   ")).size(theme::size::LABEL).color(accent));
                 }
                 let lead = if q.start(now).is_some() {
                     trf("Enter puts it on the calendar and in {}  ·  Esc closes", &[&list_name])
                 } else {
                     trf("Enter adds the task to {}  ·  Esc closes", &[&list_name])
                 };
-                ui.label(RichText::new(lead).size(theme::size::TINY).color(muted));
+                ui.label(RichText::new(lead).size(theme::size::SMALL).color(muted));
             });
         if close {
             self.new_task_open = false;
@@ -137,7 +137,7 @@ impl App {
                 let r = ui.add(
                     egui::TextEdit::singleline(&mut q)
                         .hint_text(tr("Type a command or search events and tasks"))
-                        .font(FontId::proportional(theme::size::LARGE))
+                        .font(FontId::proportional(theme::size::UI))
                         .desired_width(f32::INFINITY),
                 );
                 if focus {
@@ -170,7 +170,7 @@ impl App {
                         ui.horizontal(|ui| {
                             let clicked = ui.selectable_label(false, label).clicked();
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.label(RichText::new(keys).color(muted).monospace().size(theme::size::MICRO));
+                                ui.label(RichText::new(keys).color(muted).monospace().size(theme::size::CAPTION));
                             });
                             if clicked || (enter && first) {
                                 run = Some(*cmd);

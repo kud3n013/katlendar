@@ -60,7 +60,7 @@ pub fn icon_btn(ui: &mut egui::Ui, glyph: &str, size: f32, tip: &str, c: (Color3
     let (r, resp) = ui.allocate_exact_size(vec2(size + 12.0, size + 12.0), Sense::click());
     let glow = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), motion::HOVER.secs());
     if glow > 0.0 {
-        fill_squircle(ui.painter(), r, theme::RADIUS, mix(side, text, 0.08 * glow));
+        fill_squircle(ui.painter(), r, theme::radius::BLOCK, mix(side, text, 0.08 * glow));
     }
     ui.painter().text(r.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(size), mix(muted, text, 0.6 * glow));
     if tip.is_empty() {
@@ -81,7 +81,7 @@ fn row_btn(ui: &egui::Ui, r: Rect, resp: &egui::Response, glyph: &str, size: f32
         return;
     }
     if on {
-        fill_squircle(ui.painter(), r, theme::RADIUS, text.gamma_multiply(0.09));
+        fill_squircle(ui.painter(), r, theme::radius::BLOCK, text.gamma_multiply(0.09));
     }
     let c = if on { hot } else { muted.gamma_multiply(glow.max(0.0)) };
     ui.painter().text(r.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(size), c);
@@ -314,12 +314,12 @@ impl App {
                 let at = abs(at);
                 let soft = mix(*color, text, 0.25);
                 let tile = Rect::from_center_size(at, vec2(RAIL_ICON, RAIL_ICON));
-                fill_squircle(&p, tile, theme::RADIUS, mix(side, soft, 0.04).gamma_multiply(alpha * (1.0 - t)));
+                fill_squircle(&p, tile, theme::radius::BLOCK, mix(side, soft, 0.04).gamma_multiply(alpha * (1.0 - t)));
                 let color = color.gamma_multiply(alpha);
                 if glyph.is_empty() {
-                    p.circle_stroke(at, 5.5, Stroke::new(2.0, color));
+                    p.circle_stroke(at, 5.5, Stroke::new(theme::stroke::FOCUS, color));
                 } else {
-                    let size = egui::lerp(theme::size::LARGE..=theme::size::UI, t);
+                    let size = egui::lerp(theme::size::UI..=theme::size::UI, t);
                     p.text(at, Align2::CENTER_CENTER, glyph, FontId::proportional(size), color);
                 }
             }
@@ -394,9 +394,9 @@ impl App {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| nav(ui, self, true));
             }
         });
-        ui.add_space(4.0);
+        ui.add_space(theme::space::TIGHT);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(tr("Tasks")).font(theme::bold(theme::size::HEADING)));
+            ui.label(RichText::new(tr("Tasks")).font(theme::bold(theme::size::TITLE)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 ui.menu_button(RichText::new(icons::SLIDERS).size(theme::size::UI).color(muted), |ui| {
@@ -441,18 +441,18 @@ impl App {
         tags.sort();
         tags.dedup();
         if !tags.is_empty() {
-            ui.add_space(2.0);
+            ui.add_space(theme::space::HAIR);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
                 for t in &tags {
                     let on = self.filter_tag.as_deref() == Some(t.as_str());
-                    if ui.selectable_label(on, RichText::new(format!("#{t}")).size(theme::size::TINY).color(if on { Color32::WHITE } else { muted })).clicked() {
+                    if ui.selectable_label(on, RichText::new(format!("#{t}")).size(theme::size::SMALL).color(if on { Color32::WHITE } else { muted })).clicked() {
                         self.filter_tag = if on { None } else { Some(t.clone()) };
                     }
                 }
             });
         }
-        ui.add_space(8.0);
+        ui.add_space(theme::space::ITEM);
 
                 // which tasks go where
                 let p = self.data.prefs.clone();
@@ -480,15 +480,15 @@ impl App {
                 }
                 let out = area.show(ui, |ui| {
                     // room for the first list's border, which reaches above its heading
-                    ui.add_space(6.0);
+                    ui.add_space(theme::space::SNUG);
                     for (key, name, icon, color, items) in &groups {
                         self.section(ui, ctx, key, name, Some((icon, *color)), *color, items, None);
                     }
                     if !groups.is_empty() {
-                        ui.add_space(4.0);
+                        ui.add_space(theme::space::TIGHT);
                         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
                         ui.painter().rect_filled(r, 0.0, border);
-                        ui.add_space(8.0);
+                        ui.add_space(theme::space::ITEM);
                     }
                     for (id, name, icon, color, items) in &lists {
                         let glyph = Some((icon.as_str(), *color)).filter(|g| !g.0.is_empty());
@@ -497,8 +497,8 @@ impl App {
                     if !done_ids.is_empty() {
                         self.section(ui, ctx, "done", tr("Completed"), Some((icons::CHECK, muted)), muted, &done_ids, None);
                     }
-                    ui.add_space(10.0);
-                    ui.add_space(20.0);
+                    ui.add_space(theme::space::INSET);
+                    ui.add_space(theme::space::SECTION);
                 });
         if !self.morph.moving {
             self.morph.scroll = out.state.clamped_offset().y;
@@ -534,7 +534,7 @@ impl App {
         // on the list's background instead of covering it with grey
         let tint = if list.is_some() { mix(color, text, 0.25) } else { text };
         if glow > 0.0 {
-            fill_squircle(ui.painter(), r.expand2(vec2(6.0, 2.0)), theme::RADIUS, tint.gamma_multiply(0.07 * glow));
+            fill_squircle(ui.painter(), r.expand2(vec2(6.0, 2.0)), theme::radius::BLOCK, tint.gamma_multiply(0.07 * glow));
         }
         let p = ui.painter();
         let ic = pos2(r.left() + 9.0, r.center().y);
@@ -550,14 +550,14 @@ impl App {
                 p.text(ic, Align2::CENTER_CENTER, g, FontId::proportional(theme::size::UI), c);
             }
             None => {
-                p.circle_stroke(ic, 5.5, Stroke::new(2.0, color));
+                p.circle_stroke(ic, 5.5, Stroke::new(theme::stroke::FOCUS, color));
             }
         }
         let g = p.text(pos2(r.left() + 28.0, r.center().y), Align2::LEFT_CENTER, name, theme::bold(theme::size::UI), text);
         let count = items.len().to_string();
         let pill = Rect::from_center_size(pos2(g.right() + 18.0, r.center().y), vec2(10.0 + 8.0 * count.len() as f32, 18.0));
-        fill_squircle(p, pill, theme::RADIUS, mix(side, text, 0.10));
-        p.text(pill.center(), Align2::CENTER_CENTER, count, FontId::proportional(theme::size::TINY), muted);
+        fill_squircle(p, pill, theme::radius::BLOCK, mix(side, text, 0.10));
+        p.text(pill.center(), Align2::CENTER_CENTER, count, FontId::proportional(theme::size::SMALL), muted);
         // chevron turns as the group opens
         let turn = ctx.animate_bool_with_time(ids::section_chevron(key), !collapsed, motion::NORMAL.secs());
         let c = pos2(r.right() - 10.0, r.center().y);
@@ -571,14 +571,14 @@ impl App {
         if let Some(lid) = list {
             let pr = Rect::from_center_size(pos2(r.right() - 64.0, r.center().y), vec2(24.0, 24.0));
             let add = ui.interact(pr, ids::list_add(lid), Sense::click()).on_hover_text(tr("New task"));
-            row_btn(ui, pr, &add, icons::PLUS, theme::size::LARGE, glow, false, text, (muted, text));
+            row_btn(ui, pr, &add, icons::PLUS, theme::size::UI, glow, false, text, (muted, text));
             add_clicked = add.clicked();
         }
         // the Completed list puts its tasks away in one go
         if key == "done" || key == "flydone" {
             let pr = Rect::from_center_size(pos2(r.right() - 38.0, r.center().y), vec2(24.0, 24.0));
             let b = ui.interact(pr, ids::section(&format!("{key}_archive")), Sense::click()).on_hover_text(tr("Archive completed tasks"));
-            row_btn(ui, pr, &b, icons::ARCHIVE, theme::size::LARGE, glow, false, text, (muted, text));
+            row_btn(ui, pr, &b, icons::ARCHIVE, theme::size::UI, glow, false, text, (muted, text));
             if b.clicked() {
                 let n = self.archive_done();
                 self.say(ctx, trn(n, "Archived 1 task", "Archived {} tasks", &[&n]), true);
@@ -608,7 +608,7 @@ impl App {
             let dots = ui.interact(dr, ids::list_dots(lid), Sense::click()).on_hover_text(tr("Edit or remove"));
             let menu = egui::Popup::menu(&dots);
             let open = menu.is_open();
-            row_btn(ui, dr, &dots, icons::ELLIPSIS, theme::size::LARGE, glow, open, text, (muted, text));
+            row_btn(ui, dr, &dots, icons::ELLIPSIS, theme::size::UI, glow, open, text, (muted, text));
             menu.show(|ui| self.list_menu(ui, lid, at));
             context_menu(&resp, |ui| self.list_menu(ui, lid, at));
         }
@@ -631,8 +631,8 @@ impl App {
             let soft = mix(color, text, 0.25);
             let fill = soft.gamma_multiply(0.05 + 0.09 * lit);
             let line = Stroke::new(1.0 + 0.5 * lit, mix(soft, color, lit).gamma_multiply(0.30 + 0.70 * lit));
-            ui.painter().set(drop_mark, egui::Shape::convex_polygon(crate::squircle_points(area, theme::RADIUS), fill, line));
-            ui.add_space(8.0);
+            ui.painter().set(drop_mark, egui::Shape::convex_polygon(crate::squircle_points(area, theme::radius::BLOCK), fill, line));
+            ui.add_space(theme::space::ITEM);
             let Some(tid) = drop_task.filter(|_| over) else { return };
             if ctx.input(|i| i.pointer.any_released()) {
                 self.move_to_list(tid, lid);
@@ -710,7 +710,7 @@ impl App {
         let soon_from = if p.show_due_tomorrow { 2 } else if p.show_due_today { 1 } else { 0 };
         let open = self.open_tasks(tag);
         let groups: [(&'static str, &'static str, &'static str, Color32, bool, &dyn Fn(NaiveDate) -> bool); 4] = [
-            ("overdue", tr("Overdue"), icons::ALARM, theme::DANGER, true, &|d| d < today),
+            ("overdue", tr("Overdue"), icons::ALARM, self.pal.danger, true, &|d| d < today),
             ("today", tr("Due today"), icons::SUN, theme::WARNING, p.show_due_today, &|d| d == today),
             ("tomorrow", tr("Due tomorrow"), icons::ARROW_RIGHT, theme::WARNING, p.show_due_tomorrow, &|d| d == tomorrow),
             ("soon", tr("Due soon"), icons::CHEVRONS_RIGHT, theme::WARNING, p.show_due_soon, &|d| {
@@ -767,7 +767,7 @@ impl App {
                         let (dr, dots) = ui.allocate_exact_size(vec2(24.0, 22.0), Sense::click());
                         let bin = bin.on_hover_text(tr("Delete task"));
                         let dots = dots.on_hover_text(tr("Edit"));
-                        ui.add_space(4.0);
+                        ui.add_space(theme::space::TIGHT);
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                             // tasks left without a name by an older version still show one
                             let mut title = RichText::new(if t.title.trim().is_empty() { tr("New task") } else { &t.title }).size(theme::size::BODY);
@@ -805,7 +805,7 @@ impl App {
                                 m.end(ui);
                             });
                         });
-                        [(dr, dots, icons::ELLIPSIS, theme::size::LARGE, text), (br, bin, icons::TRASH, theme::size::SMALL, theme::DANGER)]
+                        [(dr, dots, icons::ELLIPSIS, theme::size::UI, text), (br, bin, icons::TRASH, theme::size::SMALL, theme::danger(ui.visuals().dark_mode))]
                     })
                     .inner
                 })
@@ -817,7 +817,7 @@ impl App {
                 }
                 // a finished task has no deadline left to meet
                 if let Some(d) = t.due.filter(|_| !t.done) {
-                    let c = if d < today { theme::DANGER } else { muted };
+                    let c = if d < today { theme::danger(ui.visuals().dark_mode) } else { muted };
                     let rep = if t.repeat != Repeat::None { format!("  {}", icons::REPEAT) } else { String::new() };
                     chips.push((format!("{} {}{rep}", icons::FLAG, due_label(d, today)), c));
                 }
@@ -825,7 +825,7 @@ impl App {
                     chips.push((fmt_duration(m), muted));
                 }
                 if t.priority != 0 {
-                    chips.push((format!("! {}", priority_name(t.priority)), if t.priority <= 3 { theme::DANGER } else { muted }));
+                    chips.push((format!("! {}", priority_name(t.priority)), if t.priority <= 3 { theme::danger(ui.visuals().dark_mode) } else { muted }));
                 }
                 for g in &t.tags {
                     chips.push((format!("#{g}"), muted));
@@ -837,12 +837,12 @@ impl App {
                         ui.add_space(27.0);
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = vec2(5.0, 3.0);
-                            let font = FontId::proportional(theme::size::TINY);
+                            let font = FontId::proportional(theme::size::SMALL);
                             for (label, c) in chips {
                                 let g = ui.painter().layout_no_wrap(label, font.clone(), c);
                                 let size = g.size() + vec2(10.0, 2.0);
                                 let (r, _) = ui.allocate_exact_size(size, Sense::hover());
-                                ui.painter().rect_stroke(r, theme::CHIP_RADIUS, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+                                ui.painter().rect_stroke(r, theme::radius::CHIP, Stroke::new(theme::stroke::HAIR, border), egui::StrokeKind::Inside);
                                 ui.painter().galley(r.center() - g.size() / 2.0, g, c);
                             }
                         });
@@ -854,7 +854,7 @@ impl App {
             let glow = ctx.animate_bool_with_time(ids::task_row((salt, id)), hovered, motion::HOVER.secs());
             if glow > 0.0 {
                 let r = inner.response.rect.expand2(vec2(4.0, 0.0));
-                ui.painter().set(under, egui::Shape::convex_polygon(crate::squircle_points(r, theme::RADIUS), tint.gamma_multiply(0.07 * glow), Stroke::NONE));
+                ui.painter().set(under, egui::Shape::convex_polygon(crate::squircle_points(r, theme::radius::BLOCK), tint.gamma_multiply(0.07 * glow), Stroke::NONE));
             }
             let [(dr, dots, dg, ds, dh), (br, bin, bg, bs, bh)] = inner.inner;
             row_btn(ui, dr, &dots, dg, ds, glow, false, dh, (muted, text));

@@ -38,7 +38,7 @@ impl App {
                     egui::Grid::new("qn").spacing([0.0, 0.0]).min_col_width(30.0).show(ui, |ui| {
                         for i in 0..7 {
                             let d = start + Duration::days(i);
-                            ui.vertical_centered(|ui| ui.label(RichText::new(&d.format("%a").to_string()[..2]).size(theme::size::MICRO).color(muted)));
+                            ui.vertical_centered(|ui| ui.label(RichText::new(&d.format("%a").to_string()[..2]).size(theme::size::CAPTION).color(muted)));
                         }
                         ui.end_row();
                         for i in 0..42 {
@@ -78,7 +78,7 @@ impl App {
     fn calendars_menu(&mut self, ui: &mut egui::Ui) {
         let muted = self.pal.muted;
         let ctx = &ui.ctx().clone();
-        ui.menu_button(RichText::new(icons::CALENDAR).size(theme::size::LARGE).color(muted), |ui| {
+        ui.menu_button(RichText::new(icons::CALENDAR).size(theme::size::UI).color(muted), |ui| {
             ui.label(RichText::new(tr("Calendars")).color(muted));
             let mut changed = false;
             for cal in self.data.calendars.iter_mut() {
@@ -105,7 +105,7 @@ impl App {
     fn view_menu(&mut self, ui: &mut egui::Ui) {
         let muted = self.pal.muted;
         let mut v = self.view;
-        ui.menu_button(RichText::new(format!("{}  {}", v.label(), icons::CHEVRON_DOWN)).size(theme::size::CAPTION).color(muted), |ui| {
+        ui.menu_button(RichText::new(format!("{}  {}", v.label(), icons::CHEVRON_DOWN)).size(theme::size::LABEL).color(muted), |ui| {
             // just wide enough for the names and their keys
             ui.set_width(130.0);
             for (o, key) in [
@@ -121,7 +121,7 @@ impl App {
                         ui.close();
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(key).monospace().size(theme::size::MICRO).color(muted));
+                        ui.label(RichText::new(key).monospace().size(theme::size::CAPTION).color(muted));
                     });
                 });
             }

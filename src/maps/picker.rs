@@ -124,7 +124,7 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
     let mark = shown(ctx);
     ctx.data_mut(|d| d.insert_temp(mark, frame));
     let lookups = osm::lookups(ctx);
-    let (muted, warn) = (ctx.global_style().visuals.weak_text_color(), theme::DANGER);
+    let (muted, warn) = (ctx.global_style().visuals.weak_text_color(), theme::danger(ctx.global_style().visuals.dark_mode));
 
     // the keys, before any field or window behind takes them
     let key = |k: Key| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, k));
@@ -235,8 +235,8 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
     let mut map_rect = egui::Rect::NOTHING;
     egui::Modal::new(id.with("modal")).show(ctx, |ui| {
         ui.set_width(w);
-        ui.label(RichText::new(tr("Find a place")).size(theme::size::LARGE).strong());
-        ui.add_space(4.0);
+        ui.label(RichText::new(tr("Find a place")).size(theme::size::UI).strong());
+        ui.add_space(theme::space::TIGHT);
         let r = ui
             .horizontal(|ui| {
                 ui.label(RichText::new(icons::SEARCH).color(muted));
@@ -250,7 +250,7 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
             p.listing = true;
             p.at_once = false;
         }
-        ui.add_space(4.0);
+        ui.add_space(theme::space::TIGHT);
         map_rect = egui::Rect::from_min_size(ui.cursor().min, map_size);
         let m = widget::pick(ui, p.src, &mut p.view, p.pin, map_size);
         if let Some(spot) = m.clicked.or(m.pin_moved) {
@@ -265,7 +265,7 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
             });
             p.listing = false;
         }
-        ui.add_space(6.0);
+        ui.add_space(theme::space::SNUG);
         ui.horizontal(|ui| {
             ui.label(RichText::new(tr("Saved as")).color(muted));
             ui.add(egui::TextEdit::singleline(&mut p.text).hint_text(tr("The name and address everyone sees")).desired_width(f32::INFINITY));
@@ -286,7 +286,7 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
         if let Some((t, bad)) = line {
             ui.label(RichText::new(t).size(theme::size::SMALL).color(if bad { warn } else { muted }));
         }
-        ui.add_space(6.0);
+        ui.add_space(theme::space::SNUG);
         ui.horizontal(|ui| {
             let use_it = ui.add_enabled(can_use, egui::Button::new(RichText::new(tr("Use this place")).strong())).on_hover_text(tr("Enter"));
             if use_it.clicked() {

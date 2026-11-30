@@ -8,8 +8,17 @@ use eframe::egui::{self, Color32, FontId};
 
 /// the app's own colour: selection, the current choice
 pub const ACCENT: Color32 = Color32::from_rgb(0x62, 0x5e, 0xfc);
-/// deleting, removing, errors, overdue
-pub const DANGER: Color32 = Color32::from_rgb(0xeb, 0x62, 0x62);
+/// deleting, removing, errors, overdue: a fill under white text, or text on
+/// a light surface (4.5:1 either way). On a dark surface text uses
+/// [`danger`] instead.
+pub const DANGER: Color32 = Color32::from_rgb(0xd1, 0x43, 0x43);
+/// red text on a dark surface (4.9:1 on the dark background)
+const DANGER_ON_DARK: Color32 = Color32::from_rgb(0xeb, 0x62, 0x62);
+
+/// Red for text and icons that read 4.5:1 on this theme's surfaces.
+pub fn danger(dark: bool) -> Color32 {
+    if dark { DANGER_ON_DARK } else { DANGER }
+}
 /// connected, working
 pub const SUCCESS: Color32 = Color32::from_rgb(0x4c, 0xc3, 0x7a);
 /// due today or soon
@@ -28,8 +37,19 @@ pub struct Palette {
     pub border: Color32,
     pub border_minor: Color32,
     pub text: Color32,
+    /// secondary text: 4.5:1 on `bg` and `rail`
     pub muted: Color32,
     pub accent: Color32,
+    /// menus, popups and windows that sit above the page
+    pub raised: Color32,
+    /// a secondary button, field or combo at rest
+    pub fill: Color32,
+    /// the same, under the pointer
+    pub fill_hover: Color32,
+    /// the edge of a checkbox or radio: 3:1 against `bg`
+    pub control_edge: Color32,
+    /// red text and icons
+    pub danger: Color32,
     pub today: Color32,
     pub weekend: Color32,
     pub now: Color32,
@@ -48,6 +68,11 @@ impl Palette {
                 text: Color32::from_rgb(0xf4, 0xf4, 0xf5),
                 muted: Color32::from_rgb(0x96, 0x95, 0xa0),
                 accent: ACCENT,
+                raised: Color32::from_rgb(0x2a, 0x2a, 0x2a),
+                fill: Color32::from_rgb(0x30, 0x30, 0x34),
+                fill_hover: Color32::from_rgb(0x3a, 0x3a, 0x40),
+                control_edge: Color32::from_rgb(0x6e, 0x6e, 0x74),
+                danger: danger(true),
                 today: Color32::from_rgb(0x2a, 0x2d, 0x35),
                 weekend: Color32::from_rgb(0x29, 0x29, 0x29),
                 now: NOW,
@@ -61,8 +86,13 @@ impl Palette {
                 border: Color32::from_rgb(0xe1, 0xe0, 0xe0),
                 border_minor: Color32::from_rgb(0xec, 0xec, 0xec),
                 text: Color32::from_rgb(0x1f, 0x23, 0x28),
-                muted: Color32::from_rgb(0x7f, 0x82, 0x85),
+                muted: Color32::from_rgb(0x6e, 0x71, 0x75),
                 accent: ACCENT,
+                raised: Color32::WHITE,
+                fill: Color32::from_rgb(0xf0, 0xf0, 0xf2),
+                fill_hover: Color32::from_rgb(0xe6, 0xe6, 0xea),
+                control_edge: Color32::from_rgb(0x8e, 0x91, 0x96),
+                danger: danger(false),
                 today: Color32::from_rgb(0xf3, 0xf7, 0xfe),
                 weekend: Color32::from_rgb(0xf9, 0xf9, 0xf9),
                 now: NOW,
@@ -83,23 +113,21 @@ pub fn rgb(c: [u8; 3]) -> Color32 {
 
 // ---- text ----
 
-/// Text sizes, smallest first.
+/// Text sizes, smallest first. Six sizes in one family; weight and colour
+/// show hierarchy, and the size changes only when the role does.
 pub mod size {
-    /// key hints squeezed beside a label
-    pub const MINI: f32 = 10.0;
-    /// small print on blocks and chips
-    pub const MICRO: f32 = 11.0;
-    pub const TINY: f32 = 11.5;
+    /// week numbers, hour labels, chip text, counters, key hints
+    pub const CAPTION: f32 = 11.0;
+    /// block times, hints under a field
     pub const SMALL: f32 = 12.0;
-    /// secondary lines, notes under a setting
-    pub const CAPTION: f32 = 13.0;
-    /// most text in rows and menus
+    /// field labels, descriptions, menu shortcuts
+    pub const LABEL: f32 = 13.0;
+    /// block titles, list rows, editor fields
     pub const BODY: f32 = 14.0;
+    /// settings rows, menu items, buttons, the task panel's rows
     pub const UI: f32 = 15.0;
-    pub const LARGE: f32 = 16.0;
-    /// a setting's name
+    /// page and window titles, the calendar's date range
     pub const TITLE: f32 = 17.0;
-    pub const HEADING: f32 = 18.0;
 }
 
 /// The bold face at `size`.
@@ -107,16 +135,49 @@ pub fn bold(size: f32) -> FontId {
     FontId::new(size, egui::FontFamily::Name("bold".into()))
 }
 
+// ---- space ----
+
+/// Gaps between things. The ramp is 2, 4, 6, 8, 12, 16, 24 and 32.
+pub mod space {
+    /// between an icon and its badge; inside a chip
+    pub const HAIR: f32 = 2.0;
+    /// between the parts of one control: icon and label, value and unit
+    pub const TIGHT: f32 = 4.0;
+    /// between the lines of one item, such as a task and its chips
+    pub const SNUG: f32 = 6.0;
+    /// between neighbouring controls in a row
+    pub const ITEM: f32 = 8.0;
+    /// inside a card, popup or menu; a row's side padding
+    pub const INSET: f32 = 12.0;
+    /// between groups on a page or in a dialog
+    pub const GROUP: f32 = 16.0;
+    /// above a settings heading
+    pub const SECTION: f32 = 24.0;
+    /// a settings page's margin
+    pub const PAGE: f32 = 32.0;
+}
+
 // ---- shapes ----
 
-/// the corner of blocks, popups and most frames
-pub const RADIUS: f32 = 8.0;
-/// buttons drawn by hand
-pub const BUTTON_RADIUS: f32 = 7.0;
-/// cards and toasts
-pub const CARD_RADIUS: f32 = 10.0;
-/// small chips, such as key caps
-pub const CHIP_RADIUS: f32 = 5.0;
+/// Corner radii. A nested corner is the outer one less the padding.
+pub mod radius {
+    /// chips, badges, key caps, the all-day task pill
+    pub const CHIP: f32 = 4.0;
+    /// buttons, fields, combos, menu rows
+    pub const CONTROL: f32 = 6.0;
+    /// event and task blocks, list cards, frames
+    pub const BLOCK: f32 = 8.0;
+    /// menus, popups, windows, toasts
+    pub const POPUP: f32 = 12.0;
+}
+
+/// Line widths.
+pub mod stroke {
+    /// borders, dividers, the grid
+    pub const HAIR: f32 = 1.0;
+    /// keyboard focus, the now line, a selected block
+    pub const FOCUS: f32 = 2.0;
+}
 
 /// The outline of a squircle: a rectangle whose corners are superellipse
 /// arcs (continuous curvature) instead of circular ones.

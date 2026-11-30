@@ -19,7 +19,7 @@ impl App {
                 )
                 .wrap(),
             );
-            ui.add_space(10.0);
+            ui.add_space(theme::space::INSET);
         }
         let p = &mut self.data.prefs;
         let yes_no = [(true, tr("Yes").to_string()), (false, tr("No").to_string())];
@@ -41,7 +41,7 @@ impl App {
                 )
                 .wrap(),
             );
-            ui.add_space(10.0);
+            ui.add_space(theme::space::INSET);
         }
         let p = &mut self.data.prefs;
         row(ui, tr("Tasks in buffers"), tr("Whether \"Plan my tasks\" may put tasks into buffer time."), |ui| {

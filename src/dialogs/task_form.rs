@@ -127,7 +127,7 @@ impl App {
             if let Some(n) = need {
                 line += &format!("  ·  still needed {}", fmt_duration(n));
             }
-            ui.label(RichText::new(line).size(theme::size::TINY).color(muted));
+            ui.label(RichText::new(line).size(theme::size::SMALL).color(muted));
         }
     }
 

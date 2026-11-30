@@ -19,15 +19,15 @@ impl App {
         let (muted, border) = (self.pal.muted, self.pal.border);
         heading(ui, tr("Colours"));
         ui.add(egui::Label::new(RichText::new(tr("Choose where a block on the calendar takes its colour from: its task's tag, its task's list or its calendar. A colour picked for a block or a task always wins.")).size(theme::size::UI).color(muted)).wrap());
-        ui.add_space(12.0);
+        ui.add_space(theme::space::INSET);
         let p = &mut self.data.prefs;
         row(ui, tr("Block colours"), scheme_tip, |ui| combo(ui, "scheme", &mut p.block_scheme, &schemes));
         divider(ui, border);
 
         ui.label(RichText::new(tr("Colour priority")).font(theme::bold(20.0)));
-        ui.add_space(2.0);
+        ui.add_space(theme::space::HAIR);
         ui.add(egui::Label::new(RichText::new(tr("Drag to reorder: the one on top comes first. Untick one to leave its colour out.")).size(theme::size::UI).color(muted)).wrap());
-        ui.add_space(8.0);
+        ui.add_space(theme::space::ITEM);
         let mut order = p.color_order();
         let before = order.clone();
         self.priority_rows(ui, &mut order);
@@ -39,7 +39,7 @@ impl App {
 
         // what that looks like, with colours of the palette
         ui.label(RichText::new(tr("Preview")).font(theme::bold(20.0)));
-        ui.add_space(6.0);
+        ui.add_space(theme::space::SNUG);
         let sample = BlockColors { list: Some(EVENT_COLORS[8].0), tag: Some(EVENT_COLORS[2].0), cal: Some(EVENT_COLORS[6].0) };
         let blocks = [
             (tr("Task with a tag"), sample, true),
@@ -53,8 +53,8 @@ impl App {
             let r = egui::Rect::from_min_size(strip.left_top() + vec2(k as f32 * (w + 12.0), 0.0), vec2(w, 64.0));
             crate::views::sample_block(ui.painter(), &self.pal, r, title, "10:00 – 11:00", self.data.prefs.paint_of(&c, main), task);
         }
-        ui.add_space(4.0);
-        ui.label(RichText::new(tr("Blue is the list, orange the tag, green the calendar.")).size(theme::size::CAPTION).color(muted));
+        ui.add_space(theme::space::TIGHT);
+        ui.label(RichText::new(tr("Blue is the list, orange the tag, green the calendar.")).size(theme::size::LABEL).color(muted));
     }
 
     /// The colour sources, one row each, picked up by the grip and carried
@@ -112,7 +112,7 @@ impl App {
                 let lift = r.expand2(vec2(4.0, 0.0));
                 crate::fill_squircle(ui.painter(), lift.translate(vec2(0.0, 3.0)), 10.0, Color32::from_black_alpha(if self.pal.dark { 90 } else { 30 }));
                 crate::fill_squircle(ui.painter(), lift, 10.0, mix(side, text, 0.06));
-                crate::stroke_squircle(ui.painter(), lift.shrink(0.5), 10.0, Stroke::new(1.0, border));
+                crate::stroke_squircle(ui.painter(), lift.shrink(0.5), 10.0, Stroke::new(theme::stroke::HAIR, border));
             }
             let what = match sp.source {
                 ColorSource::Lists => tr("the list a task is in; the Inbox is a list too"),
@@ -122,7 +122,7 @@ impl App {
             let mut row = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(Layout::left_to_right(Align::Center)).id_salt(anim));
             // the grip and number are the handle
             let grip = row.horizontal(|ui| {
-                ui.label(RichText::new(icons::GRIP).size(theme::size::LARGE).color(if lifted { text } else { muted }));
+                ui.label(RichText::new(icons::GRIP).size(theme::size::UI).color(if lifted { text } else { muted }));
                 ui.label(RichText::new(format!("{}", slot(i) + 1)).size(theme::size::UI).color(muted));
             });
             let handle = row.interact(grip.response.rect.expand(4.0), anim.with("grip"), Sense::drag());
@@ -139,9 +139,9 @@ impl App {
                 ctx.set_cursor_icon(if lifted { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
             }
             row.checkbox(&mut sp.on, "").on_hover_text(tr("Use this colour"));
-            row.label(RichText::new(sp.source.label()).size(theme::size::LARGE).color(if sp.on { text } else { muted }));
-            row.add_space(8.0);
-            row.label(RichText::new(what).size(theme::size::CAPTION).color(muted));
+            row.label(RichText::new(sp.source.label()).size(theme::size::UI).color(if sp.on { text } else { muted }));
+            row.add_space(theme::space::ITEM);
+            row.label(RichText::new(what).size(theme::size::LABEL).color(muted));
         };
         // the held row last, over the others
         let held_i = carried.map(|(h, _)| h);

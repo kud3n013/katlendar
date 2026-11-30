@@ -12,12 +12,12 @@ impl App {
             egui::Frame::new().inner_margin(Margin::symmetric(24, 12)).show(ui, |ui| {
                 ui.label(RichText::new(trf("Week of {}", &[&days[0].format("%B %-d")])).color(muted));
                 for d in &days {
-                    ui.add_space(8.0);
+                    ui.add_space(theme::space::ITEM);
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(d.format("%A, %B %-d").to_string()).size(theme::size::UI).strong());
                         if *d == today {
-                            egui::Frame::new().fill(accent).corner_radius(theme::RADIUS).inner_margin(Margin::symmetric(8, 1)).show(ui, |ui| {
-                                ui.label(RichText::new(tr("Today")).size(theme::size::MICRO).color(Color32::WHITE));
+                            egui::Frame::new().fill(accent).corner_radius(theme::radius::BLOCK).inner_margin(Margin::symmetric(8, 1)).show(ui, |ui| {
+                                ui.label(RichText::new(tr("Today")).size(theme::size::CAPTION).color(Color32::WHITE));
                             });
                         }
                         if ui.small_button("+").on_hover_text(tr("New event")).clicked() {
@@ -59,7 +59,7 @@ impl App {
                         });
                     }
                     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
-                    ui.painter().line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, border));
+                    ui.painter().line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(theme::stroke::HAIR, border));
                 }
             });
         });

@@ -76,7 +76,7 @@ pub(crate) fn date_popup(ui: &mut egui::Ui, b: &egui::Response, salt: &str, cur:
         egui::Grid::new(id.with("grid")).spacing([0.0, 0.0]).min_col_width(30.0).show(ui, |ui| {
             for i in 0..7 {
                 let d = start + Duration::days(i);
-                ui.vertical_centered(|ui| ui.label(RichText::new(&d.format("%a").to_string()[..2]).size(theme::size::MICRO).color(look.muted)));
+                ui.vertical_centered(|ui| ui.label(RichText::new(&d.format("%a").to_string()[..2]).size(theme::size::CAPTION).color(look.muted)));
             }
             ui.end_row();
             for i in 0..42 {
@@ -89,7 +89,7 @@ pub(crate) fn date_popup(ui: &mut egui::Ui, b: &egui::Response, salt: &str, cur:
                     ui.painter().circle_filled(r.center(), 11.0, mix(look.side, look.text, 0.14));
                 }
                 if d == today && !picked {
-                    ui.painter().circle_stroke(r.center(), 11.0, Stroke::new(1.0, theme::DANGER));
+                    ui.painter().circle_stroke(r.center(), 11.0, Stroke::new(theme::stroke::HAIR, theme::DANGER));
                 }
                 let c = if picked { egui::Color32::WHITE } else if d.month() != first.month() { look.muted } else { look.text };
                 ui.painter().text(r.center(), Align2::CENTER_CENTER, d.day().to_string(), FontId::proportional(theme::size::SMALL), c);

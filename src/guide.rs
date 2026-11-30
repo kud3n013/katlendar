@@ -88,7 +88,7 @@ pub fn info_sized(ui: &mut egui::Ui, tip: &str, page: &str, topic: &str, size: f
     let r = r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_ui(|ui| {
         ui.set_max_width(320.0);
         ui.label(tip);
-        ui.add_space(2.0);
+        ui.add_space(theme::space::HAIR);
         ui.label(RichText::new(tr("Click to read more in the guide")).size(theme::size::SMALL).weak());
     });
     if r.clicked() {

@@ -32,7 +32,7 @@ impl App {
         self.record_key(&ctx);
         let (muted, text, side, accent) = (self.pal.muted, self.pal.text, self.pal.side, self.pal.accent);
         let chip = |ui: &mut egui::Ui, k: &str, fill: Color32, color: Color32| {
-            egui::Frame::new().fill(fill).corner_radius(theme::RADIUS as u8).inner_margin(Margin::symmetric(9, 5)).show(ui, |ui| {
+            egui::Frame::new().fill(fill).corner_radius(theme::radius::BLOCK as u8).inner_margin(Margin::symmetric(9, 5)).show(ui, |ui| {
                 ui.label(RichText::new(k).size(theme::size::UI).color(color));
             });
         };
@@ -54,7 +54,7 @@ impl App {
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 44.0), Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 chips(ui, keys);
-                ui.add_space(10.0);
+                ui.add_space(theme::space::INSET);
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.add(egui::Label::new(RichText::new(label).size(theme::size::TITLE).color(mix(muted, text, 0.6))).truncate());
                 });
@@ -62,13 +62,13 @@ impl App {
         };
         let section_head = |ui: &mut egui::Ui, sec: &str, first: bool| {
             if !first {
-                ui.add_space(22.0);
+                ui.add_space(theme::space::SECTION);
             }
             ui.label(RichText::new(sec).font(theme::bold(20.0)));
-            ui.add_space(6.0);
+            ui.add_space(theme::space::SNUG);
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
             ui.painter().rect_filled(r, 0.0, muted);
-            ui.add_space(10.0);
+            ui.add_space(theme::space::INSET);
         };
         // in the settings search the matches come without section headings,
         // under the page's own; on the page a field narrows the list
@@ -77,10 +77,10 @@ impl App {
         if !searching {
             ui.horizontal(|ui| {
                 search_field(ui, &mut self.shortcut_query, tr("Search shortcuts"), (ui.available_width() * 0.5).clamp(220.0, 360.0));
-                ui.add_space(12.0);
+                ui.add_space(theme::space::INSET);
                 ui.add(egui::Label::new(RichText::new(tr("Click a shortcut to change it, then press the new keys. Esc cancels.")).size(theme::size::UI).color(muted)).wrap());
             });
-            ui.add_space(10.0);
+            ui.add_space(theme::space::INSET);
         }
         // a section name only counts on this page, where the sections show;
         // across all settings "calendar" would otherwise list half of them
@@ -144,11 +144,11 @@ impl App {
                     }
                     start = r.on_hover_text(tr("Click, then press the new keys")).clicked();
                 }
-                ui.add_space(10.0);
+                ui.add_space(theme::space::INSET);
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.add(egui::Label::new(RichText::new(*label).size(theme::size::TITLE).color(mix(muted, text, 0.6))).truncate());
                     if !clash.is_empty() {
-                        ui.label(RichText::new(icons::INFO).size(theme::size::BODY).color(theme::DANGER)).on_hover_text(trf("Also used by: {}", &[&clash.join(", ")]));
+                        ui.label(RichText::new(icons::INFO).size(theme::size::BODY).color(theme::danger(ui.visuals().dark_mode))).on_hover_text(trf("Also used by: {}", &[&clash.join(", ")]));
                     }
                 });
             });
@@ -182,8 +182,8 @@ impl App {
             fixed_row(ui, label, keys);
         }
         if rows == 0 && !searching {
-            ui.add_space(30.0);
-            ui.label(RichText::new(trf("No shortcuts match \"{}\"", &[&self.shortcut_query.trim()])).size(theme::size::LARGE).color(muted));
+            ui.add_space(theme::space::PAGE);
+            ui.label(RichText::new(trf("No shortcuts match \"{}\"", &[&self.shortcut_query.trim()])).size(theme::size::UI).color(muted));
         }
         if self.recording.is_some() {
             ctx.request_repaint();
