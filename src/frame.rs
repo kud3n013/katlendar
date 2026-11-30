@@ -108,6 +108,7 @@ impl eframe::App for App {
             s.visuals.panel_fill = bg;
             s.visuals.window_fill = side;
             s.visuals.override_text_color = Some(text);
+            s.visuals.weak_text_color = Some(self.pal.muted);
             s.visuals.selection.bg_fill = theme::ACCENT;
             s.visuals.selection.stroke.color = Color32::WHITE;
             s.spacing.item_spacing = egui::vec2(theme::space::ITEM, theme::space::SNUG);

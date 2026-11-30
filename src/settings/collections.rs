@@ -9,9 +9,7 @@ impl App {
     /// adds one. Every such page goes through here so they stay alike: put a
     /// new collection page's top through it too, not by hand.
     fn collection_top(&mut self, ui: &mut egui::Ui, title: &str, desc: &str, default: impl FnOnce(&mut Self, &mut egui::Ui), add: impl FnOnce(&mut Self, &mut egui::Ui)) {
-        heading(ui, title);
-        ui.add(egui::Label::new(RichText::new(desc).size(theme::size::UI).color(self.pal.muted)).wrap());
-        ui.add_space(theme::space::INSET);
+        page_top(ui, title, desc);
         default(self, ui);
         ui.add_space(theme::space::ITEM);
         add(self, ui);

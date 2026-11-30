@@ -42,7 +42,9 @@ pub enum Page {
 }
 
 const CONTROL_W: f32 = 390.0;
-const ROW_H: f32 = 56.0;
+/// A settings row, and a result of the settings search.
+const ROW_H: f32 = 36.0;
+const RESULT_H: f32 = 56.0;
 
 /// The order pages are listed in search results.
 const SEARCH_ORDER: [(Page, &str); 13] = [
@@ -105,7 +107,7 @@ fn shown(ui: &mut egui::Ui, texts: &[&str]) -> bool {
         if !first {
             ui.add_space(theme::space::SECTION);
         }
-        let r = ui.add(egui::Label::new(RichText::new(name).font(theme::bold(20.0))).sense(Sense::click()));
+        let r = ui.add(egui::Label::new(RichText::new(name).font(theme::bold(theme::size::TITLE))).sense(Sense::click()));
         if r.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -125,7 +127,7 @@ fn page_result(ui: &mut egui::Ui, page: Page, title: &str, desc: &str, extra: &[
         return;
     }
     let (muted, text) = (ui.visuals().weak_text_color(), ui.visuals().text_color());
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), RESULT_H), Sense::click());
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         ui.painter().rect_filled(r, 8.0, mix(ui.visuals().panel_fill, text, 0.05));
@@ -218,7 +220,7 @@ fn row(ui: &mut egui::Ui, label: &str, tip: &str, add: impl FnOnce(&mut egui::Ui
         return;
     }
     let avail = ui.available_width();
-    let label_w = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(theme::size::TITLE), Color32::WHITE).size().x + if tip.is_empty() { 0.0 } else { 26.0 };
+    let label_w = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(theme::size::UI), Color32::WHITE).size().x + if tip.is_empty() { 0.0 } else { 26.0 };
     let wide = control_col(avail);
     // too narrow for the name beside its control: the control goes below
     let stack = label_w + 24.0 + wide > avail;
@@ -227,7 +229,7 @@ fn row(ui: &mut egui::Ui, label: &str, tip: &str, add: impl FnOnce(&mut egui::Ui
     let name = |ui: &mut egui::Ui| {
         // the name and the (i) after it both show the tip; a label alone
         // takes no hover, so they ask for it
-        let name = ui.add(egui::Label::new(RichText::new(label).size(theme::size::TITLE)).truncate().sense(egui::Sense::hover()));
+        let name = ui.add(egui::Label::new(RichText::new(label).size(theme::size::UI)).truncate().sense(egui::Sense::hover()));
         if !tip.is_empty() {
             name.on_hover_text(tip);
             let page = ui.data(|d| d.get_temp::<&'static str>(ids::guide_page())).unwrap_or(crate::guide::page::SETTINGS_GENERAL);
@@ -256,10 +258,10 @@ fn control_col(avail: f32) -> f32 {
 
 /// The box a row's controls are drawn in, `cw` wide.
 fn control_box(ui: &mut egui::Ui, cw: f32, add: impl FnOnce(&mut egui::Ui)) {
-    ui.allocate_ui_with_layout(vec2(cw, 44.0), Layout::left_to_right(Align::Center), |ui| {
+    ui.allocate_ui_with_layout(vec2(cw, controls::HEIGHT), Layout::left_to_right(Align::Center), |ui| {
         ui.set_max_width(cw);
-        ui.spacing_mut().interact_size.y = 44.0;
-        ui.spacing_mut().button_padding = vec2(14.0, 10.0);
+        ui.spacing_mut().interact_size.y = controls::HEIGHT;
+        ui.spacing_mut().button_padding = vec2(theme::space::INSET, theme::space::TIGHT);
         ui.style_mut().override_font_id = Some(FontId::proportional(theme::size::UI));
         add(ui);
     });
@@ -301,7 +303,7 @@ fn cal_row(ui: &mut egui::Ui, name: &str, need: f32, add: impl FnOnce(&mut egui:
     ui.data_mut(|d| d.insert_temp(ids::control_w(), cw));
     if stack {
         ui.add_space(theme::space::SNUG);
-        ui.add(egui::Label::new(RichText::new(name).size(theme::size::TITLE)).truncate());
+        ui.add(egui::Label::new(RichText::new(name).size(theme::size::UI)).truncate());
         ui.add_space(theme::space::HAIR);
         control_box(ui, cw, add);
         ui.add_space(theme::space::ITEM);
@@ -311,7 +313,7 @@ fn cal_row(ui: &mut egui::Ui, name: &str, need: f32, add: impl FnOnce(&mut egui:
         let name_w = (avail - cw - 16.0).max(0.0);
         ui.allocate_ui_with_layout(vec2(name_w, ROW_H), Layout::left_to_right(Align::Center), |ui| {
             ui.set_max_width(name_w);
-            ui.add(egui::Label::new(RichText::new(name).size(theme::size::TITLE)).truncate());
+            ui.add(egui::Label::new(RichText::new(name).size(theme::size::UI)).truncate());
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| control_box(ui, cw, add));
     });
@@ -423,22 +425,40 @@ fn combo<T: PartialEq + Copy>(ui: &mut egui::Ui, id: &str, value: &mut T, option
     });
 }
 
-fn divider(ui: &mut egui::Ui, color: Color32) {
+/// The room between two groups of rows on a page.
+fn gap(ui: &mut egui::Ui) {
     if finding(ui) {
         return;
     }
-    ui.add_space(theme::space::ITEM);
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-    ui.painter().rect_filled(r, 0.0, color);
-    ui.add_space(theme::space::ITEM);
+    ui.add_space(theme::space::GROUP);
 }
 
-fn heading(ui: &mut egui::Ui, text: &str) {
+/// The top of every page: its title, then a line on what the page is for.
+fn page_top(ui: &mut egui::Ui, title: &str, desc: &str) {
     if finding(ui) {
         return;
     }
     ui.add_space(theme::space::SNUG);
-    ui.label(RichText::new(text).font(theme::bold(20.0)));
+    ui.label(RichText::new(title).font(theme::bold(theme::size::TITLE)));
+    ui.add_space(theme::space::HAIR);
+    let muted = ui.visuals().weak_text_color();
+    ui.add(egui::Label::new(RichText::new(desc).size(theme::size::LABEL).color(muted)).wrap());
+    ui.add_space(theme::space::INSET);
+}
+
+/// A part of a page: small grey bold words with room above them.
+fn heading(ui: &mut egui::Ui, text: &str) {
+    if finding(ui) {
+        return;
+    }
+    section(ui, text);
+}
+
+/// A heading's look, for one drawn while searching too.
+fn section(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(theme::space::SECTION);
+    let muted = ui.visuals().weak_text_color();
+    ui.label(RichText::new(text).font(theme::bold(theme::size::LABEL)).color(muted));
     ui.add_space(theme::space::SNUG);
 }
 
@@ -571,7 +591,7 @@ impl App {
                             ui.painter().rect_filled(r, 9.0, mix(side, text, if on { 0.10 } else { 0.05 } * glow));
                         }
                         ui.painter().text(r.left_center() + vec2(28.0, 0.0), egui::Align2::CENTER_CENTER, icon, FontId::proportional(theme::size::UI), muted);
-                        ui.painter().text(r.left_center() + vec2(52.0, 0.0), egui::Align2::LEFT_CENTER, name, FontId::proportional(theme::size::TITLE), text);
+                        ui.painter().text(r.left_center() + vec2(52.0, 0.0), egui::Align2::LEFT_CENTER, name, FontId::proportional(theme::size::UI), text);
                         if resp.clicked() {
                             self.settings_page = page;
                             self.settings_query.clear();
