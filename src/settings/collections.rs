@@ -47,8 +47,8 @@ impl App {
             |app, ui| {
                 // add a calendar of one's own
                 let mut subscribe = false;
-                let added = add_row(ui, &mut app.new_cal_name, tr("New calendar name"), tr("+ Add calendar"), app.pal.accent, |ui| {
-                    subscribe = ui.add(egui::Button::new(RichText::new(tr("Subscribe by link…")).size(theme::size::UI)).corner_radius(theme::radius::CONTROL)).clicked();
+                let added = add_row(ui, &mut app.new_cal_name, tr("New calendar name"), tr("+ Add calendar"), |ui| {
+                    subscribe = ui.add(controls::button(ui, Btn::Secondary, tr("Subscribe by link…"))).clicked();
                 });
                 if let Some(name) = added {
                     let _ = app.act(Command::AddCalendar { name });
@@ -72,17 +72,17 @@ impl App {
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 52.0), Layout::right_to_left(Align::Center), |ui| {
                 {
                     if self.confirm_remove == Some(cid) {
-                        if ui.add(egui::Button::new(RichText::new(tr("Cancel")).size(theme::size::BODY)).corner_radius(theme::radius::CONTROL)).clicked() {
+                        if ui.add(controls::compact(ui, Btn::Secondary, tr("Cancel"))).clicked() {
                             ask = Some(None);
                         }
                         let label = if subscribed { tr("Unsubscribe").to_string() } else { trn(counts[i], "Remove with its event", "Remove with its {} events", &[&counts[i]]) };
-                        if ui.add(egui::Button::new(RichText::new(label).size(theme::size::BODY).color(Color32::WHITE)).fill(theme::DANGER).corner_radius(theme::radius::CONTROL)).clicked() {
+                        if ui.add(controls::compact(ui, Btn::Danger, label)).clicked() {
                             remove = Some(cid);
                         }
                     } else {
                         // an account's calendar goes when the account is signed out
                         let last_own = (!subscribed && own_count <= 1) || synced;
-                        let b = egui::Button::new(RichText::new(if subscribed { tr("Unsubscribe") } else { tr("Remove") }).size(theme::size::BODY).color(theme::danger(ui.visuals().dark_mode))).fill(mix(side, text, 0.07)).corner_radius(theme::radius::CONTROL);
+                        let b = controls::compact(ui, Btn::Danger, if subscribed { tr("Unsubscribe") } else { tr("Remove") });
                         let resp = ui.add_enabled(!last_own, b);
                         if synced {
                             resp.on_disabled_hover_text(tr("Untick it under Integrations to stop syncing it, or sign out of its account there"));
@@ -166,7 +166,7 @@ impl App {
                 }
             },
             |app, ui| {
-                if let Some(name) = add_row(ui, &mut app.new_list_name, tr("New list name"), tr("+ Add list"), app.pal.accent, |_| {}) {
+                if let Some(name) = add_row(ui, &mut app.new_list_name, tr("New list name"), tr("+ Add list"), |_| {}) {
                     let _ = app.act(Command::AddList { name });
                 }
             },
@@ -184,7 +184,7 @@ impl App {
                 if lid == 0 {
                     ui.label(RichText::new(tr("always there")).size(theme::size::LABEL).color(muted));
                 } else {
-                    let b = egui::Button::new(RichText::new(tr("Remove")).size(theme::size::BODY).color(theme::danger(ui.visuals().dark_mode))).fill(mix(side, text, 0.07)).corner_radius(theme::radius::CONTROL);
+                    let b = controls::compact(ui, Btn::Danger, tr("Remove"));
                     let resp = ui.add_enabled(!synced, b).on_hover_text(self.data.removed_tasks_go(lid));
                     if resp.on_disabled_hover_text(tr("Untick it under Integrations to stop syncing it, or sign out of its account there")).clicked() {
                         remove = Some(lid);

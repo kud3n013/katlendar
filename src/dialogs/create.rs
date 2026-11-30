@@ -188,11 +188,12 @@ impl App {
                 morph_end(outer_ui, &morph);
                 let ui = outer_ui;
                 ui.add_space(theme::space::TIGHT);
-                ui.horizontal(|ui| {
-                    if ui.button(RichText::new(tr("Save")).strong()).on_hover_text(tr("Enter")).clicked() {
+                crate::controls::button_row(ui, |_| {}, |ui| {
+                    use crate::controls::{button, Btn};
+                    if ui.add(button(ui, Btn::Primary, tr("Save"))).on_hover_text(tr("Enter")).clicked() {
                         save = true;
                     }
-                    if ui.button(tr("Cancel")).on_hover_text(tr("Esc")).clicked() {
+                    if ui.add(button(ui, Btn::Secondary, tr("Cancel"))).on_hover_text(tr("Esc")).clicked() {
                         cancel = true;
                     }
                 });

@@ -51,14 +51,14 @@ impl App {
                                 ui.label(RichText::new(icons::ALERT).size(theme::size::UI).color(theme::WARNING));
                             }
                             ui.label(text);
-                            if undo && ui.button(tr("Undo")).clicked() {
+                            if undo && ui.add(crate::controls::compact(ui, crate::controls::Btn::Secondary, tr("Undo"))).clicked() {
                                 do_undo = true;
                             }
                             if move_due.is_some() {
-                                if ui.button(tr("Move due date")).clicked() {
+                                if ui.add(crate::controls::compact(ui, crate::controls::Btn::Secondary, tr("Move due date"))).clicked() {
                                     do_move = true;
                                 }
-                                if ui.button(tr("Keep")).clicked() {
+                                if ui.add(crate::controls::compact(ui, crate::controls::Btn::Secondary, tr("Keep"))).clicked() {
                                     dismiss = true;
                                 }
                             }
