@@ -168,7 +168,7 @@ impl App {
                         self.quick_nav = !self.quick_nav;
                     }
                     go_at = r.rect.left_bottom() + vec2(0.0, 6.0);
-                    ui.label(RichText::new(month.to_lowercase()).font(theme::bold(if narrow { 20.0 } else { 26.0 })).color(text));
+                    ui.label(RichText::new(month).font(theme::bold(if narrow { 20.0 } else { 26.0 })).color(text));
                     if !tiny {
                         ui.label(RichText::new(last.year().to_string()).size(if narrow { 20.0 } else { 26.0 }).color(muted));
                     }

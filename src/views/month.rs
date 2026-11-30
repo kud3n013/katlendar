@@ -73,13 +73,13 @@ impl App {
                 let ink = mix(self.pal.text, self.pal.muted, g);
                 if e.all_day {
                     clip.rect_filled(er, 4.0, mix(self.pal.bg, color, 0.55 - 0.3 * g));
-                    tclip.text(er.left_center() + vec2(6.0, 0.0), Align2::LEFT_CENTER, title, FontId::proportional(theme::size::SMALL), ink);
+                    text_fit(&tclip, er.left_center() + vec2(6.0, 0.0), Align2::LEFT_CENTER, title, FontId::proportional(theme::size::SMALL), ink, er.right() - 4.0);
                 } else {
                     clip.circle_filled(er.left_center() + vec2(6.0, 0.0), 3.5, color);
                     let label = format!("{}  {}", p.fmt_time(e.start.time()), title);
                     let done = e.task_id.and_then(|t| self.data.task(t)).map(|t| t.done).unwrap_or(false);
                     let c = if done { self.pal.muted } else { ink };
-                    tclip.text(er.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(theme::size::SMALL), c);
+                    text_fit(&tclip, er.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(theme::size::SMALL), c, er.right() - 4.0);
                 }
                 if self.selected == Some(e.id) {
                     clip.rect_stroke(er, 4.0, Stroke::new(theme::stroke::HAIR, self.pal.text), StrokeKind::Inside);
@@ -91,7 +91,7 @@ impl App {
                 clip.text(
                     er.left_center() + vec2(6.0, 0.0),
                     Align2::LEFT_CENTER,
-                    format!("+{} more", evs.len() - show),
+                    trf("+{} more", &[&(evs.len() - show)]),
                     FontId::proportional(theme::size::SMALL),
                     self.pal.muted,
                 );
