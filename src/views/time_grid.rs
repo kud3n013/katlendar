@@ -210,7 +210,7 @@ impl App {
                     p.rect_stroke(r, 4.0, Stroke::new(1.5, accent), StrokeKind::Inside);
                     let c = p.with_clip_rect(r.shrink(2.0).intersect(p.clip_rect()));
                     c.text(r.left_center() + vec2(5.0, 0.0), Align2::LEFT_CENTER, icons::FLAG, FontId::proportional(theme::size::SMALL), self.pal.muted);
-                    c.text(r.left_center() + vec2(22.0, 0.0), Align2::LEFT_CENTER, &t.title, theme::bold(theme::size::SMALL), self.pal.muted);
+                    text_fit(&c, r.left_center() + vec2(22.0, 0.0), Align2::LEFT_CENTER, &t.title, theme::bold(theme::size::SMALL), self.pal.muted, r.right() - 4.0);
                 } else {
                     let over = hresp.hover_pos().is_some_and(|q| r.contains(q));
                     let glow = ctx.animate_bool_with_time(ids::due_glow(*tid), over, motion::HOVER.secs());
@@ -246,7 +246,7 @@ impl App {
         p.rect_stroke(r, 4.0, Stroke::new(theme::stroke::HAIR, mix(self.pal.border, self.pal.text, 0.25)), StrokeKind::Inside);
         let c = p.with_clip_rect(r.shrink(2.0).intersect(p.clip_rect()));
         c.text(r.left_center() + vec2(5.0, 0.0), Align2::LEFT_CENTER, icons::FLAG, FontId::proportional(theme::size::SMALL), self.pal.text);
-        c.text(r.left_center() + vec2(22.0, 0.0), Align2::LEFT_CENTER, title, theme::bold(theme::size::SMALL), self.pal.text);
+        text_fit(&c, r.left_center() + vec2(22.0, 0.0), Align2::LEFT_CENTER, title, theme::bold(theme::size::SMALL), self.pal.text, r.right() - 4.0);
     }
 
     pub fn ui_drag_ghost(&mut self, ctx: &egui::Context) {
@@ -402,12 +402,14 @@ impl App {
                 hp.rect_stroke(r, 4.0, Stroke::new(1.5, self.pal.text), StrokeKind::Inside);
             }
             let title = if e.title.is_empty() { tr("New Event") } else { &e.title };
-            hp.with_clip_rect(r.shrink(2.0)).text(
+            text_fit(
+                &hp.with_clip_rect(r.shrink(2.0)),
                 r.left_center() + vec2(6.0, 0.0),
                 Align2::LEFT_CENTER,
                 title,
                 FontId::proportional(theme::size::SMALL),
                 mix(self.pal.text, self.pal.muted, g),
+                r.right() - 4.0,
             );
             if !is_draft {
                 chips.push((e.id, r));
