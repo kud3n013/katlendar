@@ -1,0 +1,240 @@
+# Design
+
+How katlendar looks and reads. The sources and the reasoning are in `docs/research/design-system.md`.
+The values live in `src/theme.rs`, and app code names a role there, never a number.
+
+## Principles
+
+1. **Calm.** Content comes first and chrome second. Tinted blocks, thin lines, and one accent.
+2. **One way per job.** A settings row, a button, a menu item and a block are each built by one
+   helper and look the same everywhere.
+3. **Siblings match.** An events half and its tasks half share layout, order, wording and helper.
+4. **Style shows importance.** The preferred action is coloured, and size and weight stay the
+   same. A view has at most one primary button.
+5. **Readable in both themes.** Text has 4.5:1 contrast, and a control's edge and state have 3:1.
+   Light and dark each get their own values, and neither is the other inverted.
+
+## Tokens
+
+`theme.rs` has two layers. The raw ramps (`space::S8`) say what values exist. The roles
+(`space::ITEM`) say what a value is for, and app code uses only the roles.
+
+### Spacing
+
+The ramp is 2, 4, 6, 8, 12, 16, 24 and 32, with nothing in between.
+
+| Role | px | Use |
+|---|---|---|
+| `HAIR` | 2 | between an icon and its badge; a chip's inner gap |
+| `TIGHT` | 4 | between the parts of one control (icon and label, value and unit) |
+| `ITEM` | 8 | between neighbouring controls in a row; egui's item spacing |
+| `INSET` | 12 | inside a card, popup or menu; a row's side padding |
+| `GROUP` | 16 | between groups on a page or in a dialog |
+| `SECTION` | 24 | above a settings heading |
+| `PAGE` | 32 | a settings page's side margin |
+
+The step of 6 is kept only for vertical rhythm inside the dense task panel (`ROW_GAP`).
+
+### Type
+
+There are six sizes in one family. Weight and colour show hierarchy, and size changes only when
+the role does.
+
+| Role | px | Use |
+|---|---|---|
+| `CAPTION` | 11 | week number, hour labels, chip text, counters |
+| `SMALL` | 12 | block times, hints under a field, toasts' second line |
+| `LABEL` | 13 | field labels, descriptions, menu shortcuts |
+| `BODY` | 14 | block titles, list rows, editor fields |
+| `UI` | 15 | settings rows, menu items, buttons, the task panel's rows |
+| `TITLE` | 17 | page and window titles, the calendar's date range (bold for page titles) |
+
+Today's 10, 11.5, 16 and 18 go: 10 becomes 11, 11.5 becomes 12, 16 becomes 15 and 18 becomes 17.
+Nothing is lighter than regular.
+
+### Colour roles
+
+| Role | Light | Dark | Use |
+|---|---|---|---|
+| `bg` | #ffffff | #222222 | calendar, dialogs, settings page |
+| `side` | #ffffff | #1c1c1c | task panel |
+| `rail` | #f7f7f7 | #1c1c1c | settings sidebar, rail |
+| `raised` | #ffffff | #2a2a2a | menus, popups, windows |
+| `fill` | #f0f0f2 | #303034 | secondary button, field, combo |
+| `fill_hover` | #e6e6ea | #3a3a40 | the same, hovered |
+| `border` | #e1e0e0 | #3a3a3a | dividers, card edges, the grid |
+| `border_minor` | #ececec | #303030 | quarter-hour lines |
+| `control_edge` | #8e9196 | #6e6e74 | checkbox and radio edges, a focused field's edge (3:1) |
+| `text` | #1f2328 | #f4f4f5 | primary text |
+| `muted` | #6e7175 | #9695a0 | secondary text (4.5:1 on `bg` and `rail`) |
+| `accent` | #625efc | #625efc | primary fill, selection, toggles on |
+| `on_accent` | #ffffff | #ffffff | text on `accent` (4.6:1) |
+| `accent_text` | #5652e8 | #a5a3ff | accent used as text or an icon |
+| `danger` | #d14343 | #eb6262 | destructive text and icons (4.5:1) |
+| `today` | #f3f7fe | #2a2d35 | today's column |
+| `weekend` | #f9f9f9 | #292929 | weekend columns |
+| `now` | #ea4335 | #ea4335 | the now line |
+
+The light muted text was #7f8285 (3.9:1) and danger text was #eb6262 (3.3:1). Both fail 4.5:1
+and are darkened above. `SUCCESS` and `WARNING` stay as status dots and icons, never as text.
+
+### Shape, stroke and shadow
+
+| Token | Value | Use |
+|---|---|---|
+| `radius::CHIP` | 4 | chips, badges, the all-day task pill |
+| `radius::CONTROL` | 6 | buttons, fields, combos, menu rows, colour cells |
+| `radius::BLOCK` | 8 | event and task blocks, list cards |
+| `radius::POPUP` | 12 | menus, popups, windows, the quick-add bar |
+| `radius::FULL` | half the height | toggles, dots, the count badge |
+| `stroke::HAIR` | 1 | borders, dividers, the grid |
+| `stroke::FOCUS` | 2 | keyboard focus, the now line, a selected block |
+| `shadow::MENU` | blur 8, y 2, 14% black (28% in dark) | menus, combos, tooltips |
+| `shadow::WINDOW` | blur 28, y 8, 18% black (36% in dark) | dialogs, quick add |
+
+A nested radius is the outer one minus the padding. A menu row inside a 12 px menu with 6 px of
+padding gets 6. Corners stay squircles.
+
+### Motion
+
+| Token | ms | Use |
+|---|---|---|
+| `motion::FAST` | 100 | hover and press |
+| `motion::POPUP` | 150 | opening a menu, popup or tooltip |
+| `motion::VIEW` | 250 | switching views, sliding the rail |
+
+All motion uses one ease-out curve and is skipped when the system asks for reduced motion.
+
+## Components
+
+### Buttons
+
+Every button is 28 px tall, or 24 px in the task panel and rail, with 12 px of side padding and
+the `CONTROL` radius.
+
+- **Primary:** an `accent` fill with `on_accent` text. It is the action Return runs. Use one per
+  window, and never for a destructive action. It goes rightmost in the button row.
+- **Secondary:** a `fill` background with `text` text. Use it for Cancel and every other action.
+- **Ghost:** no fill until hovered. Use it for toolbar icons, the task panel's header, "+ Add …"
+  and inline links.
+- **Danger** is a role, not a style. A secondary or ghost button with `danger` text and icon.
+  Danger goes leftmost in a dialog's button row, apart from the others.
+
+A dialog's buttons sit in one row at the bottom, in the order [Delete] … [Cancel] [Save]. A
+button that opens another window ends with "…". An icon-only button has a tooltip.
+
+### Fields and combos
+
+They are 28 px tall, with a `fill` background, the `CONTROL` radius and no edge until focused.
+When focused, they get a 2 px `accent` ring. A placeholder is `muted` and shows the shape of the
+input ("Frame name, e.g. Deep work"). Combos in one column share one width, set by the widest
+choice. A multi-line field such as Notes gets the same fill.
+
+### Toggles and checkboxes
+
+A yes/no setting is a checkbox with a `control_edge` box and an `accent` fill when checked. A
+settings row whose value is yes/no uses a checkbox, not a Yes/No combo. Day pickers (Mo … Su) are
+toggle chips: `fill` when off, `accent` when on.
+
+### Settings rows
+
+Pages are built from the helpers in `src/settings/mod.rs` only.
+
+- Each page opens with `page_top`: the title (`TITLE`, bold), then a one-line description (`LABEL`,
+  `muted`). Every page has both, and no page repeats its title as a heading.
+- A `heading` is `LABEL` bold `muted` text, with `SECTION` space above. Groups are separated by
+  space, not dividers.
+- A `row` is the name on the left, with its (i) right after it, and the control right-aligned in
+  a fixed-width column. Rows are 36 px apart.
+- `add_row` is a field and a secondary "+ Add …" button. The Frames page uses it like the others.
+- A calendar row and a task list row are built alike: show box, colour button, icon, name, then
+  actions on hover.
+
+### Dialogs and windows
+
+- A dialog has no title bar. Its first line is the title or name field, in `TITLE`.
+- It uses `bg` with the `POPUP` radius, `shadow::WINDOW`, and `GROUP` padding (16).
+- Labels sit in one column of one width, shared by sibling editors. The label is `LABEL` `muted`,
+  aligned to the control's text baseline.
+- Dialogs have no resize grip; they size to their content.
+- Tabs (Task / Event / Frame) are a segmented control: one `fill` track, with the selected tab
+  raised on `bg`, not an accent pill.
+
+### Menus
+
+- A menu uses `raised` with the `POPUP` radius, `shadow::MENU` and 6 px padding.
+- Each item is a full-width ghost row, 28 px tall, with an icon, a label and a right-aligned
+  shortcut in `muted`.
+- The rows take the menu's width. They show a `fill_hover` background on hover and no fill at rest.
+- A section label is `LABEL` `muted`, and sections are split by a 1 px `border` line inset by 6 px.
+- Destructive items go last, in `danger`.
+
+### The (i) icon
+
+It is 14 px, `muted`, and turns `text` on hover. It sits 4 px after the name it explains, on the
+name's line, and never at the end of the row. `guide::info` draws it everywhere.
+
+## Calendar visuals
+
+- **Blocks** use the `BLOCK` radius, with 4 px between neighbouring blocks.
+  - The fill is the calendar colour at full strength for events.
+  - A planned task session is the colour at 18% on `bg`, with a 3 px left bar in the full colour.
+    That shows it is a task at a glance.
+  - Text uses `INK` on light fills and `text` on tinted ones. The time is `SMALL`, and the title
+    `BODY` bold.
+  - Text that doesn't fit ends in "…" rather than being cut.
+  - A block under 30 minutes shows the title only.
+- **Frames** are the frame colour at 8% across the slot, with a 2 px top edge in the full colour
+  and the name in `SMALL` `muted`. A frame never draws over a block's text.
+- **The now line** is 2 px `now`, with an 8 px dot at the left edge of today's column. It spans
+  today only and is faint (40%) across the other days.
+- **All-day items** are rows of chips 22 px tall with the `CHIP` radius.
+  - An event is a colour fill.
+  - A task is a `fill` chip with its flag icon.
+  - Titles end in "…".
+  - Above 3 rows, a "+N more" chip.
+- **Past and dimmed:** a past block keeps its colour at 55% opacity, and its text stays at 4.5:1
+  against what it sits on.
+- **Selected:** a 2 px `accent` ring outside the block. Dragging lifts it with `shadow::MENU`.
+- **Done tasks:** a checked box and struck-through title, at the past opacity.
+
+## Copy
+
+- Use sentence case everywhere: titles, buttons, menu items and headings. Proper names keep their
+  capitals ("Google Calendar").
+- Buttons start with a verb: "Save", "Delete event", "Add list". Never "OK" when a verb fits.
+- Use "…" (one character) when more input follows and in placeholders that trail off. Never write
+  "...".
+- Use typographic quotes: "Work" and 'Inbox' become “Work” and ‘Inbox’.
+- A description is one line with no closing full stop. Two sentences get both full stops.
+- Never use "we", "oops" or "please". An error says what to do next.
+- Text that counts goes through `trn`, and every text goes through `tr` or `trf`.
+- Dates in titles are capitalised as the locale does: "Nov – Dec", not "nov – dec".
+
+## Before and after
+
+```
+Settings row                     before                         after
+                 Dim past events            [ No        ▾]    Dim past events                [✓]
+                 (Yes/No combo, 70 px tall)                   (checkbox, 28 px)
+
+Event editor buttons
+                 [Save] [Cancel] [Skip] [Delete]             [Delete]          [Cancel] [ Save ]
+                 (four grey buttons)                          danger ghost      secondary primary
+
+Context menu
+                 ( Edit )                                     ┌──────────────────────────────┐
+                 ( Copy task session )                        │ ✎  Edit                      │
+                 ( Unschedule session )                       │ ⧉  Copy task session         │
+                 (grey pills, ragged widths)                  ├──────────────────────────────┤
+                                                              │ ✕  Unschedule session        │
+                                                              └──────────────────────────────┘
+                                                              (full-width rows, fill on hover)
+
+Week block
+                 09:30 – 11:3                                 09:30 – 11:30
+                 Design ses                                   Design session…
+                 (cut off)                                    (ends in an ellipsis)
+```
+
+The screenshots that go with each change are in its PR.
