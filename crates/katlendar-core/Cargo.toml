@@ -1,6 +1,6 @@
 [package]
 name = "katlendar-core"
-version = "0.1.0-beta.3"
+version = "0.1.0-beta.4"
 edition = "2021"
 description = "Katlendar's data, planner and sync, with no UI"
 license = "GPL-2.0-only"
