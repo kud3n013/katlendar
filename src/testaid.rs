@@ -39,6 +39,8 @@ pub struct Aids {
     pub narrow: bool,
     /// `KATLENDAR_DAYS=3`: show that many days *(picture)*
     pub days: Option<u8>,
+    /// `KATLENDAR_VIEW=agenda|week|2weeks|month`: open that view *(picture)*
+    pub view: Option<String>,
     /// `KATLENDAR_NAV=<n>`: turn that many pages just before the picture *(picture)*
     pub nav: Option<i64>,
     /// `KATLENDAR_NAV_DAYS=<n>`: move that many single days, as the day keys do *(picture)*
@@ -122,6 +124,7 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         panel_right: on("PANEL_RIGHT"),
         narrow: on("NARROW"),
         days: set("DAYS").and_then(|v| v.parse().ok()),
+        view: set("VIEW"),
         nav: num("NAV"),
         nav_days: num("NAV_DAYS"),
         demo_account: on("DEMO_ACCOUNT"),
