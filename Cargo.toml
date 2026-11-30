@@ -21,7 +21,7 @@ serde_json = "1"
 ureq = "3"
 image = { version = "0.25", default-features = false, features = ["png"] }
 semver = "1"
-rand = "0.8"
+rand = "0.10"
 epaint = { version = "=0.37.0", features = ["color_fonts"] }
 # "experimental" opens egui's style hooks: a focused field's ring is drawn in the accent
 egui = { version = "=0.37.0", default-features = false, features = ["experimental"] }
