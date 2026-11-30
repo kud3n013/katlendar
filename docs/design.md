@@ -124,6 +124,10 @@ the `CONTROL` radius.
 A dialog's buttons sit in one row at the bottom, in the order [Delete] … [Cancel] [Save]. A
 button that opens another window ends with "…". An icon-only button has a tooltip.
 
+All of them are made in `src/controls.rs`: `button(ui, Btn::…, text)`, `compact(…)` for the 24 px
+size, and `button_row` for a dialog's foot. A bare `ui.button` is left only inside menus and for
+inline icon links.
+
 ### Fields and combos
 
 They are 28 px tall, with a `fill` background, the `CONTROL` radius and no edge until focused.
@@ -153,7 +157,9 @@ Pages are built from the helpers in `src/settings/mod.rs` only.
 
 ### Dialogs and windows
 
-- A dialog has no title bar. Its first line is the title or name field, in `TITLE`.
+- An editor (event, task, frame, new block) opens in a window of its own, with the system's title
+  bar. Inside, its first line is the title or name field, in `TITLE`. A prompt drawn inside the
+  main window (discard changes, plan here) has no title bar of its own.
 - It uses `bg` with the `POPUP` radius, `shadow::WINDOW`, and `GROUP` padding (16).
 - Labels sit in one column of one width, shared by sibling editors. The label is `LABEL` `muted`,
   aligned to the control's text baseline.

@@ -6,6 +6,7 @@ use crate::motion;
 use crate::theme;
 use crate::icons;
 use crate::api::Command;
+use crate::controls::{self, Btn};
 use crate::model::*;
 use crate::{bind_label, ics, mix, parse_bind, rgb, secrets, App, Cmd, KeyBind, COMMANDS};
 use eframe::egui::Key;
@@ -160,7 +161,7 @@ fn search_field(ui: &mut egui::Ui, text: &mut String, hint: &str, width: f32) {
 /// The name field and "+ Add …" button of a page that manages calendars,
 /// lists and the like, so each such page looks the same. `extra` puts more
 /// buttons after it. The trimmed name when one is added.
-fn add_row(ui: &mut egui::Ui, name: &mut String, hint: &str, button: &str, accent: Color32, extra: impl FnOnce(&mut egui::Ui)) -> Option<String> {
+fn add_row(ui: &mut egui::Ui, name: &mut String, hint: &str, button: &str, extra: impl FnOnce(&mut egui::Ui)) -> Option<String> {
     let mut added = None;
     ui.horizontal(|ui| {
         let r = ui.add(
@@ -171,7 +172,7 @@ fn add_row(ui: &mut egui::Ui, name: &mut String, hint: &str, button: &str, accen
                 .desired_width((ui.available_width() - 330.0).clamp(120.0, 300.0)),
         );
         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let b = egui::Button::new(RichText::new(button).size(theme::size::UI).color(Color32::WHITE)).fill(accent).corner_radius(theme::radius::CONTROL);
+        let b = controls::button(ui, Btn::Secondary, button);
         if (ui.add(b).clicked() || enter) && !name.trim().is_empty() {
             added = Some(std::mem::take(name).trim().to_string());
         }
@@ -360,10 +361,10 @@ fn google_key_row(ui: &mut egui::Ui, allow_file: bool) {
             crate::maps::google::save_key(key, allow_file, move |r| *kept.lock().unwrap_or_else(|e| e.into_inner()) = Some(r));
         };
         if has_key && !f.changing {
-            if ui.button(tr("Remove")).clicked() {
+            if ui.add(controls::button(ui, Btn::Danger, tr("Remove"))).clicked() {
                 save(&mut f, String::new());
             }
-            if ui.button(tr("Change")).clicked() {
+            if ui.add(controls::button(ui, Btn::Secondary, tr("Change"))).clicked() {
                 f.changing = true;
             }
             ui.label(RichText::new(tr("Saved in the keyring")).weak());
@@ -372,7 +373,7 @@ fn google_key_row(ui: &mut egui::Ui, allow_file: bool) {
             let w = (ui.available_width() - 90.0).max(80.0);
             let r = ui.add(egui::TextEdit::singleline(&mut f.text).password(true).hint_text(tr("Paste the key")).desired_width(w));
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            if ui.add_enabled(can, egui::Button::new(tr("Save"))).clicked() || (enter && can) {
+            if ui.add_enabled(can, controls::button(ui, Btn::Primary, tr("Save"))).clicked() || (enter && can) {
                 let key = f.text.clone();
                 save(&mut f, key);
             }

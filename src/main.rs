@@ -29,6 +29,7 @@ pub const APP_ID: &str = if cfg!(debug_assertions) { "katlendar-debug" } else { 
 
 mod app;
 mod commands;
+mod controls;
 mod frame;
 mod syncing;
 pub use app::*;

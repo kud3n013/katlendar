@@ -101,7 +101,7 @@ impl App {
                     ui.label(RichText::new(tr("Enter to add")).size(theme::size::SMALL).color(muted));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let named = !d.look.0.trim().is_empty();
-                        ui.add_enabled(named, egui::Button::new(tr("Add list"))).clicked()
+                        ui.add_enabled(named, crate::controls::button(ui, crate::controls::Btn::Primary, tr("Add list"))).clicked()
                     })
                     .inner
                 })

@@ -51,10 +51,9 @@ impl App {
                     ui.add_space(theme::space::TIGHT);
                     r
                 };
-                let accent = self.pal.accent;
                 let go = |ui: &mut egui::Ui, label: &str, enabled: bool| {
                     ui.add_space(theme::space::HAIR);
-                    ui.add_enabled(enabled, egui::Button::new(RichText::new(label).size(theme::size::UI).color(Color32::WHITE)).fill(accent).corner_radius(theme::radius::CONTROL)).clicked()
+                    ui.add_enabled(enabled, controls::button(ui, Btn::Primary, label)).clicked()
                 };
                 let waiting = self.nextcloud_wait.is_some();
                 let both_ways = tr("Its calendars come in and stay in step both ways: what you change here is sent to the server. Repeating events can't be changed here yet.");
@@ -70,7 +69,7 @@ impl App {
                         }
                         ui.horizontal(|ui| {
                             ui.add(egui::TextEdit::singleline(&mut self.sub_name).hint_text(tr("Name (optional)")).font(FontId::proportional(theme::size::UI)).margin(Margin::symmetric(10, 8)).desired_width(260.0));
-                            let b = egui::Button::new(RichText::new(tr("Subscribe")).size(theme::size::UI).color(Color32::WHITE)).fill(accent).corner_radius(theme::radius::CONTROL);
+                            let b = controls::button(ui, Btn::Primary, tr("Subscribe"));
                             if ui.add(b).clicked() || enter {
                                 let count = self.data.calendars.len();
                                 self.subscribe(ctx);
@@ -201,7 +200,7 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.spinner();
                         ui.label(RichText::new(tr("Waiting for you to sign in on the page that opened in your browser…")).size(theme::size::BODY).color(muted));
-                        if ui.add(egui::Button::new(RichText::new(tr("Cancel")).size(theme::size::BODY)).corner_radius(theme::radius::CONTROL)).clicked() {
+                        if ui.add(controls::compact(ui, Btn::Secondary, tr("Cancel"))).clicked() {
                             self.cancel_nextcloud();
                         }
                     });
