@@ -59,7 +59,7 @@ fn base64url(input: &[u8]) -> String {
 /// Bytes nobody can guess, from the system.
 fn random(n: usize) -> Result<Vec<u8>, SyncError> {
     let mut buf = vec![0u8; n];
-    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut buf)).map_err(|e| SyncError::Other(trf("No random numbers could be had ({}).", &[&e])))?;
+    getrandom::fill(&mut buf).map_err(|e| SyncError::Other(trf("No random numbers could be had ({}).", &[&e])))?;
     Ok(buf)
 }
 
@@ -236,6 +236,15 @@ pub fn authorize(app: &OAuthApp, opened: &dyn Fn(&str), stop: &AtomicBool, wait_
 mod tests {
     use super::*;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn random_bytes_come_from_the_system() {
+        let (a, b) = (random(32).unwrap(), random(32).unwrap());
+        assert_eq!(a.len(), 32);
+        assert_eq!(b.len(), 32);
+        assert_ne!(a, b);
+        assert!(random(0).unwrap().is_empty());
+    }
 
     #[test]
     fn pieces() {
