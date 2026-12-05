@@ -38,7 +38,7 @@ tray-icon = { version = "0.27.0", default-features = false }
 
 # headless egui for the layout tests: no GPU, it reads where widgets landed
 [dev-dependencies]
-egui_kittest = { version = "=0.37.0", default-features = false }
+egui_kittest = { version = "=0.38.0", default-features = false }
 
 [profile.dev]
 opt-level = 1
