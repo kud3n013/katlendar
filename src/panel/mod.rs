@@ -95,7 +95,8 @@ const RAIL_W: f32 = 52.0;
 const RAIL_ICON: f32 = 34.0;
 /// The panel's tools and their sizes, from the outer corner of its bottom
 /// row inward; the rail stacks them the other way, settings at the bottom.
-const TOOLS: [(&str, f32); 6] = [(icons::SETTINGS, 16.0), (icons::BOOK_OPEN, 16.0), (icons::HELP, 16.0), (icons::TERMINAL, 15.0), (icons::SEARCH, 15.0), (icons::SHUFFLE, 15.0)];
+/// Help holds the guide and the keyboard shortcuts, so no two read alike.
+const TOOLS: [(&str, f32); 5] = [(icons::SETTINGS, 16.0), (icons::HELP, 16.0), (icons::TERMINAL, 15.0), (icons::SEARCH, 15.0), (icons::SHUFFLE, 15.0)];
 /// How wide a list hanging beside the rail is.
 const FLYER_W: f32 = 300.0;
 /// How long a flyer stays after the pointer leaves it.
@@ -389,39 +390,35 @@ impl App {
         }
     }
 
-    /// Everything above the bottom row: navigation, the view controls and
-    /// the task lists.
+    /// Everything above the bottom row: the title with the panel's toggle
+    /// and list options, the tag filter and the task lists.
     fn panel_main(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, right: bool, today: NaiveDate, c: (Color32, Color32, Color32)) {
         let (muted, border) = (self.pal.muted, self.pal.border);
-        // collapse toggle in the outer corner, navigation in the inner one:
-        // refresh, then back, today and forward
+        // the collapse toggle in the outer corner, then the title; the
+        // list options in the inner one
+        let toggle = |ui: &mut egui::Ui, app: &mut App| {
+            if icon_btn(ui, icons::MENU, 17.0, &app.tip(tr("Hide the task panel"), Cmd::ToggleTasks), c).clicked() {
+                app.run(ctx, Cmd::ToggleTasks);
+            }
+        };
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            let nav = |ui: &mut egui::Ui, app: &mut App, flipped: bool| app.nav_row(ui, ctx, c, flipped);
-            if right {
-                nav(ui, self, false);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if icon_btn(ui, icons::MENU, 17.0, &self.tip(tr("Hide the task panel"), Cmd::ToggleTasks), c).clicked() {
-                        self.run(ctx, Cmd::ToggleTasks);
-                    }
-                });
-            } else {
+            ui.spacing_mut().item_spacing.x = theme::space::HAIR;
+            if !right {
                 // centred over the rail's own, so it stays put as the panel
                 // folds; drawn in a child, as sticking out past the panel's
                 // margin would make the panel widen itself every frame
                 let (slot, _) = ui.allocate_exact_size(vec2(29.0, 29.0), Sense::hover());
                 let mut b = ui.new_child(egui::UiBuilder::new().max_rect(slot.translate(vec2(-2.5, 0.0))).id_salt("panel_menu"));
-                if icon_btn(&mut b, icons::MENU, 17.0, &self.tip(tr("Hide the task panel"), Cmd::ToggleTasks), c).clicked() {
-                    self.run(ctx, Cmd::ToggleTasks);
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| nav(ui, self, true));
+                toggle(&mut b, self);
+                ui.add_space(theme::space::SNUG);
             }
-        });
-        ui.add_space(theme::space::TIGHT);
-        ui.horizontal(|ui| {
             ui.label(RichText::new(tr("Tasks")).font(theme::bold(theme::size::TITLE)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
+                if right {
+                    toggle(ui, self);
+                    ui.add_space(theme::space::TIGHT);
+                }
+                ui.spacing_mut().item_spacing.x = theme::space::TIGHT;
                 ui.menu_button(RichText::new(icons::SLIDERS).size(theme::size::UI).color(muted), |ui| self.list_options(ui))
                 .response
                 .on_hover_text(tr("List options"));
@@ -643,25 +640,6 @@ impl App {
                 self.move_to_list(tid, lid);
                 self.drag_task = None;
                 self.say(ctx, trf("Moved to {}", &[&name]), true);
-            }
-        }
-    }
-
-    /// Refresh, then back, today and forward; drawn right to left when
-    /// `flipped`.
-    fn nav_row(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, c: (Color32, Color32, Color32), flipped: bool) {
-        let mut order: [(&str, f32, &str, Cmd); 4] = [
-            (icons::REFRESH, 15.0, tr("Refresh"), Cmd::Refresh),
-            (icons::CHEVRON_LEFT, 17.0, tr("Previous"), Cmd::Prev),
-            (icons::CALENDAR_CHECK, 16.0, tr("Today"), Cmd::Today),
-            (icons::CHEVRON_RIGHT, 17.0, tr("Next"), Cmd::Next),
-        ];
-        if flipped {
-            order.reverse();
-        }
-        for (glyph, size, tip, cmd) in order {
-            if icon_btn(ui, glyph, size, &self.tip(tip, cmd), c).clicked() {
-                self.run(ctx, cmd);
             }
         }
     }

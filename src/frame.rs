@@ -310,6 +310,10 @@ impl eframe::App for App {
         self.ui_dialogs(ctx);
         if self.demo_menu.as_deref() == Some("options") {
             egui::Window::new("menu").id(ids::demo_menu()).title_bar(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| self.list_options(ui));
+        } else if self.demo_menu.as_deref() == Some("help") {
+            egui::Window::new("menu").id(ids::demo_menu()).title_bar(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+                self.help_menu(ui);
+            });
         } else if let Some(kind) = self.demo_menu.clone() {
             let want_task = kind == "task";
             if let Some(id) = self.data.events.iter().find(|e| e.task_id.is_some() == want_task && !e.all_day).map(|e| e.id) {
