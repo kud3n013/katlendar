@@ -37,7 +37,8 @@ pub struct Palette {
     pub border: Color32,
     pub border_minor: Color32,
     pub text: Color32,
-    /// secondary text: 4.5:1 on `bg` and `rail`
+    /// secondary text and a field's placeholder: 4.5:1 on `bg`, `rail`
+    /// and `fill`
     pub muted: Color32,
     pub accent: Color32,
     /// menus, popups and windows that sit above the page
@@ -46,7 +47,8 @@ pub struct Palette {
     pub fill: Color32,
     /// the same, under the pointer
     pub fill_hover: Color32,
-    /// the edge of a checkbox or radio: 3:1 against `bg`
+    /// the edge of a checkbox, radio or field at rest: 3:1 against `bg`,
+    /// `rail` and `raised`, so the control can be found before it is focused
     pub control_edge: Color32,
     /// red text and icons
     pub danger: Color32,
@@ -66,12 +68,12 @@ impl Palette {
                 border: Color32::from_rgb(0x3a, 0x3a, 0x3a),
                 border_minor: Color32::from_rgb(0x30, 0x30, 0x30),
                 text: Color32::from_rgb(0xf4, 0xf4, 0xf5),
-                muted: Color32::from_rgb(0x96, 0x95, 0xa0),
+                muted: Color32::from_rgb(0x9a, 0x99, 0xa4),
                 accent: ACCENT,
                 raised: Color32::from_rgb(0x2a, 0x2a, 0x2a),
                 fill: Color32::from_rgb(0x30, 0x30, 0x34),
                 fill_hover: Color32::from_rgb(0x3a, 0x3a, 0x40),
-                control_edge: Color32::from_rgb(0x6e, 0x6e, 0x74),
+                control_edge: Color32::from_rgb(0x75, 0x75, 0x7b),
                 danger: danger(true),
                 today: Color32::from_rgb(0x2a, 0x2d, 0x35),
                 weekend: Color32::from_rgb(0x29, 0x29, 0x29),
@@ -86,12 +88,12 @@ impl Palette {
                 border: Color32::from_rgb(0xe1, 0xe0, 0xe0),
                 border_minor: Color32::from_rgb(0xec, 0xec, 0xec),
                 text: Color32::from_rgb(0x1f, 0x23, 0x28),
-                muted: Color32::from_rgb(0x6e, 0x71, 0x75),
+                muted: Color32::from_rgb(0x6a, 0x6d, 0x71),
                 accent: ACCENT,
                 raised: Color32::WHITE,
                 fill: Color32::from_rgb(0xf0, 0xf0, 0xf2),
                 fill_hover: Color32::from_rgb(0xe6, 0xe6, 0xea),
-                control_edge: Color32::from_rgb(0x8e, 0x91, 0x96),
+                control_edge: Color32::from_rgb(0x8a, 0x8d, 0x92),
                 danger: danger(false),
                 today: Color32::from_rgb(0xf3, 0xf7, 0xfe),
                 weekend: Color32::from_rgb(0xf9, 0xf9, 0xf9),
