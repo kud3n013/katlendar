@@ -7,7 +7,7 @@ use crate::theme;
 use crate::icons;
 use crate::model::*;
 use crate::{fill_squircle, mix, rgb, stroke_squircle, App, Cmd, CreateEdit, CreateKind, Drag, Palette};
-use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, Timelike};
+use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, Timelike};
 use eframe::egui::{
     self, pos2, vec2, Align, Align2, Color32, FontId, Layout, Margin, PointerButton, Pos2, Rect, RichText, Sense,
     Stroke, StrokeKind,
@@ -83,7 +83,8 @@ struct FrameBox {
 }
 
 /// Draws one calendar block. Plain events are filled with their colour and
-/// carry dark text; task sessions are dark with a coloured bar and a box to
+/// carry dark text (on a dark theme: a deeper tint under light text); task
+/// sessions are a wash with a coloured bar and a box to
 /// tick. `hover` is 0..1 and brightens the block. `fade` is how far it has
 /// gone grey (finished or skipped) and how far see-through (skipped), each
 /// 0..1, so the change can fade in and out.
@@ -109,6 +110,10 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
             let wash = if it.grad.is_some() { 0.26 - 0.12 * g } else { 0.14 };
             let base = mix(pal.bg, c, if it.draft || it.past { wash * 0.6 } else { wash });
             mix(base, c, 0.10 * hover)
+        } else if pal.dark {
+            // a deeper tint of the colour under `text`, as the all-day chips
+            let base = theme::dark_tint(pal.bg, pal.text, c, theme::DARK_TINT + if selected { 0.1 } else { 0.0 } + 0.1 * hover);
+            if it.draft || it.past { mix(pal.bg, base, 0.55) } else { base }
         } else {
             let base = if selected { c } else { mix(c, light, 0.5) };
             let base = if it.draft || it.past { mix(pal.bg, base, 0.45) } else { base };
@@ -118,6 +123,8 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
     let fill = fill_of(it.color);
     let (text, sub) = if is_task {
         (mix(if it.past { pal.muted } else { pal.text }, pal.muted, g), pal.muted)
+    } else if pal.dark {
+        (pal.text, theme::dark_sub(pal.text, fill))
     } else {
         let ink = theme::INK;
         (ink, mix(ink, fill, 0.25))
@@ -140,7 +147,7 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
         x = r.left() + 12.0;
     }
     let clip = p.with_clip_rect(r.shrink(2.0).intersect(p.clip_rect()));
-    let title = if it.title.is_empty() { tr("New Event") } else { &it.title };
+    let title = if it.title.is_empty() { tr("New event") } else { &it.title };
     let title_font = theme::bold(theme::size::LABEL);
     let mut ty = r.top() + 2.5;
     if tall {
@@ -162,6 +169,31 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
     }
     let font = if !tall && r.height() < 20.0 { theme::bold(theme::size::CAPTION) } else { title_font };
     text_fit(&clip, pos2(tx, ty), Align2::LEFT_TOP, title, font, text, r.right() - 4.0);
+}
+
+/// Today's marker, the same in every view: `text` in `on_accent` on an
+/// `accent` capsule `h` tall, round when the text is short (a day's number).
+/// Longer text gets half the height as room at each side. Gives back where
+/// it is.
+fn today_marker(p: &egui::Painter, center: Pos2, text: impl Into<String>, font: FontId, h: f32) -> Rect {
+    let g = p.layout_no_wrap(text.into(), font, theme::ON_ACCENT);
+    let tw = g.size().x;
+    let w = if tw + 2.0 * theme::space::HAIR <= h { h } else { tw + h };
+    let r = Rect::from_center_size(center, vec2(w, h));
+    p.rect_filled(r, h / 2.0, theme::ACCENT);
+    p.galley(r.center() - g.size() / 2.0, g, theme::ON_ACCENT);
+    r
+}
+
+/// An all-day event's chip fill: the colour at `strength` on `bg` in light,
+/// and in dark the same tint as a timed block's (`theme::dark_tint`), so its
+/// `text` title reads alike everywhere.
+fn chip_fill(pal: &Palette, color: Color32, strength: f32) -> Color32 {
+    if pal.dark {
+        theme::dark_tint(pal.bg, pal.text, color, strength.min(theme::DARK_TINT))
+    } else {
+        mix(pal.bg, color, strength)
+    }
 }
 
 /// A block drawn as on the calendar, for a preview: a task's when `task`.

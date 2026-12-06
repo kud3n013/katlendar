@@ -55,7 +55,7 @@ The app links only to addresses on `katlendar.date`, served by the site repo (`k
 - `https://katlendar.date/releases.json`: the release list the update check reads (GitHub's API is its fallback), `update::FEED`
 - `https://katlendar.date/download`: the downloads page, `update::RELEASES_PAGE`
 - `https://katlendar.date/help/google`, `https://katlendar.date/help/microsoft`: the sign-in setup guides of older copies; the site sends them to the guide
-- `https://katlendar.date/guide/`: the guide, opened by the book button beside the settings cog (`guide::HOME`)
+- `https://katlendar.date/guide/`: the guide, opened by Guide in the help (?) button's menu beside the settings cog (`guide::HOME`)
 - `https://katlendar.date/guide/<page>/#<heading>`: a guide page at a heading, opened by each (i) (`guide::url`; the pages are in `guide::page`). A settings row's (i) opens the heading named like the row in English, so a page named there is never renamed and its headings keep their words. The site's build fails when one goes missing.
 
 This repo's `site/` only sends visitors of the old GitHub Pages address on to katlendar.date; the website and the sign-in guide are edited in the site repo.

@@ -29,7 +29,7 @@ impl App {
         self.collection_top(
             ui,
             tr("Active calendars"),
-            tr("Show or hide calendars, rename them, change their colour, add new ones or remove them."),
+            tr("Show or hide calendars, rename them, change their colour, add new ones or remove them"),
             |app, ui| {
                 // where a drawn block and a new event start
                 let mut default = app.data.default_calendar();
@@ -109,7 +109,7 @@ impl App {
                         let own_key = ui.scope_id().with(("own-colour", cid));
                         ui.horizontal_wrapped(|ui| {
                             for (col, name) in EVENT_COLORS.iter() {
-                                let (cr, cresp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+                                let (cr, cresp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
                                 ui.painter().circle_filled(cr.center(), 8.0, rgb(*col));
                                 if c.color == *col {
                                     ui.painter().circle_stroke(cr.center(), 10.0, Stroke::new(1.5, text));
@@ -162,7 +162,7 @@ impl App {
         self.collection_top(
             ui,
             tr("Task lists"),
-            tr("Rename your task lists, change their colour and icon, add new ones or remove them."),
+            tr("Rename your task lists, change their colour and icon, add new ones or remove them"),
             |app, ui| {
                 // where a task goes when no list is picked for it
                 let mut default = app.data.default_list();

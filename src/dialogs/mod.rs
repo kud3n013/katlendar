@@ -252,8 +252,8 @@ struct Offer {
     scope: Option<ScopeFor>,
 }
 
-/// Save and Cancel, with Skip and Delete on the right, kept at the foot of
-/// the editor window whatever its size.
+/// [Delete] [Skip event] … [Cancel] [Save], kept at the foot of the editor
+/// window whatever its size.
 fn editor_buttons(ui: &mut egui::Ui, offer: Offer, asking: bool) -> Pressed {
     let mut out = Pressed::default();
     if asking {
@@ -298,18 +298,21 @@ fn editor_buttons(ui: &mut egui::Ui, offer: Offer, asking: bool) -> Pressed {
             if offer.delete {
                 out.delete = ui.add(button(ui, Btn::Danger, tr("Delete"))).clicked();
             }
+            // it acts on the event at once and the window stays open, so
+            // it sits with Delete, away from Cancel and Save, and says what
+            // it skips, as the block's menu does
+            if let Some(skipped) = offer.skip {
+                let (text, tip) = if skipped {
+                    (tr("Unskip event"), tr("Show it as a usual event again"))
+                } else {
+                    (tr("Skip event"), tr("Grey out only this event and let other blocks use its time. It stays on the calendar."))
+                };
+                out.skip = ui.add(button(ui, Btn::Ghost, text)).on_hover_text(tip).clicked();
+            }
         },
         |ui| {
             out.save = ui.add(button(ui, Btn::Primary, tr("Save"))).on_hover_text(tr("Ctrl+Enter")).clicked();
             out.cancel = ui.add(button(ui, Btn::Secondary, tr("Cancel"))).on_hover_text(tr("Esc")).clicked();
-            if let Some(skipped) = offer.skip {
-                let (text, tip) = if skipped {
-                    (tr("Unskip"), tr("Show it as a usual event again"))
-                } else {
-                    (tr("Skip"), tr("Keep it on the calendar, greyed, and let other blocks go over it"))
-                };
-                out.skip = ui.add(button(ui, Btn::Secondary, text)).on_hover_text(tip).clicked();
-            }
         },
     );
     out
@@ -341,35 +344,48 @@ pub(crate) fn weekday_chips(ui: &mut egui::Ui, days: &mut u8) {
 }
 
 /// A row of colour dots: the first, `base`, for None, then the palette,
-/// then one of one's own, which unfolds a picker under them.
+/// then one of one's own, which unfolds a picker under them. Each dot
+/// takes clicks across 24 px, the smallest target. Where one row doesn't
+/// fit, they go in rows of seven, as in the right-click menu.
 pub(crate) fn swatches(ui: &mut egui::Ui, base: [u8; 3], base_tip: &str, color: &mut Option<[u8; 3]>) {
+    const CELL: f32 = 24.0;
     let key = ui.scope_id().with("own-colour");
     let own = color.filter(|c| off_palette(*c) && *c != base);
+    // (what picking it sets, the colour shown, its name)
+    type Dot<'a> = (Option<[u8; 3]>, [u8; 3], &'a str);
+    let dots: Vec<Dot> = std::iter::once((None, base, base_tip)).chain(EVENT_COLORS.iter().map(|(c, n)| (Some(*c), *c, tr(n)))).collect();
+    // the palette and the own-colour dot
+    let one_row = ui.available_width() >= CELL * (dots.len() + 1) as f32 + theme::space::SNUG;
     // in a column of its own, as it may stand in a grid's cell
     ui.vertical(|ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            let swatch = |ui: &mut egui::Ui, col: [u8; 3], on: bool, tip: &str| {
-                let (cr, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
-                ui.painter().circle_filled(cr.center(), 7.0, rgb(col));
-                if on {
-                    ui.painter().circle_stroke(cr.center(), 8.5, Stroke::new(1.5_f32, ui.visuals().text_color()));
+        let spacing = ui.spacing().item_spacing;
+        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+        let rows: Vec<&[Dot]> = dots.chunks(if one_row { dots.len() } else { 7 }).collect();
+        let last = rows.len() - 1;
+        for (k, row) in rows.into_iter().enumerate() {
+            ui.horizontal(|ui| {
+                for (i, (pick, col, tip)) in row.iter().enumerate() {
+                    let (cr, resp) = ui.allocate_exact_size(egui::vec2(CELL, CELL), egui::Sense::click());
+                    ui.painter().circle_filled(cr.center(), 8.0, rgb(*col));
+                    if *color == *pick {
+                        ui.painter().circle_stroke(cr.center(), 10.0, Stroke::new(1.5_f32, ui.visuals().text_color()));
+                    }
+                    if resp.on_hover_text(*tip).clicked() {
+                        *color = *pick;
+                        close_own(ui.ctx(), key);
+                    }
+                    // in one row the calendar's own colour stands apart
+                    if one_row && k == 0 && i == 0 {
+                        ui.add_space(theme::space::SNUG);
+                    }
                 }
-                resp.on_hover_text(tip).clicked()
-            };
-            if swatch(ui, base, color.is_none(), base_tip) {
-                *color = None;
-                close_own(ui.ctx(), key);
-            }
-            ui.add_space(theme::space::SNUG);
-            for (col, cname) in EVENT_COLORS.iter() {
-                if swatch(ui, *col, *color == Some(*col), tr(cname)) {
-                    *color = Some(*col);
-                    close_own(ui.ctx(), key);
+                if k == last {
+                    own_dot(ui, key, own, CELL, 8.0, 10.0);
                 }
-            }
-            own_dot(ui, key, own, 18.0, 7.0, 8.5);
-        });
+            });
+        }
+        // the picker keeps the usual spacing
+        ui.spacing_mut().item_spacing = spacing;
         if let Some(c) = own_picker(ui, key, color.unwrap_or(base)) {
             *color = Some(c);
         }
@@ -591,13 +607,18 @@ impl App {
         let ask = asking_id(name);
         let asking = ctx.data(|d| d.get_temp::<bool>(ask)).unwrap_or(false);
         let choosing = offer.scope.is_some() && !asking;
-        let builder = egui::ViewportBuilder::default()
+        let mut builder = egui::ViewportBuilder::default()
             .with_title(title)
             .with_app_id(crate::APP_ID)
             .with_position(at)
             .with_inner_size(EDITOR_SIZE)
             .with_min_inner_size([380.0, 300.0])
             .with_window_level(egui::WindowLevel::AlwaysOnTop);
+        // drawn inside the main window, it sizes to its fields as dialogs
+        // do, with no grip; a window of its own keeps the system's edges
+        if ctx.embed_viewports() || !self.own_windows {
+            builder = builder.with_resizable(false);
+        }
         let mut out = Pressed::default();
         ctx.show_viewport_immediate(egui::ViewportId::from_hash_of(name), builder, |ui, class| {
             if class == egui::ViewportClass::EmbeddedWindow {
