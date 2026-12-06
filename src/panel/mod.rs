@@ -23,23 +23,51 @@ fn flat(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>) -> egui::Response
     ui.add(egui::Button::new(label).frame(false))
 }
 
-/// The round tick box in front of a task. egui draws checkboxes as rounded
-/// squares, so this one is painted by hand.
-fn round_check(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
-    let s = ui.spacing().icon_width + 2.0;
-    let (r, mut resp) = ui.allocate_exact_size(vec2(s, s), Sense::click());
+/// The side of a task's tick box: its whole hit target, which is the
+/// smallest a pointer target may be (24).
+const TASK_CHECK: f32 = 24.0;
+/// The ring drawn inside it.
+const TASK_CHECK_RING: f32 = 16.0;
+/// A task row's side padding, inside its hover wash.
+const ROW_PAD: f32 = 2.0;
+/// How far a row's hover wash (and a list's drop card) reaches past the
+/// row on each side.
+const ROW_WASH: f32 = 4.0;
+
+/// The round tick box in front of a task, painted by hand because egui's
+/// checkboxes are rounded squares. Open, it is a `control_edge` ring (3:1
+/// on `side` in both themes); hovered, the ring turns `accent` and shows
+/// a faint tick of what a click does; done, it is an `accent` disc with a
+/// white tick. The whole 24 px square takes the click.
+fn task_check(ui: &mut egui::Ui, pal: &theme::Palette, on: &mut bool) -> egui::Response {
+    let (r, mut resp) = ui.allocate_exact_size(vec2(TASK_CHECK, TASK_CHECK), Sense::click());
     if resp.clicked() {
         *on = !*on;
         resp.mark_changed();
     }
-    let v = ui.style().interact(&resp);
-    let c = r.center();
-    ui.painter().circle(c, s * 0.5, v.bg_fill, v.bg_stroke);
-    if *on {
-        let tick = vec![c + vec2(-0.26 * s, 0.0), c + vec2(-0.06 * s, 0.2 * s), c + vec2(0.27 * s, -0.22 * s)];
-        ui.painter().add(egui::Shape::line(tick, v.fg_stroke));
+    let hot = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), motion::HOVER.secs());
+    paint_task_check(ui.painter(), pal, r.center(), *on, hot);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Paints a task's tick box centred on `c`. `hot` (0..1) is how far it
+/// is hovered.
+fn paint_task_check(p: &egui::Painter, pal: &theme::Palette, c: egui::Pos2, done: bool, hot: f32) {
+    let rad = TASK_CHECK_RING * 0.5;
+    let s = TASK_CHECK_RING;
+    let tick = vec![c + vec2(-0.24 * s, 0.01 * s), c + vec2(-0.07 * s, 0.18 * s), c + vec2(0.25 * s, -0.16 * s)];
+    if done {
+        // a little lighter while hovered, so it still answers the pointer
+        p.circle_filled(c, rad, mix(pal.accent, pal.side, 0.15 * hot));
+        p.add(egui::Shape::line(tick, Stroke::new(theme::stroke::FOCUS, Color32::WHITE)));
+    } else {
+        let edge = mix(pal.control_edge, pal.accent, hot);
+        if hot > 0.0 {
+            p.circle_filled(c, rad, pal.accent.gamma_multiply(0.10 * hot));
+            p.add(egui::Shape::line(tick, Stroke::new(theme::stroke::FOCUS, pal.accent.gamma_multiply(0.55 * hot))));
+        }
+        p.circle_stroke(c, rad - 0.75, Stroke::new(1.5, edge));
     }
-    resp
 }
 
 /// The rail's shelf a panel section stands for, from the section's key.
@@ -479,22 +507,30 @@ impl App {
                     area = area.vertical_scroll_offset(self.morph.scroll);
                 }
                 let out = area.show(ui, |ui| {
-                    // room for the first list's border, which reaches above its heading
+                    // every section is drawn alike: a header row (icon, name,
+                    // count, then its actions) and its tasks, flat on the
+                    // panel. A thin line parts the pinned groups, the lists
+                    // and Completed.
+                    let divider = |ui: &mut egui::Ui| {
+                        ui.add_space(theme::space::TIGHT);
+                        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), theme::stroke::HAIR), Sense::hover());
+                        ui.painter().rect_filled(r, 0.0, border);
+                        ui.add_space(theme::space::TIGHT);
+                    };
+                    // room for a list's drop wash, which reaches above its heading
                     ui.add_space(theme::space::SNUG);
                     for (key, name, icon, color, items) in &groups {
                         self.section(ui, ctx, key, name, Some((icon, *color)), *color, items, None);
                     }
                     if !groups.is_empty() {
-                        ui.add_space(theme::space::TIGHT);
-                        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-                        ui.painter().rect_filled(r, 0.0, border);
-                        ui.add_space(theme::space::ITEM);
+                        divider(ui);
                     }
                     for (id, name, icon, color, items) in &lists {
                         let glyph = Some((icon.as_str(), *color)).filter(|g| !g.0.is_empty());
                         self.section(ui, ctx, &format!("list{id}"), name, glyph, *color, items, Some(*id));
                     }
                     if !done_ids.is_empty() {
+                        divider(ui);
                         self.section(ui, ctx, "done", tr("Completed"), Some((icons::CHECK, muted)), muted, &done_ids, None);
                     }
                     ui.add_space(theme::space::INSET);
@@ -534,10 +570,12 @@ impl App {
         // on the list's background instead of covering it with grey
         let tint = if list.is_some() { mix(color, text, 0.25) } else { text };
         if glow > 0.0 {
-            fill_squircle(ui.painter(), r.expand2(vec2(6.0, 2.0)), theme::radius::BLOCK, tint.gamma_multiply(0.07 * glow));
+            fill_squircle(ui.painter(), r.expand2(vec2(ROW_WASH, 0.0)), theme::radius::BLOCK, tint.gamma_multiply(0.07 * glow));
         }
         let p = ui.painter();
-        let ic = pos2(r.left() + 9.0, r.center().y);
+        // the icon stands over the tasks' tick boxes and the name lines up
+        // with their titles
+        let ic = pos2(r.left() + ROW_PAD + TASK_CHECK * 0.5, r.center().y);
         let shelf = shelf_of(key);
         if let Some(s) = shelf {
             self.morph.seen.push((s, ic));
@@ -553,10 +591,11 @@ impl App {
                 p.circle_stroke(ic, 5.5, Stroke::new(theme::stroke::FOCUS, color));
             }
         }
-        let g = p.text(pos2(r.left() + 28.0, r.center().y), Align2::LEFT_CENTER, name, theme::bold(theme::size::UI), text);
+        let name_x = r.left() + ROW_PAD + TASK_CHECK + ui.spacing().item_spacing.x;
+        let g = p.text(pos2(name_x, r.center().y), Align2::LEFT_CENTER, name, theme::bold(theme::size::UI), text);
         let count = items.len().to_string();
         let pill = Rect::from_center_size(pos2(g.right() + 18.0, r.center().y), vec2(10.0 + 8.0 * count.len() as f32, 18.0));
-        fill_squircle(p, pill, theme::radius::BLOCK, mix(side, text, 0.10));
+        fill_squircle(p, pill, pill.height() * 0.5, mix(side, text, 0.10));
         p.text(pill.center(), Align2::CENTER_CENTER, count, FontId::proportional(theme::size::SMALL), muted);
         // chevron turns as the group opens
         let turn = ctx.animate_bool_with_time(ids::section_chevron(key), !collapsed, motion::NORMAL.secs());
@@ -620,19 +659,22 @@ impl App {
                     self.task_row(ui, ctx, *id, key, tint);
                 }
             });
-            ui.add_space(6.0 * a);
+            ui.add_space(theme::space::SNUG * a);
         }
-        // every list sits on a faint wash of its own colour, lit up while
-        // a task from another list is held over it
+        // a list is flat on the panel like every section; while a task from
+        // another list is held, it shows as a card to drop it on, lit up
+        // while the task is over it
         if let Some(lid) = list {
-            let area = Rect::from_min_max(r.min, pos2(r.max.x, ui.cursor().min.y.max(r.max.y))).expand2(vec2(6.0, 2.0));
+            let area = Rect::from_min_max(r.min, pos2(r.max.x, ui.cursor().min.y.max(r.max.y))).expand2(vec2(ROW_WASH, theme::space::HAIR));
             let over = drop_task.is_some() && ui.rect_contains_pointer(area);
+            let held = ctx.animate_bool_with_time(ids::section_drop((key, "held")), drop_task.is_some(), motion::HOVER.secs());
             let lit = ctx.animate_bool_with_time(ids::section_drop(key), over, motion::HOVER.secs());
-            let soft = mix(color, text, 0.25);
-            let fill = soft.gamma_multiply(0.05 + 0.09 * lit);
-            let line = Stroke::new(1.0 + 0.5 * lit, mix(soft, color, lit).gamma_multiply(0.30 + 0.70 * lit));
-            ui.painter().set(drop_mark, egui::Shape::convex_polygon(crate::squircle_points(area, theme::radius::BLOCK), fill, line));
-            ui.add_space(theme::space::ITEM);
+            if held > 0.0 {
+                let soft = mix(color, text, 0.25);
+                let fill = soft.gamma_multiply((0.05 + 0.09 * lit) * held);
+                let line = Stroke::new(theme::stroke::HAIR + 0.5 * lit, mix(soft, color, lit).gamma_multiply((0.30 + 0.70 * lit) * held));
+                ui.painter().set(drop_mark, egui::Shape::convex_polygon(crate::squircle_points(area, theme::radius::BLOCK), fill, line));
+            }
             let Some(tid) = drop_task.filter(|_| over) else { return };
             if ctx.input(|i| i.pointer.any_released()) {
                 self.move_to_list(tid, lid);
@@ -751,11 +793,11 @@ impl App {
         ui.push_id((salt, id), |ui| {
             // the hover goes under the row, painted once its size is known
             let under = ui.painter().add(egui::Shape::Noop);
-            let inner = egui::Frame::new().inner_margin(Margin { left: 2, right: 2, top: 4, bottom: 4 }).show(ui, |ui| {
+            let inner = egui::Frame::new().inner_margin(Margin { left: ROW_PAD as i8, right: ROW_PAD as i8, top: theme::space::HAIR as i8, bottom: theme::space::HAIR as i8 }).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let btns = ui.horizontal(|ui| {
                     let mut d = t.done;
-                    if round_check(ui, &mut d).changed() {
+                    if task_check(ui, &self.pal, &mut d).changed() {
                         self.toggle_task(id);
                         self.say(ctx, if d { tr("Task completed") } else { tr("Task reopened") }, true);
                     }
@@ -834,7 +876,9 @@ impl App {
                     // each pill is measured first, so one that does not fit
                     // starts the next line, under the title
                     ui.horizontal_top(|ui| {
-                        ui.add_space(27.0);
+                        // the chips start where the title does: past the tick
+                        // box and the gap after it
+                        ui.add_space(TASK_CHECK + ui.spacing().item_spacing.x);
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = vec2(5.0, 3.0);
                             let font = FontId::proportional(theme::size::SMALL);
@@ -853,7 +897,7 @@ impl App {
             let hovered = ui.rect_contains_pointer(inner.response.rect);
             let glow = ctx.animate_bool_with_time(ids::task_row((salt, id)), hovered, motion::HOVER.secs());
             if glow > 0.0 {
-                let r = inner.response.rect.expand2(vec2(4.0, 0.0));
+                let r = inner.response.rect.expand2(vec2(ROW_WASH, 0.0));
                 ui.painter().set(under, egui::Shape::convex_polygon(crate::squircle_points(r, theme::radius::BLOCK), tint.gamma_multiply(0.07 * glow), Stroke::NONE));
             }
             let [(dr, dots, dg, ds, dh), (br, bin, bg, bs, bh)] = inner.inner;
