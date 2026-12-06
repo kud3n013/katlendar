@@ -167,7 +167,8 @@ Pages are built from the helpers in `src/settings/mod.rs` only.
 - It uses `bg` with the `POPUP` radius, `shadow::WINDOW`, and `GROUP` padding (16).
 - Labels sit in one column of one width, shared by sibling editors. The label is `LABEL` `muted`,
   aligned to the control's text baseline.
-- Dialogs have no resize grip; they size to their content.
+- Dialogs have no resize grip; they size to their content. That includes an editor drawn inside
+  the main window where the system can't open one; a window of its own keeps the system's edges.
 - Tabs (Task / Event / Frame) are a segmented control: one `fill` track, with the selected tab
   raised on `bg`, not an accent pill.
 

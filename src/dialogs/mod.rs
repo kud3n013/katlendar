@@ -580,13 +580,18 @@ impl App {
         let ask = asking_id(name);
         let asking = ctx.data(|d| d.get_temp::<bool>(ask)).unwrap_or(false);
         let choosing = offer.scope.is_some() && !asking;
-        let builder = egui::ViewportBuilder::default()
+        let mut builder = egui::ViewportBuilder::default()
             .with_title(title)
             .with_app_id(crate::APP_ID)
             .with_position(at)
             .with_inner_size(EDITOR_SIZE)
             .with_min_inner_size([380.0, 300.0])
             .with_window_level(egui::WindowLevel::AlwaysOnTop);
+        // drawn inside the main window, it sizes to its fields as dialogs
+        // do, with no grip; a window of its own keeps the system's edges
+        if ctx.embed_viewports() || !self.own_windows {
+            builder = builder.with_resizable(false);
+        }
         let mut out = Pressed::default();
         ctx.show_viewport_immediate(egui::ViewportId::from_hash_of(name), builder, |ui, class| {
             if class == egui::ViewportClass::EmbeddedWindow {
