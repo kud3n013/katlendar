@@ -43,7 +43,7 @@ impl App {
             cal_row(ui, &name, need, |ui| {
                 let cw = ui.data(|d| d.get_temp::<f32>(ids::control_w())).unwrap_or(CONTROL_W);
                 let w = len_w(cw);
-                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.spacing_mut().item_spacing.x = theme::space::ITEM;
                 switch(ui, &mut b.enabled, accent);
                 if b.enabled {
                     pick(ui, ("bb", cid), w, &mut b.before_min, &lens).on_hover_text(tr("Free time before each event"));

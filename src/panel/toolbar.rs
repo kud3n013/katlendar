@@ -78,7 +78,7 @@ impl App {
     fn calendars_menu(&mut self, ui: &mut egui::Ui) {
         let muted = self.pal.muted;
         let ctx = &ui.ctx().clone();
-        ui.menu_button(RichText::new(icons::CALENDAR).size(theme::size::UI).color(muted), |ui| {
+        ui.menu_button(RichText::new(icons::LAYERS).size(theme::size::UI).color(muted), |ui| {
             ui.label(RichText::new(tr("Calendars")).color(muted));
             let mut changed = false;
             for cal in self.data.calendars.iter_mut() {
@@ -98,7 +98,7 @@ impl App {
             }
         })
         .response
-        .on_hover_text(tr("Calendars"));
+        .on_hover_text(tr("Calendars: show, hide, refresh"));
     }
 
     /// The menu that picks the view: day, week, month and so on.
@@ -142,6 +142,29 @@ impl App {
 
     // ------------------------------------------------------------ top bar
 
+    /// The dates on screen, `month` in bold and then `year`, with a
+    /// chevron: a ghost button that opens the small month to go to a date.
+    fn date_title(&self, ui: &mut egui::Ui, month: &str, year: Option<i32>) -> egui::Response {
+        let (bg, muted, text) = (self.pal.bg, self.pal.muted, self.pal.text);
+        let mut job = egui::text::LayoutJob::default();
+        let fmt = |font: FontId, color: Color32| egui::TextFormat { font_id: font, color, valign: Align::Center, ..Default::default() };
+        job.append(month, 0.0, fmt(theme::bold(theme::size::TITLE), text));
+        if let Some(y) = year {
+            job.append(&y.to_string(), theme::space::SNUG, fmt(FontId::proportional(theme::size::TITLE), muted));
+        }
+        job.append(icons::CHEVRON_DOWN, theme::space::SNUG, fmt(FontId::proportional(theme::size::BODY), muted));
+        let galley = ui.fonts_mut(|f| f.layout_job(job));
+        let pad = vec2(theme::space::ITEM, 0.0);
+        let size = vec2(galley.size().x + 2.0 * pad.x, galley.size().y.max(crate::controls::HEIGHT));
+        let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+        let glow = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() || self.quick_nav, motion::HOVER.secs());
+        if glow > 0.0 {
+            fill_squircle(ui.painter(), r, theme::radius::CONTROL, mix(bg, text, 0.08 * glow));
+        }
+        ui.painter().galley(pos2(r.left() + pad.x, r.center().y - galley.size().y / 2.0), galley, text);
+        resp.on_hover_text(tr("Go to a date"))
+    }
+
     pub fn ui_toolbar(&mut self, ui: &mut egui::Ui) {
         let (muted, text) = (self.pal.muted, self.pal.text);
         let mut go_at = egui::Pos2::ZERO;
@@ -160,18 +183,28 @@ impl App {
                     } else {
                         first.format("%B").to_string()
                     };
-                    let narrow = ui.available_width() < 900.0;
-                    let tiny = ui.available_width() < 760.0;
-                    ui.spacing_mut().item_spacing.x = 7.0;
-                    let r = icon_btn(ui, icons::CALENDAR_DAYS, 17.0, tr("Go to a date"), (self.pal.bg, muted, text));
+                    let tiny = ui.available_width() < 560.0;
+                    ui.spacing_mut().item_spacing.x = theme::space::TIGHT;
+                    // back, today and forward, beside the dates they move
+                    let ctx = ui.ctx().clone();
+                    let c = (self.pal.bg, muted, text);
+                    if icon_btn(ui, icons::CHEVRON_LEFT, 17.0, &self.tip(tr("Previous"), Cmd::Prev), c).clicked() {
+                        self.run(&ctx, Cmd::Prev);
+                    }
+                    let today = ui.add(crate::controls::button(ui, crate::controls::Btn::Secondary, tr("Today")));
+                    if today.on_hover_text(self.tip(tr("Go to today"), Cmd::Today)).clicked() {
+                        self.run(&ctx, Cmd::Today);
+                    }
+                    if icon_btn(ui, icons::CHEVRON_RIGHT, 17.0, &self.tip(tr("Next"), Cmd::Next), c).clicked() {
+                        self.run(&ctx, Cmd::Next);
+                    }
+                    ui.add_space(theme::space::ITEM);
+                    // the dates shown; clicking them opens the small month
+                    let r = self.date_title(ui, &month, (!tiny).then(|| last.year()));
                     if r.clicked() {
                         self.quick_nav = !self.quick_nav;
                     }
-                    go_at = r.rect.left_bottom() + vec2(0.0, 6.0);
-                    ui.label(RichText::new(month).font(theme::bold(if narrow { 20.0 } else { 26.0 })).color(text));
-                    if !tiny {
-                        ui.label(RichText::new(last.year().to_string()).size(if narrow { 20.0 } else { 26.0 }).color(muted));
-                    }
+                    go_at = r.rect.left_bottom() + vec2(0.0, theme::space::SNUG);
                     // the view menu sits in the far corner
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         self.view_menu(ui);

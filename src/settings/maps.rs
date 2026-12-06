@@ -61,8 +61,8 @@ impl App {
             let was = m;
             cal_row(ui, &name, need, |ui| {
                 let cw = ui.data(|d| d.get_temp::<f32>(ids::control_w())).unwrap_or(CONTROL_W);
-                let half = ((cw - 8.0) / 2.0).floor();
-                ui.spacing_mut().item_spacing.x = 8.0;
+                let half = ((cw - theme::space::ITEM) / 2.0).floor();
+                ui.spacing_mut().item_spacing.x = theme::space::ITEM;
                 pick(ui, ("cmp", cid), half, &mut m.provider, &providers).on_hover_text(tr("Find places with"));
                 pick(ui, ("coi", cid), half, &mut m.open_in, &opens).on_hover_text(tr("Open places in"));
             });

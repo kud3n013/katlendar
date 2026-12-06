@@ -140,9 +140,9 @@ impl App {
         // the palette, then one's own colour, which unfolds a picker
         let own_key = ui.scope_id().with("own-colour");
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+            ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
             for (col, cname) in EVENT_COLORS.iter() {
-                let (cr, cresp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+                let (cr, cresp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
                 ui.painter().circle_filled(cr.center(), 7.5, rgb(*col));
                 if look.1 == *col {
                     ui.painter().circle_stroke(cr.center(), 10.0, Stroke::new(1.5, text));

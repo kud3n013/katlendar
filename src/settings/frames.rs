@@ -100,7 +100,7 @@ impl App {
                     let (r, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
                     ui.painter().circle_filled(r.center(), 8.0, if f.enabled { color } else { mix(side, color, 0.35) });
                     ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.spacing_mut().item_spacing.y = theme::space::HAIR;
                         let c = if f.enabled { text } else { muted };
                         ui.add(egui::Label::new(RichText::new(&name).size(theme::size::UI).color(c)).truncate());
                         ui.add(egui::Label::new(RichText::new(trf("{}  ·  {}", &[&when, &what])).size(theme::size::LABEL).color(muted)).truncate());
