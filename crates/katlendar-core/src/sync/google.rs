@@ -212,10 +212,17 @@ impl Provider for GoogleDav {
     }
     fn pull(&mut self, cal: &RemoteCalendar, state: Option<&str>, now: NaiveDateTime) -> Result<Delta, SyncError> {
         let mut d = self.dav.pull(cal, state, now)?;
-        d.labels = match self.labels(cal, cal.labels_state.as_deref()) {
-            Err(SyncError::TokenExpired) => self.labels(cal, None).ok(),
-            r => r.ok(),
+        let r = match self.labels(cal, cal.labels_state.as_deref()) {
+            Err(SyncError::TokenExpired) => self.labels(cal, None),
+            r => r,
         };
+        // a debug build says why labels were skipped; a release stays quiet
+        #[cfg(debug_assertions)]
+        match &r {
+            Ok(l) => eprintln!("google labels, {}: {} labels, {} events", cal.id, l.labels.len(), l.events.len()),
+            Err(e) => eprintln!("google labels, {}: skipped: {e:?}", cal.id),
+        }
+        d.labels = r.ok();
         Ok(d)
     }
     fn pull_tasks(&mut self, cal: &RemoteCalendar, state: Option<&str>, now: NaiveDateTime) -> Result<Delta, SyncError> {
