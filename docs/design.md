@@ -72,7 +72,7 @@ Nothing is lighter than regular.
 | `danger` | #d14343 | #eb6262 | destructive text and icons (4.5:1) |
 | `today` | #f3f7fe | #2a2d35 | today's column |
 | `weekend` | #f9f9f9 | #292929 | weekend columns |
-| `now` | #ea4335 | #ea4335 | the now line |
+| `now` | #ea4335 | #ea4335 | the now line, and nothing else |
 
 The light muted text was #7f8285 (3.9:1) and danger text was #eb6262 (3.3:1). Both fail 4.5:1
 and are darkened above. `SUCCESS` and `WARNING` stay as status dots and icons, never as text.
@@ -187,18 +187,29 @@ name's line, and never at the end of the row. `guide::info` draws it everywhere.
 
 - **Blocks** use the `BLOCK` radius, with 4 px between neighbouring blocks.
   - The fill is the calendar colour at full strength for events.
+  - **On a dark theme** an event's fill, a timed block's and an all-day chip's alike, is the colour
+    at 50% (`DARK_TINT`) on `bg`, under `text`. It is held back further where needed, so that its
+    time line (`text` 15% towards the fill) keeps 4.5:1 on every colour (`theme::dark_tint`).
+    Bright pastel fills under `INK` are for the light theme only.
   - A planned task session is the colour at 18% on `bg`, with a 3 px left bar in the full colour.
     That shows it is a task at a glance.
-  - Text uses `INK` on light fills and `text` on tinted ones. The time is `SMALL`, and the title
-    `BODY` bold.
+  - Text uses `INK` on light fills and `text` on tinted and dark ones. The time is `SMALL`, and
+    the title `BODY` bold.
   - Text that doesn't fit ends in "…" rather than being cut.
   - A block under 30 minutes shows the title only.
 - **Frames** are the frame colour at 8% across the slot, with a 2 px top edge in the full colour
-  and the name in `SMALL` `muted`. A frame never draws over a block's text.
+  and the name in `SMALL` `muted`. There is no bottom edge: it would read as the now line. A
+  frame never draws over a block's text. A skipped day keeps the frame, greyed.
+- **Today** is marked one way in every view: its date (the day's number in the week header and the
+  month, the word “Today” in the agenda) in `on_accent` on an `accent` capsule, round when it
+  holds a number. `views::today_marker` draws it. Red is never used for today; it means the now
+  line, and overdue in the task panel.
+- **Hour labels** fade out as they meet the top or bottom of the scrolled grid, so half a label
+  never shows under the header.
 - **The now line** is 2 px `now`, with an 8 px dot at the left edge of today's column. It spans
   today only and is faint (40%) across the other days.
 - **All-day items** are rows of chips 22 px tall with the `CHIP` radius.
-  - An event is a colour fill.
+  - An event is a colour fill: 55% on `bg` in light, the dark block tint in dark, under `text`.
   - A task is a `fill` chip with its flag icon.
   - Titles end in "…".
   - Above 3 rows, a "+N more" chip.
@@ -206,6 +217,9 @@ name's line, and never at the end of the row. `guide::info` draws it everywhere.
   against what it sits on.
 - **Selected:** a 2 px `accent` ring outside the block. Dragging lifts it with `shadow::MENU`.
 - **Done tasks:** a checked box and struck-through title, at the past opacity.
+- **Agenda rows** are three columns: a lead slot (the colour dot, or a task's box in its place),
+  the time, as wide as the widest time and left-aligned like “All day”, and the title. Every title
+  starts on one column, and the columns are `ITEM` apart.
 
 ## Copy
 

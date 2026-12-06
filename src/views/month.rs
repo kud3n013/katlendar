@@ -9,7 +9,7 @@ impl App {
         let cols = if self.data.prefs.weekends_visible { 7 } else { 5 };
         let rows = (days.len() / cols).max(1);
         let p = self.data.prefs.clone();
-        let today = Local::now().date_naive();
+        let today = App::now().date();
         let avail = ui.available_size();
         let (rect, resp) = ui.allocate_exact_size(avail, Sense::click());
         let painter = ui.painter_at(rect);
@@ -48,8 +48,7 @@ impl App {
             let num = if d.day() == 1 { d.format("%b %-d").to_string() } else { d.day().to_string() };
             let num_rect = Rect::from_min_size(cell.left_top() + vec2(4.0, 3.0), vec2(if d.day() == 1 { 48.0 } else { 24.0 }, 20.0));
             if *d == today {
-                painter.rect_filled(num_rect, 6.0, self.pal.accent);
-                painter.text(num_rect.center(), Align2::CENTER_CENTER, num, FontId::proportional(theme::size::SMALL), Color32::WHITE);
+                today_marker(&painter, num_rect.center(), num, FontId::proportional(theme::size::SMALL), num_rect.height());
             } else {
                 let c = if other { self.pal.muted } else { self.pal.text };
                 painter.text(num_rect.center(), Align2::CENTER_CENTER, num, FontId::proportional(theme::size::SMALL), c);
@@ -72,7 +71,7 @@ impl App {
                 let tclip = painter.with_clip_rect(er.intersect(cell));
                 let ink = mix(self.pal.text, self.pal.muted, g);
                 if e.all_day {
-                    clip.rect_filled(er, 4.0, mix(self.pal.bg, color, 0.55 - 0.3 * g));
+                    clip.rect_filled(er, 4.0, chip_fill(&self.pal, color, 0.55 - 0.3 * g));
                     text_fit(&tclip, er.left_center() + vec2(6.0, 0.0), Align2::LEFT_CENTER, title, FontId::proportional(theme::size::SMALL), ink, er.right() - 4.0);
                 } else {
                     clip.circle_filled(er.left_center() + vec2(6.0, 0.0), 3.5, color);
