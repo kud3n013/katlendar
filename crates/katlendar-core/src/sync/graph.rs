@@ -253,15 +253,12 @@ impl Provider for Graph {
                 Some(RemoteCalendar {
                     id: v["id"].as_str()?.to_string(),
                     name: v["name"].as_str().unwrap_or("Calendar").to_string(),
-                    color: v["hexColor"].as_str().and_then(|c| {
-                        let c = c.trim().strip_prefix('#')?;
-                        let p = |i: usize| u8::from_str_radix(c.get(i..i + 2)?, 16).ok();
-                        Some([p(0)?, p(2)?, p(4)?])
-                    }),
+                    color: v["hexColor"].as_str().and_then(crate::model::parse_hex),
                     ctag: None,
                     events: true,
                     tasks: false,
                     read_only: v["canEdit"].as_bool() == Some(false),
+                    labels_state: None,
                 })
             })
             .collect())

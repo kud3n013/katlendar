@@ -20,6 +20,8 @@ mod task_form;
 mod frame_form;
 mod bars;
 mod toast;
+mod colour;
+pub(crate) use colour::{close as close_own, off_palette, own_dot, own_picker};
 pub(crate) use pickers::{date_field, date_pick, date_popup, time_pick, PickLook};
 
 /// Where a window of about `size` goes beside the block `r`: to its right,
@@ -338,26 +340,38 @@ pub(crate) fn weekday_chips(ui: &mut egui::Ui, days: &mut u8) {
     repeat_ui::day_chips(ui, days, 1, false);
 }
 
-/// A row of colour dots: the first, `base`, for None, then the palette.
+/// A row of colour dots: the first, `base`, for None, then the palette,
+/// then one of one's own, which unfolds a picker under them.
 pub(crate) fn swatches(ui: &mut egui::Ui, base: [u8; 3], base_tip: &str, color: &mut Option<[u8; 3]>) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        let swatch = |ui: &mut egui::Ui, col: [u8; 3], on: bool, tip: &str| {
-            let (cr, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
-            ui.painter().circle_filled(cr.center(), 7.0, rgb(col));
-            if on {
-                ui.painter().circle_stroke(cr.center(), 8.5, Stroke::new(1.5_f32, ui.visuals().text_color()));
+    let key = ui.scope_id().with("own-colour");
+    let own = color.filter(|c| off_palette(*c) && *c != base);
+    // in a column of its own, as it may stand in a grid's cell
+    ui.vertical(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let swatch = |ui: &mut egui::Ui, col: [u8; 3], on: bool, tip: &str| {
+                let (cr, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
+                ui.painter().circle_filled(cr.center(), 7.0, rgb(col));
+                if on {
+                    ui.painter().circle_stroke(cr.center(), 8.5, Stroke::new(1.5_f32, ui.visuals().text_color()));
+                }
+                resp.on_hover_text(tip).clicked()
+            };
+            if swatch(ui, base, color.is_none(), base_tip) {
+                *color = None;
+                close_own(ui.ctx(), key);
             }
-            resp.on_hover_text(tip).clicked()
-        };
-        if swatch(ui, base, color.is_none(), base_tip) {
-            *color = None;
-        }
-        ui.add_space(theme::space::SNUG);
-        for (col, cname) in EVENT_COLORS.iter() {
-            if swatch(ui, *col, *color == Some(*col), tr(cname)) {
-                *color = Some(*col);
+            ui.add_space(theme::space::SNUG);
+            for (col, cname) in EVENT_COLORS.iter() {
+                if swatch(ui, *col, *color == Some(*col), tr(cname)) {
+                    *color = Some(*col);
+                    close_own(ui.ctx(), key);
+                }
             }
+            own_dot(ui, key, own, 18.0, 7.0, 8.5);
+        });
+        if let Some(c) = own_picker(ui, key, color.unwrap_or(base)) {
+            *color = Some(c);
         }
     });
 }
