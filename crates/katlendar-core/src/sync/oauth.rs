@@ -79,7 +79,7 @@ pub fn url_encode(v: &str) -> String {
     out
 }
 
-fn url_decode(v: &str) -> String {
+pub(super) fn url_decode(v: &str) -> String {
     let bytes = v.as_bytes();
     let (mut out, mut i) = (vec![], 0);
     while i < bytes.len() {
