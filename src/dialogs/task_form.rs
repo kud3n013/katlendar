@@ -39,7 +39,7 @@ impl App {
     /// The task editor's fields; returns whether to save.
     fn task_form(&mut self, ui: &mut egui::Ui, ed: &mut TaskEdit) -> bool {
         let (mut to_title, mut to_notes) = first_field(ed.focus, &ed.task.title);
-        let save = editor_title(ui, &mut ed.task.title, tr("New Task"), &mut to_title);
+        let save = editor_title(ui, &mut ed.task.title, tr("New task"), &mut to_title);
         self.task_fields(ui, ed);
         let save = save | editor_notes(ui, &mut ed.task.notes, tr("Notes"), &mut to_notes);
         ed.focus = to_title || to_notes;

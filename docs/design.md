@@ -128,8 +128,10 @@ the `CONTROL` radius.
 - **Danger** is a role, not a style. A secondary or ghost button with `danger` text and icon.
   Danger goes leftmost in a dialog's button row, apart from the others.
 
-A dialog's buttons sit in one row at the bottom, in the order [Delete] … [Cancel] [Save]. A
-button that opens another window ends with "…". An icon-only button has a tooltip.
+A dialog's buttons sit in one row at the bottom, in the order [Delete] … [Cancel] [Save]. An
+action that changes the item at once and leaves the dialog open, such as "Skip event", is a ghost
+button right after Delete, named with its object so it can't be read as a way out of the dialog.
+A button that opens another window ends with "…". An icon-only button has a tooltip.
 
 Anything clickable takes clicks across at least 24 × 24 px (WCAG 2.5.8). A small mark, such as a
 colour dot or the "+" beside an agenda day, keeps its size but sits in a 24 px target, and a row of
@@ -144,9 +146,10 @@ inline icon links.
 They are 28 px tall, with a `fill` background and the `CONTROL` radius. A field has a 1 px
 `control_edge` at rest, since `fill` alone is 1.1:1 against `bg`, too faint to find the field by;
 when focused the edge becomes a 2 px `accent` ring. Combos are buttons and have no edge. A
-placeholder is `muted` and shows the shape of the input ("Frame name, e.g. Deep work"). Combos in
-one column share one width, set by the widest choice. A multi-line field such as Notes gets the
-same fill and edge.
+placeholder is `muted` and shows the shape of the input ("Frame name, e.g. Deep work"); a date
+field shows today's date in the form it takes. A time reads "09:00" (or "9:00 AM"), with no room
+around the colon. Combos in one column share one width, set by the widest choice. A multi-line
+field such as Notes gets the same fill and edge.
 
 ### Toggles and checkboxes
 
@@ -183,7 +186,8 @@ Pages are built from the helpers in `src/settings/mod.rs` only.
 - It uses `bg` with the `POPUP` radius, `shadow::WINDOW`, and `GROUP` padding (16).
 - Labels sit in one column of one width, shared by sibling editors. The label is `LABEL` `muted`,
   aligned to the control's text baseline.
-- Dialogs have no resize grip; they size to their content.
+- Dialogs have no resize grip; they size to their content. That includes an editor drawn inside
+  the main window where the system can't open one; a window of its own keeps the system's edges.
 - Tabs (Task / Event / Frame) are a segmented control: one `fill` track, with the selected tab
   raised on `bg`, not an accent pill.
 
@@ -191,7 +195,9 @@ Pages are built from the helpers in `src/settings/mod.rs` only.
 
 - A menu uses `raised` with the `POPUP` radius, `shadow::MENU` and 6 px padding.
 - Each item is a full-width ghost row, 28 px tall, with an icon, a label and a right-aligned
-  shortcut in `muted`.
+  shortcut in `LABEL` `muted`, at least 16 px from the label. The shortcut is the person's own
+  binding (the first, when there are several), and shows only where the key does exactly what the
+  row does. `Menu::item_keys` and `App::menu_keys` draw it.
 - The rows take the menu's width. They show a `fill_hover` background on hover and no fill at rest.
 - A section label is `LABEL` `muted`, and sections are split by a 1 px `border` line inset by 6 px.
 - Destructive items go last, in `danger`.

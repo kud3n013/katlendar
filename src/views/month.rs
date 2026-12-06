@@ -67,7 +67,7 @@ impl App {
                 let er = Rect::from_min_size(cell.left_top() + vec2(3.0, 26.0 + k as f32 * 19.0), vec2(cw - 6.0, 17.0));
                 let g = fade_to(&ctx, ("month", e.id, *d), e.skipped);
                 let color = mix(rgb(self.data.event_color(e)), self.pal.muted, g);
-                let title = if e.title.is_empty() { tr("New Event") } else { &e.title };
+                let title = if e.title.is_empty() { tr("New event") } else { &e.title };
                 let tclip = painter.with_clip_rect(er.intersect(cell));
                 let ink = mix(self.pal.text, self.pal.muted, g);
                 if e.all_day {

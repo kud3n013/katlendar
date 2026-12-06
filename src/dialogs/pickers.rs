@@ -3,22 +3,38 @@
 use super::*;
 
 /// Hours and minutes to drag, in 5-minute steps, kept between two bounds.
+/// Drawn tight, "09:00", as times read everywhere else.
 pub(super) fn time_drag(ui: &mut egui::Ui, m: &mut i64, lo: i64, hi: i64, hour12: bool, muted: egui::Color32) {
     let (mut h, mut mm) = (*m / 60, *m % 60);
-    ui.add(egui::DragValue::new(&mut h).range(0..=24).speed(0.1).custom_formatter(|v, _| {
-        let v = v as i64;
-        if hour12 {
-            format!("{}", if v % 12 == 0 { 12 } else { v % 12 })
-        } else {
-            format!("{v:02}")
-        }
-    }));
-    ui.label(":");
-    ui.add(egui::DragValue::new(&mut mm).range(0..=55).speed(0.2).custom_formatter(|v, _| format!("{:02}", v as i64 / 5 * 5)));
+    clock_fields(ui, |ui| {
+        ui.add(egui::DragValue::new(&mut h).range(0..=24).speed(0.1).custom_formatter(|v, _| {
+            let v = v as i64;
+            if hour12 {
+                format!("{}", if v % 12 == 0 { 12 } else { v % 12 })
+            } else {
+                format!("{v:02}")
+            }
+        }));
+        ui.label(":");
+        ui.add(egui::DragValue::new(&mut mm).range(0..=55).speed(0.2).custom_formatter(|v, _| format!("{:02}", v as i64 / 5 * 5)));
+    });
     if hour12 {
-        ui.label(RichText::new(if h % 24 < 12 { "am" } else { "pm" }).color(muted));
+        ui.label(RichText::new(if h % 24 < 12 { "AM" } else { "PM" }).color(muted));
     }
     *m = (h * 60 + mm / 5 * 5).clamp(lo, hi);
+}
+
+/// The hour field, the colon and the minute field of a time, drawn close
+/// together and each only as wide as its digits, so it reads "09:00".
+pub(super) fn clock_fields<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.scope(|ui| {
+        let s = ui.spacing_mut();
+        s.item_spacing.x = theme::space::HAIR;
+        s.interact_size.x = 0.0;
+        s.button_padding.x = theme::space::TIGHT;
+        add(ui)
+    })
+    .inner
 }
 
 /// How a date picker looks: the week's first day and a few colours.
@@ -180,9 +196,11 @@ pub(crate) fn time_pick(ui: &mut egui::Ui, salt: &str, cur: i64, lo: i64, hi: i6
     out
 }
 
-/// A YYYY-MM-DD box with the date picker beside it.
+/// A YYYY-MM-DD box with the date picker beside it. Empty, it shows
+/// today's date in the shape it takes.
 pub(crate) fn date_field(ui: &mut egui::Ui, salt: &str, text: &mut String, width: f32, look: PickLook) {
-    ui.add(egui::TextEdit::singleline(text).hint_text("YYYY-MM-DD").desired_width(width));
+    let example = App::now().date().format("%Y-%m-%d").to_string();
+    ui.add(egui::TextEdit::singleline(text).hint_text(example).desired_width(width));
     let cur = NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").ok();
     if let Some(d) = date_pick(ui, salt, cur, look) {
         *text = d.to_string();
