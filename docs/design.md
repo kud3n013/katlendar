@@ -160,6 +160,22 @@ edge when off), not a Yes/No combo. A yes/no inside a dialog or list is a checkb
 `ui.checkbox` or `TextEdit` gets them. Day pickers (Mo … Su) are toggle chips: `fill` when off,
 `accent` when on.
 
+A task's tick box is round, so it reads as “tick this” and not as a bullet or a radio. Open, it is
+a 16 px ring with a 1.5 px `control_edge` edge (3.2:1 on `side` in light, 3.4:1 in dark) and no
+fill. Under the pointer the edge turns `accent` and a faint `accent` tick shows what a click does.
+Done, it is an `accent` disc with a white tick. The whole 24 px square around it takes the click.
+`panel::task_check` draws it.
+
+### The task panel
+
+Every section of the panel is drawn alike, flat on `side` with no card: a 34 px header row (icon,
+bold `UI` name, the count badge, then its actions on hover and the chevron), then its tasks, then
+`SNUG` space. The header's icon stands over the tasks' tick boxes and its name lines up with their
+titles; a task's chips line up with its title. A 1 px `border` line, with `TIGHT` space on each
+side, parts the pinned groups (Overdue, Due today …), the lists and Completed. A list shows as a
+`BLOCK` card (a faint wash of its colour and a thin edge) only while a task from another list is
+held, as the place to drop it, and lights up while the task is over it.
+
 ### Settings rows
 
 Pages are built from the helpers in `src/settings/mod.rs` only.
