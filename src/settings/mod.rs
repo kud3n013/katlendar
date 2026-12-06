@@ -42,6 +42,9 @@ pub enum Page {
 }
 
 const CONTROL_W: f32 = 390.0;
+/// The widest a page's content gets, so a row's name and its control stay
+/// close enough to read across in a wide window.
+const PAGE_MAX_W: f32 = 680.0;
 /// A settings row, and a result of the settings search.
 const ROW_H: f32 = 36.0;
 const RESULT_H: f32 = 56.0;
@@ -556,7 +559,7 @@ impl App {
         // page list
         ui.scope_builder(egui::UiBuilder::new().max_rect(nav_rect.shrink2(vec2(10.0, 0.0))), |ui| {
             egui::ScrollArea::vertical().id_salt("nav").show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.spacing_mut().item_spacing.y = theme::space::HAIR;
                 ui.add_space(theme::space::SECTION);
                 search_field(ui, &mut self.settings_query, tr("Search settings"), ui.available_width());
                 ui.add_space(theme::space::SECTION);
@@ -613,7 +616,7 @@ impl App {
             let (ml, mr) = if page_rect.width() < 640.0 { (24, 28) } else { (44, 56) };
             egui::ScrollArea::vertical().id_salt(("page", salt)).auto_shrink([false, false]).show(ui, |ui| {
                 egui::Frame::new().inner_margin(Margin { left: ml, right: mr, top: 30, bottom: 30 }).show(ui, |ui| {
-                    let w = ui.available_width().min(980.0);
+                    let w = ui.available_width().min(PAGE_MAX_W);
                     ui.set_max_width(w);
                     if !words.is_empty() {
                         self.search_results(ui, &ctx, words);
