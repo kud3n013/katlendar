@@ -8,6 +8,8 @@ const CHIP_H: f32 = 22.0;
 const CHIP_PITCH: f32 = CHIP_H + theme::space::HAIR;
 /// All-day rows a week shows before the last one turns into "+N more"
 const MAX_ROWS: usize = 3;
+/// The today marker around a day's number in the header
+const TODAY_DISC: f32 = 24.0;
 
 /// Places the events of one day side by side ("overlap" layout). `boxes` are (top, bottom) in pixels, already in
 /// event order; `inset` is the overlap inset as a share of the day's width.
@@ -372,22 +374,24 @@ impl App {
         );
         for (i, d) in days.iter().enumerate() {
             let cx = x0 + i as f32 * col_w;
-            // "Wed 11" centred over its day; today's number sits in a red disc
+            // "Wed 11" centred over its day; today's number is in the today marker
             let name = if col_w < 70.0 { d.format("%a").to_string()[..1].to_string() } else { d.format("%a").to_string() };
             let num = d.day().to_string();
             let is_today = *d == today;
-            let gn = hp.layout_no_wrap(name, FontId::proportional(theme::size::UI), if is_today { self.pal.text } else { self.pal.muted });
-            let gd = hp.layout_no_wrap(num, FontId::proportional(theme::size::UI), if is_today { Color32::WHITE } else { self.pal.muted });
-            let disc = if is_today { 24.0 } else { gd.size().x };
-            let total = gn.size().x + 6.0 + disc;
+            let font = FontId::proportional(theme::size::UI);
+            let gn = hp.layout_no_wrap(name, font.clone(), if is_today { self.pal.text } else { self.pal.muted });
+            let gd = hp.layout_no_wrap(num.clone(), font.clone(), self.pal.muted);
+            let disc = if is_today { TODAY_DISC } else { gd.size().x };
+            let total = gn.size().x + theme::space::SNUG + disc;
             let left = cx + (col_w - total) / 2.0;
             let cy = hrect.top() + 22.0;
             hp.galley(pos2(left, cy - gn.size().y / 2.0), gn.clone(), self.pal.muted);
-            let dc = pos2(left + gn.size().x + 6.0 + disc / 2.0, cy);
+            let dc = pos2(left + gn.size().x + theme::space::SNUG + disc / 2.0, cy);
             if is_today {
-                hp.circle_filled(dc, 12.0, theme::DANGER);
+                today_marker(&hp, dc, num, font, TODAY_DISC);
+            } else {
+                hp.galley(dc - gd.size() / 2.0, gd, self.pal.muted);
             }
-            hp.galley(dc - gd.size() / 2.0, gd, self.pal.muted);
             hp.line_segment([pos2(cx, hrect.top() + 44.0), pos2(cx, hrect.bottom())], Stroke::new(theme::stroke::HAIR, self.pal.border_minor));
         }
         hp.line_segment(
@@ -409,7 +413,7 @@ impl App {
             let g = fade_to(ui.ctx(), ("chip", e.id), e.skipped);
             let color = mix(rgb(self.data.event_color(e)), self.pal.muted, g);
             let is_draft = draft_id == Some(e.id);
-            hp.rect_filled(r, theme::radius::CHIP, mix(self.pal.bg, color, if is_draft { 0.25 } else { 0.55 - 0.3 * g }));
+            hp.rect_filled(r, theme::radius::CHIP, chip_fill(&self.pal, color, if is_draft { 0.25 } else { 0.55 - 0.3 * g }));
             if self.selected == Some(e.id) {
                 hp.rect_stroke(r, theme::radius::CHIP, Stroke::new(1.5, self.pal.text), StrokeKind::Inside);
             }
@@ -593,14 +597,20 @@ impl App {
             }
         }
         let slot_px = hh * p.slot_min as f32 / 60.0;
+        // an hour label fades out as it meets the top or bottom of the
+        // scrolled view, so half a label is never shown under the header
+        let view = painter.clip_rect();
+        let label_h = theme::size::CAPTION;
         let mut m = gs;
         while m <= ge {
             let y = y_of(m);
             if m % 60 == 0 {
                 painter.line_segment([pos2(x0, y), pos2(rect.right(), y)], Stroke::new(theme::stroke::HAIR, self.pal.border));
-                if m > gs && m < ge {
+                let room = (y - view.top()).min(view.bottom() - y) - label_h / 2.0;
+                if m > gs && m < ge && room > 0.0 {
                     let t = chrono::NaiveTime::from_hms_opt((m / 60) as u32 % 24, 0, 0).unwrap();
-                    painter.text(pos2(x0 - 8.0, y), Align2::RIGHT_CENTER, p.fmt_hour(t), FontId::proportional(theme::size::CAPTION), self.pal.muted);
+                    let c = self.pal.muted.gamma_multiply((room / label_h).min(1.0));
+                    painter.text(pos2(x0 - 8.0, y), Align2::RIGHT_CENTER, p.fmt_hour(t), FontId::proportional(theme::size::CAPTION), c);
                 }
             } else if slot_px >= 12.0 {
                 painter.line_segment([pos2(x0, y), pos2(rect.right(), y)], Stroke::new(theme::stroke::HAIR, self.pal.border_minor));
@@ -640,11 +650,11 @@ impl App {
                 // dark theme, a plain tint on a light one
                 let wash = if self.pal.dark { mix(color, Color32::WHITE, 0.25).gamma_multiply(0.14) } else { color.gamma_multiply(0.09) };
                 fill_squircle(&painter, r, theme::radius::BLOCK, wash);
-                // a line of its colour along the top and the bottom
+                // a line of its colour along the top only: a line at the
+                // bottom too would read as the now line or a block's edge
                 if r.height() > 8.0 {
-                    for y in [r.top() + 1.0, r.bottom() - 3.0] {
-                        painter.rect_filled(Rect::from_min_max(pos2(r.left() + 4.0, y), pos2(r.right() - 4.0, y + 2.0)), 1.0, color);
-                    }
+                    let y = r.top() + 1.0;
+                    painter.rect_filled(Rect::from_min_max(pos2(r.left() + 4.0, y), pos2(r.right() - 4.0, y + 2.0)), 1.0, color);
                 }
                 let label = painter.with_clip_rect(r.intersect(painter.clip_rect())).text(
                     r.left_top() + vec2(6.0, 5.0),

@@ -8,6 +8,8 @@ use eframe::egui::{self, Color32, FontId};
 
 /// the app's own colour: selection, the current choice
 pub const ACCENT: Color32 = Color32::from_rgb(0x62, 0x5e, 0xfc);
+/// text on an [`ACCENT`] fill (4.6:1)
+pub const ON_ACCENT: Color32 = Color32::WHITE;
 /// deleting, removing, errors, overdue: a fill under white text, or text on
 /// a light surface (4.5:1 either way). On a dark surface text uses
 /// [`danger`] instead.
@@ -109,6 +111,43 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 
 pub fn rgb(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
+}
+
+/// The contrast ratio between two colours (WCAG 2), 1 to 21.
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let lum = |c: Color32| {
+        let lin = |v: u8| {
+            let v = v as f32 / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+    };
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// How strongly an event's colour tints its fill on a dark theme.
+pub const DARK_TINT: f32 = 0.5;
+
+/// The second line of an event's text on a dark tinted fill: `text`, a
+/// little towards the fill.
+pub fn dark_sub(text: Color32, fill: Color32) -> Color32 {
+    mix(text, fill, 0.15)
+}
+
+/// An event's fill on a dark theme, for timed blocks and all-day chips
+/// alike: `c` mixed into `bg` at `strength` (at most [`DARK_TINT`] at rest),
+/// held back as far as needed for its time line ([`dark_sub`] of `text`) to
+/// keep 4.5:1, so `text` on it always does.
+pub fn dark_tint(bg: Color32, text: Color32, c: Color32, strength: f32) -> Color32 {
+    let mut t = strength.clamp(0.0, 1.0);
+    loop {
+        let fill = mix(bg, c, t);
+        if t <= 0.0 || contrast(dark_sub(text, fill), fill) >= 4.5 {
+            return fill;
+        }
+        t = (t - 0.02).max(0.0);
+    }
 }
 
 // ---- text ----
@@ -236,4 +275,29 @@ pub fn fill_gradient_squircle(p: &egui::Painter, rect: egui::Rect, radius: f32, 
         v.color = c.gamma_multiply(v.color.a() as f32 / 255.0);
     }
     p.add(egui::Shape::mesh(mesh));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dark_event_text_reads_on_every_colour() {
+        let pal = Palette::new(true);
+        let mut colours: Vec<Color32> = crate::model::EVENT_COLORS.iter().map(|c| rgb(c.0)).collect();
+        colours.extend([ACCENT, Color32::WHITE, Color32::from_rgb(0xfa, 0xd0, 0x00), Color32::BLACK]);
+        for c in colours {
+            for strength in [DARK_TINT, 0.6, 1.0] {
+                let fill = dark_tint(pal.bg, pal.text, c, strength);
+                assert!(contrast(pal.text, fill) >= 4.5, "{c:?} at {strength}");
+                assert!(contrast(dark_sub(pal.text, fill), fill) >= 4.5, "{c:?} at {strength}");
+            }
+        }
+    }
+
+    #[test]
+    fn contrast_matches_wcag() {
+        assert!((contrast(Color32::BLACK, Color32::WHITE) - 21.0).abs() < 0.01);
+        assert!((contrast(ACCENT, ON_ACCENT) - 4.6).abs() < 0.1);
+    }
 }
