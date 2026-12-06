@@ -153,23 +153,7 @@ impl App {
                     ui.end_row();
 
                     // hours, in 5-minute steps; a frame ends on its own day
-                    let time = |ui: &mut egui::Ui, m: &mut i64, lo: i64, hi: i64| {
-                        let (mut h, mut mm) = (*m / 60, *m % 60);
-                        ui.add(egui::DragValue::new(&mut h).range(0..=24).speed(0.1).custom_formatter(|v, _| {
-                            let v = v as i64;
-                            if hour12 {
-                                format!("{}", if v % 12 == 0 { 12 } else { v % 12 })
-                            } else {
-                                format!("{v:02}")
-                            }
-                        }));
-                        ui.label(":");
-                        ui.add(egui::DragValue::new(&mut mm).range(0..=55).speed(0.2).custom_formatter(|v, _| format!("{:02}", v as i64 / 5 * 5)));
-                        if hour12 {
-                            ui.label(RichText::new(if h % 24 < 12 { "am" } else { "pm" }).color(muted));
-                        }
-                        *m = (h * 60 + mm / 5 * 5).clamp(lo, hi);
-                    };
+                    let time = |ui: &mut egui::Ui, m: &mut i64, lo: i64, hi: i64| super::pickers::time_drag(ui, m, lo, hi, hour12, muted);
                     label(ui, tr("Time"));
                     ui.horizontal(|ui| {
                         time(ui, &mut ed.frame.start_min, 0, 24 * 60 - 15);
@@ -178,7 +162,7 @@ impl App {
                             ed.frame.start_min = v;
                             ed.frame.end_min = (v + len).min(24 * 60);
                         }
-                        ui.label(RichText::new("to").color(muted));
+                        ui.label(RichText::new(tr("to")).color(muted));
                         let lo = ed.frame.start_min + 15;
                         time(ui, &mut ed.frame.end_min, lo, 24 * 60);
                         if let Some(v) = time_pick(ui, "fend", ed.frame.end_min, lo, 24 * 60, Some(ed.frame.start_min), hour12) {
