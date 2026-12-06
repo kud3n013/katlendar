@@ -176,7 +176,9 @@ Pages are built from the helpers in `src/settings/mod.rs` only.
 
 - A menu uses `raised` with the `POPUP` radius, `shadow::MENU` and 6 px padding.
 - Each item is a full-width ghost row, 28 px tall, with an icon, a label and a right-aligned
-  shortcut in `muted`.
+  shortcut in `LABEL` `muted`, at least 16 px from the label. The shortcut is the person's own
+  binding (the first, when there are several), and shows only where the key does exactly what the
+  row does. `Menu::item_keys` and `App::menu_keys` draw it.
 - The rows take the menu's width. They show a `fill_hover` background on hover and no fill at rest.
 - A section label is `LABEL` `muted`, and sections are split by a 1 px `border` line inset by 6 px.
 - Destructive items go last, in `danger`.
