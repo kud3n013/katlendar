@@ -101,8 +101,6 @@ pub enum Shelf {
     Due(&'static str),
     /// the Completed list
     Done,
-    /// the calendar's navigation, under the menu button
-    Nav,
     /// one of the panel's tools, by its icon; never opens a flyer
     Tool(&'static str),
 }
@@ -599,6 +597,7 @@ impl App {
             }
         }
         app.click_new_list = app.shot.is_some() && aid.new_list;
+        app.quick_nav = app.shot.is_some() && aid.go_to;
         if let Some(v) = &aid.list_edit {
             let id = app.data.lists.iter().find(|l| l.name.eq_ignore_ascii_case(v)).map_or(0, |l| l.id);
             if let Some(l) = app.data.lists.iter_mut().find(|l| l.id == id) {

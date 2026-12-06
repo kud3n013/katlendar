@@ -193,6 +193,19 @@ Pages are built from the helpers in `src/settings/mod.rs` only.
 - A section label is `LABEL` `muted`, and sections are split by a 1 px `border` line inset by 6 px.
 - Destructive items go last, in `danger`.
 
+### The calendar header
+
+`[‹] [Today] [›]  December 2026 ▾  …  [calendars] [Week ▾]`. The date navigation sits beside
+the dates it moves and shows in every window size. The dates are a ghost button in `TITLE` (the
+month bold, the year `muted`) that opens the small month to go to a date. The calendars menu
+(show, hide, subscribe, refresh) has the layers icon, so no two header icons look alike.
+
+### The task panel's tools
+
+The bottom row (a column on the rail) holds one icon per job, each with a tooltip: plan my tasks,
+search, the command bar, help and settings. Help is a menu with the guide and the keyboard
+shortcuts, so no two icons read as help.
+
 ### The (i) icon
 
 It is 14 px, `muted`, and turns `text` on hover. It sits 4 px after the name it explains, on the

@@ -54,8 +54,9 @@ pub struct Aids {
     pub buffers: bool,
     /// `KATLENDAR_BLOCKS=dynamic`: blocks painted as gradients of their colours *(picture)*
     pub blocks_dynamic: bool,
-    /// `KATLENDAR_SHOW_MENU=<name>`: a menu, shown in a window: `event` or
-    /// `task` (a block's right-click menu) or `options` (the task panel's)
+    /// `KATLENDAR_SHOW_MENU=<name>`: a menu, shown in a window: a block's
+    /// right-click menu (event, task), the task panel's options (options)
+    /// or the help button's (help)
     pub show_menu: Option<String>,
     /// `KATLENDAR_SHOW_SETTINGS=<page>`: the settings fill the window (general, appearance, active, lists, tags, colours, planner, frames, quick, calendars, maps, shortcuts, info)
     pub show_settings: Option<String>,
@@ -88,6 +89,8 @@ pub struct Aids {
     pub drag: Option<(String, egui::Pos2)>,
     /// `KATLENDAR_MORPH=<0..1>`: the task panel held that far between the rail and open *(picture)*
     pub morph: Option<f32>,
+    /// `KATLENDAR_GO_TO`: the small month of the header's date title open *(picture)*
+    pub go_to: bool,
     /// `KATLENDAR_UPDATE=<version>`: the notice that that version is out *(picture)*
     pub update: Option<String>,
     /// `KATLENDAR_GEO=<lat>,<lon>`: every sample place with a text is at that spot *(picture)*
@@ -146,6 +149,7 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         quick: set("QUICK"),
         list_edit: set("LIST_EDIT"),
         new_list: on("NEW_LIST"),
+        go_to: on("GO_TO"),
         update: set("UPDATE"),
         repeat: set("REPEAT"),
         geo: set("GEO").and_then(|v| crate::model::parse_geo_uri(&format!("geo:{v}"))),
