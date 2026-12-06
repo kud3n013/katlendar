@@ -9,7 +9,7 @@ use crate::model::*;
 use crate::{fill_squircle, mix, rgb, stroke_squircle, App, Cmd, CreateEdit, CreateKind, Drag, Palette};
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, Timelike};
 use eframe::egui::{
-    self, pos2, vec2, Align, Align2, Color32, FontId, Layout, Margin, PointerButton, Pos2, Rect, RichText, Sense,
+    self, pos2, vec2, Align, Align2, Color32, FontId, Margin, PointerButton, Pos2, Rect, RichText, Sense,
     Stroke, StrokeKind,
 };
 
