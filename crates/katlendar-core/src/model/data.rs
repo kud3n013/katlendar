@@ -241,13 +241,13 @@ impl Data {
     pub fn task_is_scheduled(&self, id: u64) -> bool {
         self.events.iter().any(|e| e.task_id == Some(id))
     }
-    /// An event's own colour, else for a task's block its task's, else the
+    /// An event's own colour, else its label's, else for a task's block its task's, else the
     /// colour of the first source in the colour priority (by default its
     /// list's, the Inbox being a list too, then its tag's, then its
     /// calendar's), else the main colour. A gradient block gives its first
     /// source's colour here, for dots and chips.
     pub fn event_color(&self, e: &Event) -> [u8; 3] {
-        e.color.unwrap_or_else(|| self.block_color(e.task_id.and_then(|t| self.task(t)), e.calendar))
+        self.event_own_color(e).unwrap_or_else(|| self.block_color(e.task_id.and_then(|t| self.task(t)), e.calendar))
     }
     /// The colour of a task's block in a calendar: the task's own, else the
     /// first in the colour priority; with no task, the calendar's.
@@ -489,6 +489,19 @@ impl Data {
         if let Some(c) = self.calendar_mut(cal) {
             c.sync_state = d.state;
             c.ctag = d.ctag;
+            if let Some(l) = d.labels {
+                if l.full {
+                    c.event_labels.clear();
+                }
+                for (key, label) in l.events {
+                    match label {
+                        Some(id) => c.event_labels.insert(key, id),
+                        None => c.event_labels.remove(&key),
+                    };
+                }
+                c.labels = l.labels;
+                c.labels_state = l.state;
+            }
         }
     }
     /// Takes in the tasks a pull brought back for a synced list. A task

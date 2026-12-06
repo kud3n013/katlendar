@@ -63,6 +63,9 @@ pub struct TaskList {
     pub id: u64,
     pub name: String,
     pub color: [u8; 3],
+    /// the colour its server gave it last, as a calendar's
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_color: Option<[u8; 3]>,
     /// a Lucide glyph shown in place of the ring; empty for the ring, or
     /// for a synced list its service's logo
     #[serde(default, skip_serializing_if = "String::is_empty")]

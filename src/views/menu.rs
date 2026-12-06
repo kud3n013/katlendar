@@ -32,10 +32,13 @@ impl App {
             m.end(ui);
             return;
         }
-        // colour dots: "no colour" first, then the palette, in two rows of
-        // seven, each only as wide as its dots, so the menu is as wide as
-        // its longest line and no wider
+        // colour dots: "no colour" first, then the palette and one's own,
+        // in two rows, each only as wide as its dots, so the menu is as
+        // wide as its longest line and no wider; one's own unfolds a
+        // picker under them
         let mut pick: Option<Option<[u8; 3]>> = None;
+        let own_key = ui.scope_id().with(("own-colour", id));
+        let own = ev.color.filter(|c| crate::dialogs::off_palette(*c));
         for row in 0..2 {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
@@ -45,7 +48,7 @@ impl App {
                     let c = if resp.hovered() { self.pal.text } else { muted };
                     ui.painter().circle_stroke(r.center(), 8.5, Stroke::new(theme::stroke::FOCUS, c));
                     ui.painter().line_segment([r.center() + vec2(-6.0, -6.0), r.center() + vec2(6.0, 6.0)], Stroke::new(theme::stroke::FOCUS, c));
-                    if resp.on_hover_text(tr("Calendar colour")).clicked() {
+                    if resp.on_hover_text(self.data.event_base_color(&ev).1).clicked() {
                         pick = Some(None);
                     }
                 }
@@ -61,6 +64,9 @@ impl App {
                         pick = Some(Some(*col));
                     }
                 }
+                if row == 1 {
+                    crate::dialogs::own_dot(ui, own_key, own, 24.0, 9.0, 12.0);
+                }
             });
         }
         if let Some(c) = pick {
@@ -70,6 +76,28 @@ impl App {
             }
             self.commit();
             ui.close();
+        }
+        let start = ev.color.unwrap_or_else(|| self.data.event_color(&ev));
+        let picked = ui
+            .horizontal(|ui| {
+                ui.add_space(theme::space::ITEM);
+                ui.vertical(|ui| crate::dialogs::own_picker(ui, own_key, start)).inner
+            })
+            .inner;
+        // a drag in the picker is one undo step, saved once let go
+        let busy = own_key.with("busy");
+        if let Some(c) = picked {
+            if !ui.data(|d| d.get_temp::<bool>(busy)).unwrap_or(false) {
+                self.snapshot();
+                ui.data_mut(|d| d.insert_temp(busy, true));
+            }
+            if let Some(e) = self.data.event_mut(id) {
+                e.color = Some(c);
+            }
+        }
+        if ui.data(|d| d.get_temp::<bool>(busy)).unwrap_or(false) && !ui.input(|i| i.pointer.any_down()) {
+            ui.data_mut(|d| d.remove::<bool>(busy));
+            self.commit();
         }
         m.line(ui);
         if m.item(ui, icons::PEN, tr("Edit"), false).clicked() {
@@ -195,6 +223,18 @@ impl App {
 /// the same widget while its menu is open moves the menu there instead of
 /// just closing it: egui closes it this frame, and we open it again next.
 pub fn context_menu(resp: &egui::Response, add: impl FnOnce(&mut egui::Ui)) {
+    menu_on(resp, egui::PopupCloseBehavior::CloseOnClick, add);
+}
+
+/// A block's right-click menu: as [`context_menu`], but a click inside it
+/// leaves it open, for the colour picker it can unfold; each of its rows
+/// closes it itself.
+pub fn block_context_menu(resp: &egui::Response, add: impl FnOnce(&mut egui::Ui)) {
+    menu_on(resp, egui::PopupCloseBehavior::CloseOnClickOutside, add);
+}
+
+/// A right-click menu that closes as `close` says.
+pub fn menu_on(resp: &egui::Response, close: egui::PopupCloseBehavior, add: impl FnOnce(&mut egui::Ui)) {
     let ctx = &resp.ctx;
     let id = egui::Popup::default_response_id(resp);
     let again = id.with("again");
@@ -203,7 +243,7 @@ pub fn context_menu(resp: &egui::Response, add: impl FnOnce(&mut egui::Ui)) {
         ctx.data_mut(|d| d.insert_temp(again, true));
         ctx.request_repaint();
     }
-    let mut popup = egui::Popup::context_menu(resp);
+    let mut popup = egui::Popup::context_menu(resp).close_behavior(close);
     if reopen {
         popup = popup.open_memory(egui::SetOpenCommand::Bool(true));
     }
