@@ -140,7 +140,7 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
         x = r.left() + 12.0;
     }
     let clip = p.with_clip_rect(r.shrink(2.0).intersect(p.clip_rect()));
-    let title = if it.title.is_empty() { tr("New Event") } else { &it.title };
+    let title = if it.title.is_empty() { tr("New event") } else { &it.title };
     let title_font = theme::bold(theme::size::LABEL);
     let mut ty = r.top() + 2.5;
     if tall {

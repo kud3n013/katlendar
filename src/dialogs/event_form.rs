@@ -85,7 +85,7 @@ impl App {
         let maps_link = ed.ev.place.as_ref().filter(|_| locked.is_some() && !is_task).and_then(|p| open.link(p));
         let mut maps_at = None;
         ui.add_enabled_ui(locked.is_none(), |ui| {
-            save |= editor_title(ui, &mut ed.ev.title, if is_task { tr("New Task") } else { tr("New Event") }, &mut to_title);
+            save |= editor_title(ui, &mut ed.ev.title, if is_task { tr("New task") } else { tr("New event") }, &mut to_title);
             let was_all_day = ed.ev.all_day;
             ui.checkbox(&mut ed.ev.all_day, tr("All day"));
             if ed.ev.all_day && !was_all_day {
@@ -132,11 +132,11 @@ impl App {
                         ui.horizontal(|ui| {
                             let end = after.is_some();
                             let (salt, lo, hi, from) = if end { ("eend", start_m + 15, start_m + 24 * 60, Some(start_m)) } else { ("estart", 0, 24 * 60 - 15, None) };
-                            ch |= ui.add(egui::DragValue::new(h).range(0..=23).speed(0.1)).changed();
-                            ui.label(":");
-                            ch |= ui
-                                .add(egui::DragValue::new(m).range(0..=59).speed(0.25).custom_formatter(|v, _| format!("{:02}", v as u32)))
-                                .changed();
+                            ch |= super::pickers::clock_fields(ui, |ui| {
+                                let hc = ui.add(egui::DragValue::new(h).range(0..=23).speed(0.1).custom_formatter(|v, _| format!("{:02}", v as u32))).changed();
+                                ui.label(":");
+                                hc | ui.add(egui::DragValue::new(m).range(0..=59).speed(0.25).custom_formatter(|v, _| format!("{:02}", v as u32))).changed()
+                            });
                             if let Some(v) = time_pick(ui, salt, (*h * 60 + *m) as i64, lo, hi, from, hour12) {
                                 let v = v.rem_euclid(24 * 60) as u32;
                                 (*h, *m) = (v / 60, v % 60);

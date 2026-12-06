@@ -134,8 +134,9 @@ inline icon links.
 
 They are 28 px tall, with a `fill` background, the `CONTROL` radius and no edge until focused.
 When focused, they get a 2 px `accent` ring. A placeholder is `muted` and shows the shape of the
-input ("Frame name, e.g. Deep work"). Combos in one column share one width, set by the widest
-choice. A multi-line field such as Notes gets the same fill.
+input ("Frame name, e.g. Deep work"); a date field shows today's date in the form it takes. A
+time reads "09:00" (or "9:00 AM"), with no room around the colon. Combos in one column share
+one width, set by the widest choice. A multi-line field such as Notes gets the same fill.
 
 ### Toggles and checkboxes
 
