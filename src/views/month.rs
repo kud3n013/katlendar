@@ -137,7 +137,7 @@ impl App {
             }
         }
         if let Some(id) = self.ctx_target {
-            context_menu(&resp, |ui| self.block_menu(ui, id));
+            block_context_menu(&resp, |ui| self.block_menu(ui, id));
         }
         if let Some(tid) = self.drag_task {
             if let Some(d) = ctx.input(|i| i.pointer.latest_pos()).filter(|p| !self.over_flyer(*p)).and_then(cell_at) {

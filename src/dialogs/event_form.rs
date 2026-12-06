@@ -188,7 +188,9 @@ impl App {
                 if !is_task {
                     // a task's block takes its list's colour and its task's repeat
                     editor_label(ui, tr("Colour"), muted);
-                    color_row(ui, self.data.calendar_color(ed.ev.calendar), &mut ed.ev.color);
+                    // a label the event carries on its server stands in for the calendar's
+                    let (base, tip) = self.data.event_base_color(&ed.ev);
+                    swatches(ui, base, &tip, &mut ed.ev.color);
                     ui.end_row();
                     // a task's block has its task's place, in the task's fields
                     editor_label(ui, tr("Location"), muted);

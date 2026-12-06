@@ -137,6 +137,8 @@ impl App {
             }
             ui.add_space(theme::space::SNUG);
         }
+        // the palette, then one's own colour, which unfolds a picker
+        let own_key = ui.scope_id().with("own-colour");
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
             for (col, cname) in EVENT_COLORS.iter() {
@@ -147,9 +149,15 @@ impl App {
                 }
                 if cresp.on_hover_text(*cname).clicked() {
                     look.1 = *col;
+                    crate::dialogs::close_own(ui.ctx(), own_key);
                 }
             }
+            let own = Some(look.1).filter(|c| crate::dialogs::off_palette(*c));
+            crate::dialogs::own_dot(ui, own_key, own, 22.0, 7.5, 10.0);
         });
+        if let Some(c) = crate::dialogs::own_picker(ui, own_key, look.1) {
+            look.1 = c;
+        }
         ui.add_space(theme::space::SNUG);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(2.0, 2.0);

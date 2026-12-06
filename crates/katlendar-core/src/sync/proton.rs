@@ -298,15 +298,6 @@ pub struct Proton {
 }
 
 /// "#RRGGBB" as three numbers.
-fn color_of(text: &str) -> Option<[u8; 3]> {
-    let h = text.trim().strip_prefix('#')?;
-    if h.len() != 6 {
-        return None;
-    }
-    let n = |i: usize| u8::from_str_radix(h.get(i..i + 2)?, 16).ok();
-    Some([n(0)?, n(2)?, n(4)?])
-}
-
 /// The lines of the event inside one decrypted part, long lines joined,
 /// without what is nested in it (reminders).
 fn event_lines(part: &str) -> Vec<String> {
@@ -598,11 +589,12 @@ impl Provider for Proton {
             out.push(RemoteCalendar {
                 id: id.to_string(),
                 name: field("Name").map(str::trim).filter(|n| !n.is_empty()).unwrap_or("Proton").to_string(),
-                color: field("Color").and_then(color_of),
+                color: field("Color").and_then(crate::model::parse_hex),
                 ctag: None,
                 read_only: !writable,
                 events: true,
                 tasks: false,
+                labels_state: None,
             });
         }
         Ok(out)
@@ -1145,7 +1137,7 @@ mod tests {
         let a = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:x\nDTSTART:20261116T150000Z\nSUMMARY:old\nEND:VEVENT\nEND:VCALENDAR".to_string();
         let b = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\nSUMMARY:a long\r\n  title\r\nBEGIN:VALARM\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR".to_string();
         assert_eq!(merge(&[a, b]), ["DTSTART:20261116T150000Z", "UID:x", "SUMMARY:a long title"]);
-        assert_eq!(color_of("#ff0080"), Some([255, 0, 128]));
-        assert_eq!(color_of("red"), None);
+        assert_eq!(crate::model::parse_hex("#ff0080"), Some([255, 0, 128]));
+        assert_eq!(crate::model::parse_hex("red"), None);
     }
 }
