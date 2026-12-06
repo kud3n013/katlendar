@@ -15,12 +15,17 @@ impl App {
         // one button per kind; the chosen one shows its form below
         const KINDS: [(u8, &str); 7] = [(1, later("Calendar feed")), (2, "CalDAV"), (3, "Nextcloud"), (4, "Google"), (5, "Microsoft"), (6, "Proton"), (7, "Todoist")];
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
-            let w = ((ui.available_width() - 60.0) / KINDS.len() as f32).floor().clamp(96.0, 230.0);
-            for (kind, label) in KINDS {
+            ui.spacing_mut().item_spacing = vec2(theme::space::ITEM, theme::space::ITEM);
+            // each as wide as its name needs, and what is left of the row
+            // shared out, so they fill one line where they fit
+            let font = FontId::proportional(theme::size::UI);
+            let natural: Vec<f32> = KINDS.iter().map(|(_, l)| ui.painter().layout_no_wrap(tr(l).to_string(), font.clone(), Color32::WHITE).size().x + 2.0 * ui.spacing().button_padding.x).collect();
+            let gaps = theme::space::ITEM * (KINDS.len() - 1) as f32;
+            let extra = ((ui.available_width() - gaps - natural.iter().sum::<f32>()) / KINDS.len() as f32).floor().max(0.0);
+            for ((kind, label), natural) in KINDS.into_iter().zip(natural) {
                 let on = self.sub_kind == kind;
                 let b = egui::Button::new(RichText::new(tr(label)).size(theme::size::UI))
-                    .min_size(vec2(w, 48.0))
+                    .min_size(vec2(natural + extra, 48.0))
                     .corner_radius(theme::radius::CONTROL)
                     .fill(mix(side, text, if on { 0.2 } else { 0.09 }))
                     .stroke(Stroke::new(theme::stroke::HAIR, if on { self.pal.accent } else { Color32::TRANSPARENT }));
@@ -63,7 +68,7 @@ impl App {
                         let r = field(ui, &mut self.sub_url, "https://…/calendar.ics  or  webcal://…", false);
                         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         if ics::normalize_url(&self.sub_url).ok().as_deref().map(ics::is_proton).unwrap_or(false) {
-                            ui.label(RichText::new(tr("Proton Calendar link recognised")).size(theme::size::LABEL).color(theme::SUCCESS));
+                            ui.horizontal(|ui| ok_status(ui, tr("Proton Calendar link recognised"), theme::size::LABEL, muted));
                         }
                         ui.horizontal(|ui| {
                             ui.add(egui::TextEdit::singleline(&mut self.sub_name).hint_text(tr("Name (optional)")).font(FontId::proportional(theme::size::UI)).margin(Margin::symmetric(10, 8)).desired_width(260.0));
@@ -242,7 +247,7 @@ impl App {
                     } else if let Some(e) = &c.error {
                         ui.label(RichText::new(tr("Not connected")).size(theme::size::UI).color(theme::danger(ui.visuals().dark_mode))).on_hover_text(e);
                     } else if c.last_sync.is_some() {
-                        ui.label(RichText::new(format!("{} Connected", icons::CHECK)).size(theme::size::UI).color(theme::SUCCESS));
+                        ok_status(ui, tr("Connected"), theme::size::UI, muted);
                     } else {
                         ui.label(RichText::new(tr("Waiting")).size(theme::size::UI).color(muted));
                     }
@@ -251,7 +256,7 @@ impl App {
                 ui.painter().circle_filled(r.center(), 7.0, rgb(c.color));
                 ui.painter().circle_stroke(r.center(), 13.0, Stroke::new(1.5, muted));
                 ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.spacing_mut().item_spacing.y = theme::space::HAIR;
                     ui.add_space(theme::space::INSET);
                     ui.add(egui::Label::new(RichText::new(&c.name).size(theme::size::UI)).truncate());
                     let kind = if url == SECRET_URL {
@@ -311,12 +316,12 @@ impl App {
                     } else if let Some(e) = &a.error {
                         ui.label(RichText::new(tr("Not connected")).size(theme::size::UI).color(theme::danger(ui.visuals().dark_mode))).on_hover_text(e);
                     } else {
-                        ui.label(RichText::new(format!("{} Connected", icons::CHECK)).size(theme::size::UI).color(theme::SUCCESS));
+                        ok_status(ui, tr("Connected"), theme::size::UI, muted);
                     }
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.spacing_mut().item_spacing.y = theme::space::HAIR;
                         ui.add_space(theme::space::INSET);
                         ui.add(egui::Label::new(RichText::new(a.label()).size(theme::size::UI)).truncate());
                         let when = a.last_sync.as_ref().map(|t| format!("  ·  synced {t}")).unwrap_or_default();
@@ -389,4 +394,22 @@ impl App {
         ui.checkbox(&mut self.data.prefs.plaintext_secrets, RichText::new(tr("Keep passwords in a file when no keyring is running")).size(theme::size::BODY))
             .on_hover_text(trf("Off by default. When on, and only if no keyring answers, passwords go to {} as plain text that only you can read.", &[&secrets::file_path().display()]));
     }
+}
+
+/// A good status: a green tick, then its words in `color`. The green stays
+/// on the tick alone, as it is too light to read as text. Drawn the same in
+/// a left-to-right or a right-to-left row.
+fn ok_status(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) {
+    let tick = |ui: &mut egui::Ui| ui.label(RichText::new(icons::CHECK).size(size).color(theme::SUCCESS));
+    let words = |ui: &mut egui::Ui| ui.label(RichText::new(text).size(size).color(color));
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::space::TIGHT;
+        if ui.layout().prefer_right_to_left() {
+            words(ui);
+            tick(ui);
+        } else {
+            tick(ui);
+            words(ui);
+        }
+    });
 }

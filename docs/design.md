@@ -148,8 +148,11 @@ Pages are built from the helpers in `src/settings/mod.rs` only.
 
 - Each page opens with `page_top`: the title (`TITLE`, bold), then a one-line description (`LABEL`,
   `muted`). Every page has both, and no page repeats its title as a heading.
+- A page's content is at most 680 px wide (`PAGE_MAX_W`), so in a wide window a row's name and
+  its control stay close enough to read across.
 - A `heading` is `LABEL` bold `muted` text, with `SECTION` space above. Groups are separated by
-  space, not dividers.
+  space, not dividers. A page with more than one group names each with a heading.
+- A good status ("Connected") is a `SUCCESS` tick followed by `muted` words.
 - A `row` is the name on the left, with its (i) right after it, and the control right-aligned in
   a fixed-width column. Rows are 36 px apart.
 - `add_row` is a field and a secondary "+ Add …" button. Frames is the exception: a new frame

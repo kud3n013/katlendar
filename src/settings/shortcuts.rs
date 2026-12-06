@@ -52,7 +52,7 @@ impl App {
         let fixed_row = |ui: &mut egui::Ui, label: &str, keys: &str| {
             // the keys first; the name is cut short if they leave too little room
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 44.0), Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.spacing_mut().item_spacing.x = theme::space::SNUG;
                 chips(ui, keys);
                 ui.add_space(theme::space::INSET);
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -107,7 +107,7 @@ impl App {
             // the keys first; the name is cut short if they leave too little room
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 44.0), Layout::right_to_left(Align::Center), |ui| {
                 {
-                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.spacing_mut().item_spacing.x = theme::space::SNUG;
                     // reset and clear sit to the right of the keys
                     if custom {
                         let r = ui.add(egui::Button::new(RichText::new(icons::UNDO).size(theme::size::BODY).color(muted)).frame(false));
