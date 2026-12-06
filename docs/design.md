@@ -63,9 +63,9 @@ Nothing is lighter than regular.
 | `fill_hover` | #e6e6ea | #3a3a40 | the same, hovered |
 | `border` | #e1e0e0 | #3a3a3a | dividers, card edges, the grid |
 | `border_minor` | #ececec | #303030 | quarter-hour lines |
-| `control_edge` | #8e9196 | #6e6e74 | checkbox and radio edges, a focused field's edge (3:1) |
+| `control_edge` | #8a8d92 | #75757b | checkbox, radio and field edges at rest (3:1) |
 | `text` | #1f2328 | #f4f4f5 | primary text |
-| `muted` | #6e7175 | #9695a0 | secondary text (4.5:1 on `bg` and `rail`) |
+| `muted` | #6a6d71 | #9a99a4 | secondary text and placeholders (4.5:1 on `bg`, `rail` and `fill`) |
 | `accent` | #625efc | #625efc | primary fill, selection, toggles on |
 | `on_accent` | #ffffff | #ffffff | text on `accent` (4.6:1) |
 | `accent_text` | #5652e8 | #a5a3ff | accent used as text or an icon |
@@ -76,6 +76,13 @@ Nothing is lighter than regular.
 
 The light muted text was #7f8285 (3.9:1) and danger text was #eb6262 (3.3:1). Both fail 4.5:1
 and are darkened above. `SUCCESS` and `WARNING` stay as status dots and icons, never as text.
+
+Measured (WCAG relative luminance), light / dark:
+
+- `muted` on `bg` 5.2 / 5.7, on `rail` 4.9 / 6.1, on `raised` 5.2 / 5.1, on `fill` 4.6 / 4.7.
+  It was #6e7175 / #9695a0, 4.3 / 4.45 on `fill`, short for a placeholder.
+- `control_edge` on `bg` 3.3 / 3.5, on `rail` 3.1 / 3.7, on `raised` 3.3 / 3.1. It was
+  #8e9196 / #6e6e74, 2.95 on light `rail` and 2.8 on dark `raised`.
 
 ### Shape, stroke and shadow
 
@@ -130,17 +137,21 @@ inline icon links.
 
 ### Fields and combos
 
-They are 28 px tall, with a `fill` background, the `CONTROL` radius and no edge until focused.
-When focused, they get a 2 px `accent` ring. A placeholder is `muted` and shows the shape of the
-input ("Frame name, e.g. Deep work"). Combos in one column share one width, set by the widest
-choice. A multi-line field such as Notes gets the same fill.
+They are 28 px tall, with a `fill` background and the `CONTROL` radius. A field has a 1 px
+`control_edge` at rest, since `fill` alone is 1.1:1 against `bg`, too faint to find the field by;
+when focused the edge becomes a 2 px `accent` ring. Combos are buttons and have no edge. A
+placeholder is `muted` and shows the shape of the input ("Frame name, e.g. Deep work"). Combos in
+one column share one width, set by the widest choice. A multi-line field such as Notes gets the
+same fill and edge.
 
 ### Toggles and checkboxes
 
-A settings row whose value is yes/no uses `switch` (an `accent` track when on), not a Yes/No
-combo. A yes/no inside a dialog or list is a checkbox with a `control_edge` box and an `accent`
-fill when checked. Day pickers (Mo … Su) are
-toggle chips: `fill` when off, `accent` when on.
+A settings row whose value is yes/no uses `switch` (an `accent` track when on, a `control_edge`
+edge when off), not a Yes/No combo. A yes/no inside a dialog or list is a checkbox with a
+`control_edge` box and an `accent` fill when checked. A radio has a `control_edge` ring
+(`controls::radio_value`). Field and checkbox edges come from `controls::FocusRing`, so a bare
+`ui.checkbox` or `TextEdit` gets them. Day pickers (Mo … Su) are toggle chips: `fill` when off,
+`accent` when on.
 
 ### Settings rows
 

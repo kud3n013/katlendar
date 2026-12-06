@@ -366,6 +366,29 @@ impl App {
         });
     }
 
+    /// The task panel's options menu (the sliders button): which pinned
+    /// lists show, and the order tasks are sorted in.
+    pub(crate) fn list_options(&mut self, ui: &mut egui::Ui) {
+        let muted = self.pal.muted;
+        ui.set_min_width(220.0);
+        let p = &mut self.data.prefs;
+        ui.label(RichText::new(tr("Pinned lists")).color(muted).size(theme::size::SMALL));
+        let mut ch = ui.checkbox(&mut p.show_due_today, tr("Due today")).changed();
+        ch |= ui.checkbox(&mut p.show_due_tomorrow, tr("Due tomorrow")).changed();
+        ch |= ui.checkbox(&mut p.show_due_soon, tr("Due soon")).changed();
+        ui.separator();
+        ch |= ui.checkbox(&mut p.show_scheduled_tasks, tr("Show scheduled tasks")).changed();
+        ch |= ui.checkbox(&mut p.due_on_calendar, tr("Due dates on the calendar")).changed();
+        ui.separator();
+        ui.label(RichText::new(tr("Sort by")).color(muted).size(theme::size::SMALL));
+        for (i, n) in [tr("My order"), tr("Due date"), tr("Importance")].iter().enumerate() {
+            crate::controls::radio_value(ui, &mut self.sort_by, i, *n);
+        }
+        if ch {
+            self.commit();
+        }
+    }
+
     /// Everything above the bottom row: navigation, the view controls and
     /// the task lists.
     fn panel_main(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, right: bool, today: NaiveDate, c: (Color32, Color32, Color32)) {
@@ -399,25 +422,7 @@ impl App {
             ui.label(RichText::new(tr("Tasks")).font(theme::bold(theme::size::TITLE)));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                ui.menu_button(RichText::new(icons::SLIDERS).size(theme::size::UI).color(muted), |ui| {
-                    ui.set_min_width(220.0);
-                    let p = &mut self.data.prefs;
-                    ui.label(RichText::new(tr("Pinned lists")).color(muted).size(theme::size::SMALL));
-                    let mut ch = ui.checkbox(&mut p.show_due_today, tr("Due today")).changed();
-                    ch |= ui.checkbox(&mut p.show_due_tomorrow, tr("Due tomorrow")).changed();
-                    ch |= ui.checkbox(&mut p.show_due_soon, tr("Due soon")).changed();
-                    ui.separator();
-                    ch |= ui.checkbox(&mut p.show_scheduled_tasks, tr("Show scheduled tasks")).changed();
-                    ch |= ui.checkbox(&mut p.due_on_calendar, tr("Due dates on the calendar")).changed();
-                    ui.separator();
-                    ui.label(RichText::new(tr("Sort by")).color(muted).size(theme::size::SMALL));
-                    for (i, n) in [tr("My order"), tr("Due date"), tr("Importance")].iter().enumerate() {
-                        ui.radio_value(&mut self.sort_by, i, *n);
-                    }
-                    if ch {
-                        self.commit();
-                    }
-                })
+                ui.menu_button(RichText::new(icons::SLIDERS).size(theme::size::UI).color(muted), |ui| self.list_options(ui))
                 .response
                 .on_hover_text(tr("List options"));
                 // fold every list, or open them all once all are folded

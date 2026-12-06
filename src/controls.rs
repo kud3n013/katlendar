@@ -12,7 +12,7 @@ use crate::theme;
 use eframe::egui::{self, Color32, Id, RichText, Stroke};
 use egui::class::HasClasses as _;
 use egui::theme::{DefaultStyle, StyleProvider};
-use egui::widget_style::{StyleArgs, TextEditStyle, WidgetState};
+use egui::widget_style::{CheckboxStyle, StyleArgs, TextEditStyle, WidgetState};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -39,28 +39,66 @@ pub fn set_accent(ctx: &egui::Context, accent: Color32) {
     let first = ctx.data_mut(|d| !std::mem::replace(d.get_temp_mut_or_default::<bool>(Id::unique("katlendar-focus-ring")), true));
     if first {
         ctx.replace_widget_theme::<TextEditStyle>(FocusRing);
+        ctx.replace_widget_theme::<CheckboxStyle>(FocusRing);
     }
+}
+
+/// The edge of a checkbox, radio or field at rest (docs/design.md › Fields):
+/// `control_edge` in this theme, so it reads 3:1 against the page.
+pub fn edge(dark: bool) -> Stroke {
+    Stroke::new(theme::stroke::HAIR, theme::Palette::new(dark).control_edge)
 }
 
 /// The accent a focused field's ring is drawn in, kept where egui's style
 /// hook can read it without the context.
 static FOCUS_ACCENT: AtomicU32 = AtomicU32::new(0);
 
-/// A focused field gets a 2 px accent ring (docs/design.md › Fields). egui
-/// draws it in the selection colour, which is also the text on a selected
-/// item's accent fill, so it would be white; this hook draws it in the accent.
+/// A field has a 1 px `control_edge` at rest and a 2 px accent ring when
+/// focused (docs/design.md › Fields). egui draws the ring in the selection
+/// colour, which is also the text on a selected item's accent fill, so it
+/// would be white; this hook draws it in the accent. A checkbox's box gets
+/// the same edge, which egui leaves off.
 struct FocusRing;
 
 impl StyleProvider<TextEditStyle> for FocusRing {
     fn style(&mut self, args: &StyleArgs<'_>) -> TextEditStyle {
         let mut s: TextEditStyle = StyleProvider::<TextEditStyle>::style(&mut DefaultStyle, args);
-        if args.state == WidgetState::Active && !args.classes.has_class(&egui::TextEdit::CLASS_READ_ONLY) {
+        if args.classes.has_class(&egui::TextEdit::CLASS_READ_ONLY) {
+            return s;
+        }
+        let ring = if args.state == WidgetState::Active {
             let [r, g, b, a] = FOCUS_ACCENT.load(Ordering::Relaxed).to_be_bytes();
             let accent = if a == 0 { theme::ACCENT } else { Color32::from_rgba_premultiplied(r, g, b, a) };
-            s.atom_layout.frame = s.atom_layout.frame.apply_stroke_and_expansion_without_layout_shift(Stroke::new(theme::stroke::FOCUS, accent), 0.0);
-        }
+            Stroke::new(theme::stroke::FOCUS, accent)
+        } else {
+            edge(args.style.visuals.dark_mode)
+        };
+        s.atom_layout.frame = s.atom_layout.frame.apply_stroke_and_expansion_without_layout_shift(ring, 0.0);
         s
     }
+}
+
+impl StyleProvider<CheckboxStyle> for FocusRing {
+    fn style(&mut self, args: &StyleArgs<'_>) -> CheckboxStyle {
+        let mut s: CheckboxStyle = StyleProvider::<CheckboxStyle>::style(&mut DefaultStyle, args);
+        s.checkbox_frame.stroke = edge(args.style.visuals.dark_mode);
+        s
+    }
+}
+
+/// A radio button with a `control_edge` ring. egui paints the ring from
+/// the widget visuals, where an edge would also outline every button, so
+/// it is set only around this one.
+pub fn radio_value<V: PartialEq>(ui: &mut egui::Ui, current: &mut V, alt: V, text: impl Into<egui::WidgetText>) -> egui::Response {
+    let ring = edge(ui.visuals().dark_mode);
+    ui.scope(|ui| {
+        let w = &mut ui.visuals_mut().widgets;
+        for v in [&mut w.inactive, &mut w.hovered, &mut w.active] {
+            v.bg_stroke = ring;
+        }
+        ui.radio_value(current, alt, text)
+    })
+    .inner
 }
 
 fn accent(ui: &egui::Ui) -> Color32 {

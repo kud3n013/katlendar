@@ -54,7 +54,8 @@ pub struct Aids {
     pub buffers: bool,
     /// `KATLENDAR_BLOCKS=dynamic`: blocks painted as gradients of their colours *(picture)*
     pub blocks_dynamic: bool,
-    /// `KATLENDAR_SHOW_MENU=<name>`: a right-click menu, shown in a window
+    /// `KATLENDAR_SHOW_MENU=<name>`: a menu, shown in a window: `event` or
+    /// `task` (a block's right-click menu) or `options` (the task panel's)
     pub show_menu: Option<String>,
     /// `KATLENDAR_SHOW_SETTINGS=<page>`: the settings fill the window (general, appearance, active, lists, tags, colours, planner, frames, quick, calendars, maps, shortcuts, info)
     pub show_settings: Option<String>,

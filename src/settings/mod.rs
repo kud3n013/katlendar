@@ -143,11 +143,10 @@ fn page_result(ui: &mut egui::Ui, page: Page, title: &str, desc: &str, extra: &[
 
 /// A search field: icon, hint, and Esc clears what was typed.
 fn search_field(ui: &mut egui::Ui, text: &mut String, hint: &str, width: f32) {
-    // the dropdowns' fill, so the field shows on the sidebar in both themes
-    let fill = ui.visuals().widgets.inactive.bg_fill;
+    // a field's own fill: its edge shows it on the sidebar, and the hint
+    // stays 4.5:1 on it
     let r = ui.add(
         egui::TextEdit::singleline(text)
-            .background_color(fill)
             .hint_text(format!("{}   {hint}", icons::SEARCH))
             .font(FontId::proportional(theme::size::UI))
             .margin(Margin::symmetric(10, 8))
@@ -473,6 +472,9 @@ fn switch(ui: &mut egui::Ui, on: &mut bool, accent: Color32) -> egui::Response {
     let off = ui.visuals().widgets.inactive.bg_fill;
     let track = if resp.hovered() { mix(off, ui.visuals().text_color(), 0.06) } else { off };
     ui.painter().rect_filled(r, 11.0, mix(track, accent, t));
+    // off, the edge shows where the switch is; on, the accent does
+    let edge = crate::controls::edge(ui.visuals().dark_mode);
+    ui.painter().rect_stroke(r, 11.0, egui::Stroke::new(edge.width, edge.color.gamma_multiply(1.0 - t)), egui::StrokeKind::Inside);
     let x = egui::lerp(r.left() + 11.0..=r.right() - 11.0, t);
     ui.painter().circle_filled(egui::pos2(x, r.center().y), 8.0, Color32::WHITE);
     resp
