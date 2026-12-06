@@ -9,7 +9,7 @@ use crate::model::*;
 use crate::{fill_squircle, mix, rgb, stroke_squircle, App, Cmd, CreateEdit, CreateKind, Drag, Palette};
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, Timelike};
 use eframe::egui::{
-    self, pos2, vec2, Align, Align2, Color32, FontId, Layout, Margin, PointerButton, Pos2, Rect, RichText, Sense,
+    self, pos2, vec2, Align, Align2, Color32, FontId, Margin, PointerButton, Pos2, Rect, RichText, Sense,
     Stroke, StrokeKind,
 };
 
@@ -147,7 +147,7 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
         x = r.left() + 12.0;
     }
     let clip = p.with_clip_rect(r.shrink(2.0).intersect(p.clip_rect()));
-    let title = if it.title.is_empty() { tr("New Event") } else { &it.title };
+    let title = if it.title.is_empty() { tr("New event") } else { &it.title };
     let title_font = theme::bold(theme::size::LABEL);
     let mut ty = r.top() + 2.5;
     if tall {

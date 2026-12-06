@@ -250,8 +250,8 @@ struct Offer {
     scope: Option<ScopeFor>,
 }
 
-/// Save and Cancel, with Skip and Delete on the right, kept at the foot of
-/// the editor window whatever its size.
+/// [Delete] [Skip event] … [Cancel] [Save], kept at the foot of the editor
+/// window whatever its size.
 fn editor_buttons(ui: &mut egui::Ui, offer: Offer, asking: bool) -> Pressed {
     let mut out = Pressed::default();
     if asking {
@@ -296,18 +296,21 @@ fn editor_buttons(ui: &mut egui::Ui, offer: Offer, asking: bool) -> Pressed {
             if offer.delete {
                 out.delete = ui.add(button(ui, Btn::Danger, tr("Delete"))).clicked();
             }
+            // it acts on the event at once and the window stays open, so
+            // it sits with Delete, away from Cancel and Save, and says what
+            // it skips, as the block's menu does
+            if let Some(skipped) = offer.skip {
+                let (text, tip) = if skipped {
+                    (tr("Unskip event"), tr("Show it as a usual event again"))
+                } else {
+                    (tr("Skip event"), tr("Grey out only this event and let other blocks use its time. It stays on the calendar."))
+                };
+                out.skip = ui.add(button(ui, Btn::Ghost, text)).on_hover_text(tip).clicked();
+            }
         },
         |ui| {
             out.save = ui.add(button(ui, Btn::Primary, tr("Save"))).on_hover_text(tr("Ctrl+Enter")).clicked();
             out.cancel = ui.add(button(ui, Btn::Secondary, tr("Cancel"))).on_hover_text(tr("Esc")).clicked();
-            if let Some(skipped) = offer.skip {
-                let (text, tip) = if skipped {
-                    (tr("Unskip"), tr("Show it as a usual event again"))
-                } else {
-                    (tr("Skip"), tr("Keep it on the calendar, greyed, and let other blocks go over it"))
-                };
-                out.skip = ui.add(button(ui, Btn::Secondary, text)).on_hover_text(tip).clicked();
-            }
         },
     );
     out
@@ -585,13 +588,18 @@ impl App {
         let ask = asking_id(name);
         let asking = ctx.data(|d| d.get_temp::<bool>(ask)).unwrap_or(false);
         let choosing = offer.scope.is_some() && !asking;
-        let builder = egui::ViewportBuilder::default()
+        let mut builder = egui::ViewportBuilder::default()
             .with_title(title)
             .with_app_id(crate::APP_ID)
             .with_position(at)
             .with_inner_size(EDITOR_SIZE)
             .with_min_inner_size([380.0, 300.0])
             .with_window_level(egui::WindowLevel::AlwaysOnTop);
+        // drawn inside the main window, it sizes to its fields as dialogs
+        // do, with no grip; a window of its own keeps the system's edges
+        if ctx.embed_viewports() || !self.own_windows {
+            builder = builder.with_resizable(false);
+        }
         let mut out = Pressed::default();
         ctx.show_viewport_immediate(egui::ViewportId::from_hash_of(name), builder, |ui, class| {
             if class == egui::ViewportClass::EmbeddedWindow {

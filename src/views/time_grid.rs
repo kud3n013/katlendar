@@ -417,7 +417,7 @@ impl App {
             if self.selected == Some(e.id) {
                 hp.rect_stroke(r, theme::radius::CHIP, Stroke::new(1.5, self.pal.text), StrokeKind::Inside);
             }
-            let title = if e.title.is_empty() { tr("New Event") } else { &e.title };
+            let title = if e.title.is_empty() { tr("New event") } else { &e.title };
             text_fit(
                 &hp.with_clip_rect(r.shrink(2.0)),
                 r.left_center() + vec2(6.0, 0.0),
@@ -796,7 +796,7 @@ impl App {
                         } else if task.is_some() || self.create.as_ref().is_some_and(|c| c.ev.id == e.id && c.kind == CreateKind::Task) {
                             tr("New task").into()
                         } else {
-                            tr("New Event").into()
+                            tr("New event").into()
                         },
                         sub: format!("{} – {}", p.fmt_time(e.start.time()), p.fmt_time(e.end.time())),
                         color: rgb(draft_color),
