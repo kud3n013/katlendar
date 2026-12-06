@@ -131,6 +131,10 @@ the `CONTROL` radius.
 A dialog's buttons sit in one row at the bottom, in the order [Delete] … [Cancel] [Save]. A
 button that opens another window ends with "…". An icon-only button has a tooltip.
 
+Anything clickable takes clicks across at least 24 × 24 px (WCAG 2.5.8). A small mark, such as a
+colour dot or the "+" beside an agenda day, keeps its size but sits in a 24 px target, and a row of
+them is laid out on a 24 px pitch or wider.
+
 All of them are made in `src/controls.rs`: `button(ui, Btn::…, text)`, `compact(…)` for the 24 px
 size, and `button_row` for a dialog's foot. A bare `ui.button` is left only inside menus and for
 inline icon links.

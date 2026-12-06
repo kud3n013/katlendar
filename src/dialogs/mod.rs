@@ -339,25 +339,33 @@ pub(crate) fn weekday_chips(ui: &mut egui::Ui, days: &mut u8) {
 }
 
 /// A row of colour dots: the first, `base`, for None, then the palette.
+/// Each dot takes clicks across 24 px, the smallest target. Where one row
+/// doesn't fit, they go in two rows of seven, as in the right-click menu.
 pub(crate) fn swatches(ui: &mut egui::Ui, base: [u8; 3], base_tip: &str, color: &mut Option<[u8; 3]>) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        let swatch = |ui: &mut egui::Ui, col: [u8; 3], on: bool, tip: &str| {
-            let (cr, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
-            ui.painter().circle_filled(cr.center(), 7.0, rgb(col));
-            if on {
-                ui.painter().circle_stroke(cr.center(), 8.5, Stroke::new(1.5_f32, ui.visuals().text_color()));
-            }
-            resp.on_hover_text(tip).clicked()
-        };
-        if swatch(ui, base, color.is_none(), base_tip) {
-            *color = None;
-        }
-        ui.add_space(theme::space::SNUG);
-        for (col, cname) in EVENT_COLORS.iter() {
-            if swatch(ui, *col, *color == Some(*col), tr(cname)) {
-                *color = Some(*col);
-            }
+    const CELL: f32 = 24.0;
+    // (what picking it sets, the colour shown, its name)
+    type Dot<'a> = (Option<[u8; 3]>, [u8; 3], &'a str);
+    let dots: Vec<Dot> = std::iter::once((None, base, base_tip)).chain(EVENT_COLORS.iter().map(|(c, n)| (Some(*c), *c, tr(n)))).collect();
+    let one_row = ui.available_width() >= CELL * dots.len() as f32 + theme::space::SNUG;
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+        for (k, row) in dots.chunks(if one_row { dots.len() } else { 7 }).enumerate() {
+            ui.horizontal(|ui| {
+                for (i, (pick, col, tip)) in row.iter().enumerate() {
+                    let (cr, resp) = ui.allocate_exact_size(egui::vec2(CELL, CELL), egui::Sense::click());
+                    ui.painter().circle_filled(cr.center(), 8.0, rgb(*col));
+                    if *color == *pick {
+                        ui.painter().circle_stroke(cr.center(), 10.0, Stroke::new(1.5_f32, ui.visuals().text_color()));
+                    }
+                    if resp.on_hover_text(*tip).clicked() {
+                        *color = *pick;
+                    }
+                    // in one row the calendar's own colour stands apart
+                    if one_row && k == 0 && i == 0 {
+                        ui.add_space(theme::space::SNUG);
+                    }
+                }
+            });
         }
     });
 }

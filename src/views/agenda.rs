@@ -20,7 +20,8 @@ impl App {
                                 ui.label(RichText::new(tr("Today")).size(theme::size::CAPTION).color(Color32::WHITE));
                             });
                         }
-                        if ui.small_button("+").on_hover_text(tr("New event")).clicked() {
+                        // small, but clickable across 24 px
+                        if ui.add(egui::Button::new("+").small().min_size(vec2(24.0, 24.0))).on_hover_text(tr("New event")).clicked() {
                             self.open_new_event(midnight(*d) + Duration::hours(NEW_EVENT_NOON_H), NEW_EVENT_MIN, false);
                         }
                     });

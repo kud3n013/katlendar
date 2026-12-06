@@ -106,7 +106,7 @@ impl App {
                         ui.set_min_width(200.0);
                         ui.horizontal_wrapped(|ui| {
                             for (col, name) in EVENT_COLORS.iter() {
-                                let (cr, cresp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+                                let (cr, cresp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
                                 ui.painter().circle_filled(cr.center(), 8.0, rgb(*col));
                                 if cresp.on_hover_text(*name).clicked() {
                                     c.color = *col;
