@@ -38,7 +38,7 @@ impl App {
         let mut pick: Option<Option<[u8; 3]>> = None;
         for row in 0..2 {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                ui.spacing_mut().item_spacing = vec2(theme::space::ITEM, theme::space::ITEM);
                 ui.add_space(theme::space::ITEM);
                 if row == 0 {
                     let (r, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
@@ -228,7 +228,7 @@ fn width_id(ui: &egui::Ui) -> egui::Id {
 impl Menu {
     /// Sets the spacing and padding the menu's rows use.
     pub fn start(ui: &mut egui::Ui) -> Self {
-        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        ui.spacing_mut().item_spacing = vec2(theme::space::ITEM, theme::space::ITEM);
         ui.spacing_mut().button_padding = vec2(10.0, 7.0);
         // rows are ghost buttons: no fill until hovered
         ui.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
