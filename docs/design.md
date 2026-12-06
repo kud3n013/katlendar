@@ -121,8 +121,10 @@ the `CONTROL` radius.
 - **Danger** is a role, not a style. A secondary or ghost button with `danger` text and icon.
   Danger goes leftmost in a dialog's button row, apart from the others.
 
-A dialog's buttons sit in one row at the bottom, in the order [Delete] … [Cancel] [Save]. A
-button that opens another window ends with "…". An icon-only button has a tooltip.
+A dialog's buttons sit in one row at the bottom, in the order [Delete] … [Cancel] [Save]. An
+action that changes the item at once and leaves the dialog open, such as "Skip event", is a ghost
+button right after Delete, named with its object so it can't be read as a way out of the dialog.
+A button that opens another window ends with "…". An icon-only button has a tooltip.
 
 All of them are made in `src/controls.rs`: `button(ui, Btn::…, text)`, `compact(…)` for the 24 px
 size, and `button_row` for a dialog's foot. A bare `ui.button` is left only inside menus and for
