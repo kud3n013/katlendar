@@ -12,6 +12,10 @@ pub struct Calendar {
     pub id: u64,
     pub name: String,
     pub color: [u8; 3],
+    /// the colour its server gave it last; while `color` is still that
+    /// one, a new colour on the server comes in (see `follow_color`)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_color: Option<[u8; 3]>,
     pub visible: bool,
     /// link of a subscribed calendar; its events are read-only
     #[serde(default)]
@@ -42,6 +46,36 @@ pub struct Calendar {
     /// `SECRET_URL` in its place
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub url_secret: bool,
+    /// the labels its server lets events carry (Google's): named colours
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<EventLabel>,
+    /// which label each event carries, by [`label_key`]
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub event_labels: std::collections::BTreeMap<String, String>,
+    /// the server's sync token for the labels, read apart from the events
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels_state: Option<String>,
+}
+
+/// A named colour an event can carry, defined on its calendar, as Google
+/// Calendar's labels are. Read from the server; not changed here.
+#[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
+pub struct EventLabel {
+    /// the server's id for it
+    pub id: String,
+    /// may be empty: a label can be a colour alone
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    pub color: [u8; 3],
+}
+
+/// What [`Calendar::event_labels`] is keyed by: an event's UID, and for
+/// one changed occurrence of a repeating event, its UID and occurrence.
+pub fn label_key(uid: &str, recurrence_id: Option<&str>) -> String {
+    match recurrence_id {
+        Some(r) => format!("{uid} {r}"),
+        None => uid.to_string(),
+    }
 }
 
 /// What data.json holds for a link that is kept in the keyring.

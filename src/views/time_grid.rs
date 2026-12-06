@@ -512,7 +512,7 @@ impl App {
             }
         }
         if let Some(id) = self.ctx_target {
-            context_menu(&hresp, |ui| self.block_menu(ui, id));
+            block_context_menu(&hresp, |ui| self.block_menu(ui, id));
         }
 
         let mut sa = egui::ScrollArea::vertical().id_salt("grid").auto_shrink([false, false]).scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Never, ..Default::default() });
@@ -1058,7 +1058,9 @@ impl App {
         let target = self.ctx_target;
         let at = self.ctx_time;
         let in_frame = self.ctx_frame.and_then(|(id, day)| self.data.frame(id).map(|f| (id, day, f.name.clone(), f.skip.contains(&day))));
-        context_menu(&resp, |ui| {
+        // a block's menu stays open for its colour picker; the grid's closes on any click
+        let close = if target.is_some() { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
+        menu_on(&resp, close, |ui| {
             if let Some(id) = target {
                 self.block_menu(ui, id);
             } else if let Some(t) = at {

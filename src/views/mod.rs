@@ -17,7 +17,7 @@ mod time_grid;
 mod month;
 mod agenda;
 mod menu;
-pub use menu::{context_menu, Menu};
+pub use menu::{block_context_menu, context_menu, menu_on, Menu};
 
 /// How much of a skipped block shows through.
 const SKIPPED_OPACITY: f32 = 0.45;

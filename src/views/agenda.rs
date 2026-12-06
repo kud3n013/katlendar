@@ -55,7 +55,7 @@ impl App {
                             if r.double_clicked() {
                                 self.edit_event_at(e.id, Some(r.rect));
                             }
-                            context_menu(&r, |ui| self.block_menu(ui, e.id));
+                            block_context_menu(&r, |ui| self.block_menu(ui, e.id));
                         });
                     }
                     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());

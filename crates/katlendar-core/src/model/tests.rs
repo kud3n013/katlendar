@@ -1129,3 +1129,91 @@ fn a_picked_tag_colour_follows_a_rename_and_goes_with_a_removal() {
     d.remove_tags(&["gone".into()]);
     assert_eq!(d.tag_picked("gone"), None);
 }
+
+#[test]
+fn a_colour_is_written_and_read_as_hex() {
+    assert_eq!(hex([0x9f, 0x7f, 0xa7]), "#9f7fa7");
+    assert_eq!(parse_hex(" #9F7FA7 "), Some([0x9f, 0x7f, 0xa7]));
+    assert_eq!(parse_hex("9f7fa7"), Some([0x9f, 0x7f, 0xa7]));
+    assert_eq!(parse_hex("#3585e1ff"), Some([0x35, 0x85, 0xe1]));
+    assert_eq!(parse_hex("#f80"), Some([0xff, 0x88, 0x00]));
+    for bad in ["", "#", "#12345", "#gg0000", "#1234567", "#éé0000"] {
+        assert_eq!(parse_hex(bad), None, "{bad}");
+    }
+    assert_eq!(parse_hex(&hex([1, 2, 3])), Some([1, 2, 3]));
+}
+
+#[test]
+fn a_synced_calendar_follows_its_servers_colour_until_one_is_picked_here() {
+    use crate::sync::RemoteCalendar;
+    let now = ymd(11, 16).and_hms_opt(9, 0, 0).unwrap();
+    let mut d = empty();
+    let remote = |color: [u8; 3]| RemoteCalendar { id: "/cal/".into(), name: "Work".into(), color: Some(color), events: true, tasks: true, ..Default::default() };
+    let both = |d: &Data| {
+        let c = d.calendars.iter().find(|c| c.remote_id.as_deref() == Some("/cal/")).unwrap().color;
+        let l = d.lists.iter().find(|l| l.remote_id.as_deref() == Some("/cal/")).unwrap().color;
+        (c, l)
+    };
+    d.take_calendar_list(9, None, &[remote([1, 1, 1])], now);
+    let cal = d.calendars.iter().find(|c| c.remote_id.is_some()).unwrap().id;
+    d.add_synced_list(9, "/cal/".into(), "Work", Some([1, 1, 1]), false);
+    // changed on the server: it comes in
+    d.take_calendar_list(9, None, &[remote([2, 2, 2])], now);
+    assert_eq!(both(&d), ([2, 2, 2], [2, 2, 2]));
+    // picked here: it stays, whatever the server does next
+    d.calendars.iter_mut().find(|c| c.id == cal).unwrap().color = [5, 5, 5];
+    d.lists.iter_mut().find(|l| l.remote_id.is_some()).unwrap().color = [6, 6, 6];
+    d.take_calendar_list(9, None, &[remote([3, 3, 3])], now);
+    assert_eq!(both(&d), ([5, 5, 5], [6, 6, 6]));
+
+    // data from before the server's colour was kept: followed only while they match
+    let (mut color, mut taken) = ([1, 1, 1], None);
+    follow_color(&mut color, &mut taken, Some([2, 2, 2]));
+    assert_eq!((color, taken), ([1, 1, 1], None), "maybe picked here: left alone");
+    color = [2, 2, 2];
+    follow_color(&mut color, &mut taken, Some([2, 2, 2]));
+    follow_color(&mut color, &mut taken, Some([4, 4, 4]));
+    assert_eq!((color, taken), ([4, 4, 4], Some([4, 4, 4])));
+    // a server that gives none changes nothing
+    follow_color(&mut color, &mut taken, None);
+    assert_eq!(color, [4, 4, 4]);
+}
+
+#[test]
+fn an_event_takes_the_colour_of_the_label_it_carries_on_its_server() {
+    use crate::sync::{Delta, LabelDelta};
+    let mut d = empty();
+    let cal = d.first_own_calendar();
+    let cal_col = d.calendar_color(cal);
+    let gym = EventLabel { id: "L1".into(), name: "Gym".into(), color: [9, 9, 9] };
+    let ev = |id: u64, uid: &str, rid: Option<&str>| Event { id, calendar: cal, uid: Some(uid.into()), recurrence_id: rid.map(str::to_string), ..Default::default() };
+    let (plain, series_day, moved_day) = (ev(1, "a", None), ev(2, "s", Some("20261118T090000Z")), ev(3, "s", Some("20261119T090000Z")));
+    let labels = |events: Vec<(&str, Option<&str>)>, full: bool| Delta {
+        labels: Some(LabelDelta { labels: vec![gym.clone(), EventLabel { id: "L2".into(), color: [8, 8, 8], ..Default::default() }], events: events.into_iter().map(|(k, l)| (k.to_string(), l.map(str::to_string))).collect(), full, state: Some("t".into()) }),
+        ..Default::default()
+    };
+    d.apply(cal, labels(vec![("a", Some("L1")), ("s", Some("L1")), ("s 20261119T090000Z", Some("L2"))], true));
+    assert_eq!(d.event_label(&plain), Some(&gym));
+    assert_eq!(d.event_color(&plain), [9, 9, 9]);
+    assert_eq!(d.event_paint(&plain), BlockPaint::Solid([9, 9, 9]));
+    // an occurrence carries its series' label, or its own
+    assert_eq!(d.event_color(&series_day), [9, 9, 9]);
+    assert_eq!(d.event_color(&moved_day), [8, 8, 8]);
+    // a colour picked here comes first
+    assert_eq!(d.event_color(&Event { color: Some([1, 2, 3]), ..plain.clone() }), [1, 2, 3]);
+    assert_eq!(d.calendar(cal).unwrap().labels_state.as_deref(), Some("t"));
+    // a change takes one off; a full read starts over
+    d.apply(cal, labels(vec![("a", None)], false));
+    assert_eq!(d.event_color(&plain), cal_col);
+    assert_eq!(d.event_color(&series_day), [9, 9, 9]);
+    d.apply(cal, labels(vec![("a", Some("L2"))], true));
+    assert_eq!((d.event_color(&plain), d.event_color(&series_day)), ([8, 8, 8], cal_col));
+    // a pull that could not read the labels leaves them
+    d.apply(cal, Delta::default());
+    assert_eq!(d.event_color(&plain), [8, 8, 8]);
+    // kept with the calendar, and nothing written for one without
+    let json = serde_json::to_string(&d).unwrap();
+    let again = Data::from_json(&json).unwrap();
+    assert_eq!(again.event_color(&plain), [8, 8, 8]);
+    assert!(!serde_json::to_string(&Calendar::default()).unwrap().contains("labels"));
+}

@@ -63,6 +63,8 @@ pub struct RemoteCalendar {
     pub events: bool,
     /// it can hold tasks
     pub tasks: bool,
+    /// the sync token of its labels, where the service has them
+    pub labels_state: Option<String>,
 }
 
 /// What a pull brought back.
@@ -82,6 +84,22 @@ pub struct Delta {
     pub ctag: Option<String>,
     /// the calendar's own name, when the server tells it
     pub name: Option<String>,
+    /// its event labels, where the service has them and could tell them
+    pub labels: Option<LabelDelta>,
+}
+
+/// A calendar's event labels as a pull found them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LabelDelta {
+    /// every label the calendar has
+    pub labels: Vec<crate::model::EventLabel>,
+    /// events whose label changed, by `model::label_key`: the label's id,
+    /// or None for none
+    pub events: Vec<(String, Option<String>)>,
+    /// `events` is every event that carries one
+    pub full: bool,
+    /// to hand back on the next pull
+    pub state: Option<String>,
 }
 
 /// One way of reaching calendars on a server. All calls block; they run on

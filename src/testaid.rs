@@ -100,6 +100,12 @@ pub struct Aids {
     /// `KATLENDAR_REPEAT=<field>`: that repeat field (crep, erep, rep)
     /// repeats every 2 weeks on Mo and We, 10 times
     pub repeat: Option<String>,
+    /// `KATLENDAR_OWN_COLOUR`: every colour palette drawn has its own-colour
+    /// picker unfolded *(picture)*
+    pub own_colour: bool,
+    /// `KATLENDAR_LABEL=#9f7fa7,Gym`: the first event that is no task's
+    /// carries a label of that colour and name, as from Google *(picture)*
+    pub label: Option<([u8; 3], String)>,
 }
 
 /// The aids, read once.
@@ -147,6 +153,11 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         new_list: on("NEW_LIST"),
         update: set("UPDATE"),
         repeat: set("REPEAT"),
+        own_colour: on("OWN_COLOUR"),
+        label: set("LABEL").and_then(|v| {
+            let (hex, name) = v.split_once(',').unwrap_or((&v, ""));
+            Some((crate::model::parse_hex(hex)?, name.trim().to_string()))
+        }),
         geo: set("GEO").and_then(|v| crate::model::parse_geo_uri(&format!("geo:{v}"))),
         pick: set("PICK"),
         maps_google: set("MAPS").is_some_and(|v| v.eq_ignore_ascii_case("google")),

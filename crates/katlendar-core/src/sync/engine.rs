@@ -62,7 +62,8 @@ pub fn open_account(a: &Account, secret: &str, tokens: &TokenCache, allow_file: 
     if a.microsoft {
         return Ok(Box::new(sync::graph::Graph::new(&access)));
     }
-    Ok(Box::new(CalDav::with_bearer(&a.server, &a.username, &access, a.home.clone())))
+    let dav = CalDav::with_bearer(&a.server, &a.username, &access, a.home.clone());
+    Ok(Box::new(sync::google::GoogleDav::new(dav, &access)))
 }
 
 /// Why an account's sync failed, in words that say what to do.
@@ -225,7 +226,7 @@ impl SyncEngine {
                 out.extend(data.events.iter().filter(|e| e.calendar == c.id && e.dirty).cloned().map(sync::PushJob::Save));
                 out.extend(data.outbox.iter().filter(|d| d.calendar == c.id).map(|d| sync::PushJob::Delete { href: d.href.clone(), etag: d.etag.clone() }));
             }
-            jobs.push((c.id, sync::RemoteCalendar { id, ctag: c.ctag.clone(), ..Default::default() }, c.sync_state.clone(), out, false));
+            jobs.push((c.id, sync::RemoteCalendar { id, ctag: c.ctag.clone(), labels_state: c.labels_state.clone(), ..Default::default() }, c.sync_state.clone(), out, false));
         }
         for l in data.lists.iter().filter(|l| l.account == Some(account)) {
             let Some(id) = l.remote_id.clone() else { continue };
@@ -428,6 +429,7 @@ impl Data {
             id,
             name: name.to_string(),
             color: color.unwrap_or(EVENT_COLORS[(n * 3 + 1) % EVENT_COLORS.len()].0),
+            server_color: color,
             account: Some(account),
             remote_id: Some(remote_id),
             read_only,
@@ -462,6 +464,7 @@ impl Data {
         for r in list.iter().filter(|r| r.tasks) {
             if let Some(l) = self.lists.iter_mut().find(|l| l.account == Some(account) && l.remote_id.as_ref() == Some(&r.id)) {
                 l.read_only = r.read_only;
+                follow_color(&mut l.color, &mut l.server_color, r.color);
             } else if !r.events {
                 self.add_synced_list(account, r.id.clone(), &r.name, r.color, r.read_only);
             }
@@ -473,6 +476,7 @@ impl Data {
         for r in list.iter().filter(|r| r.events) {
             if let Some(c) = self.calendars.iter_mut().find(|c| c.account == Some(account) && c.remote_id.as_ref() == Some(&r.id)) {
                 c.read_only = r.read_only;
+                follow_color(&mut c.color, &mut c.server_color, r.color);
                 continue;
             }
             let n = self.calendars.len();
@@ -481,6 +485,7 @@ impl Data {
                 id,
                 name: r.name.clone(),
                 color: r.color.unwrap_or(EVENT_COLORS[(n * 3 + 1) % EVENT_COLORS.len()].0),
+                server_color: r.color,
                 visible: true,
                 account: Some(account),
                 remote_id: Some(r.id.clone()),
