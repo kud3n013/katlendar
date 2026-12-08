@@ -304,7 +304,10 @@ impl CalDav {
         let r = self.ask("REPORT", &cal.id, Some("1"), &body)?;
         let (upserts, found) = Self::events_in(&r.url, &r.body, now)?;
         let state = format!("{}|{}", now.date().format("%Y-%m-%d"), token.unwrap_or_default());
-        Ok(Delta { upserts, tasks: found, full: true, state: Some(state), ctag, ..Default::default() })
+        // tasks are read whole; events only inside the window, so an event
+        // outside it must not be taken for deleted
+        let window = (!tasks).then(|| ics::sync_window(now));
+        Ok(Delta { upserts, tasks: found, full: true, state: Some(state), ctag, window, ..Default::default() })
     }
 
     /// What changed since the token was given.
@@ -351,6 +354,8 @@ impl CalDav {
             state: Some(format!("{since}|{new_token}")),
             ctag,
             name: None,
+            // a change outside the window is parsed away; that is not a deletion
+            window: Some(ics::sync_window(now)),
         })
     }
 }
