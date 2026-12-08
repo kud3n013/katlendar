@@ -658,7 +658,7 @@ impl Provider for Proton {
             }
         }
         let state = latest.map(|l| format!("v2|{}|{l}", now.date().format("%Y-%m-%d")));
-        Ok(Delta { upserts, full: true, state, ..Default::default() })
+        Ok(Delta { upserts, full: true, state, window: Some(crate::ics::sync_window(now)), ..Default::default() })
     }
 
     /// A new event is made here, so that its real address comes back.
