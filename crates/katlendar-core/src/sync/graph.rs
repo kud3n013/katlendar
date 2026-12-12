@@ -253,15 +253,12 @@ impl Provider for Graph {
                 Some(RemoteCalendar {
                     id: v["id"].as_str()?.to_string(),
                     name: v["name"].as_str().unwrap_or("Calendar").to_string(),
-                    color: v["hexColor"].as_str().and_then(|c| {
-                        let c = c.trim().strip_prefix('#')?;
-                        let p = |i: usize| u8::from_str_radix(c.get(i..i + 2)?, 16).ok();
-                        Some([p(0)?, p(2)?, p(4)?])
-                    }),
+                    color: v["hexColor"].as_str().and_then(crate::model::parse_hex),
                     ctag: None,
                     events: true,
                     tasks: false,
                     read_only: v["canEdit"].as_bool() == Some(false),
+                    labels_state: None,
                 })
             })
             .collect())
@@ -283,7 +280,10 @@ impl Provider for Graph {
         let stamp = |d: NaiveDateTime| d.format("%Y-%m-%dT00:00:00Z").to_string();
         let (from, to) = (stamp(now - Duration::days(ics::PAST_DAYS + 1)), stamp(now + Duration::days(ics::AHEAD_DAYS + 1)));
         let url = format!("{}/me/calendars/{}/calendarView/delta?startDateTime={from}&endDateTime={to}", self.base, url_encode(&cal.id));
-        self.pull_from(&url, now.date(), true)
+        let mut delta = self.pull_from(&url, now.date(), true)?;
+        // the view is only a window; events outside it stay
+        delta.window = Some((now - Duration::days(ics::PAST_DAYS + 1), now + Duration::days(ics::AHEAD_DAYS + 1)));
+        Ok(delta)
     }
 
     fn save_native(&mut self, cal: &RemoteCalendar, e: &Event) -> Option<PushResult> {

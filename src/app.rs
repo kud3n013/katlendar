@@ -101,8 +101,6 @@ pub enum Shelf {
     Due(&'static str),
     /// the Completed list
     Done,
-    /// the calendar's navigation, under the menu button
-    Nav,
     /// one of the panel's tools, by its icon; never opens a flyer
     Tool(&'static str),
 }
@@ -282,6 +280,7 @@ pub struct App {
     pub ctx_time: Option<NaiveDateTime>,
     pub undo: Vec<Data>,
     pub toast: Option<Toast>,
+    pub feedback: Option<crate::feedback::State>,
     pub show_prefs: bool,
     pub settings_page: settings::Page,
     pub settings_query: String,
@@ -434,6 +433,16 @@ impl App {
             data.accounts.push(Account { id: 920, server: crate::sync::todoist::API.into(), username: "Todoist".into(), home: Some(crate::sync::todoist::API.into()), todoist: true, ..Default::default() });
             data.lists.push(TaskList { id: 921, name: tr("Errands").into(), color: [0xdb, 0x40, 0x35], account: Some(920), remote_id: Some("6Jf8VQXxpwv56VQ7".into()), ..Default::default() });
         }
+        if let (Some(_), Some((color, name))) = (&shot, &testaid::get().label) {
+            if let Some(e) = data.events.iter_mut().find(|e| e.task_id.is_none() && !e.all_day) {
+                let uid = e.uid.get_or_insert_with(|| "demo-label".into()).clone();
+                let cal = e.calendar;
+                if let Some(c) = data.calendar_mut(cal) {
+                    c.labels.push(crate::model::EventLabel { id: "demo".into(), name: name.clone(), color: *color });
+                    c.event_labels.insert(uid, "demo".into());
+                }
+            }
+        }
         if shot.is_some() && testaid::get().blocks_dynamic {
             data.prefs.block_scheme = crate::model::BlockScheme::Dynamic;
         }
@@ -479,6 +488,7 @@ impl App {
             ctx_time: None,
             undo: vec![],
             toast: None,
+            feedback: None,
             show_prefs: false,
             settings_page: settings::Page::General,
             settings_query: String::new(),
@@ -599,6 +609,7 @@ impl App {
             }
         }
         app.click_new_list = app.shot.is_some() && aid.new_list;
+        app.quick_nav = app.shot.is_some() && aid.go_to;
         if let Some(v) = &aid.list_edit {
             let id = app.data.lists.iter().find(|l| l.name.eq_ignore_ascii_case(v)).map_or(0, |l| l.id);
             if let Some(l) = app.data.lists.iter_mut().find(|l| l.id == id) {

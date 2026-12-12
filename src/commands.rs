@@ -210,6 +210,12 @@ impl App {
         COMMANDS.iter().find(|c| c.0 == cmd).map(|c| c.2.to_string()).unwrap_or_default()
     }
 
+    /// The keys a menu row shows for a command: the first of the person's
+    /// own, as "Del" for "Del / Backspace", or none.
+    pub fn menu_keys(&self, cmd: Cmd) -> String {
+        self.binds(cmd).first().map(bind_label).unwrap_or_default()
+    }
+
     pub fn run(&mut self, ctx: &egui::Context, cmd: Cmd) {
         let today = Local::now().date_naive();
         match cmd {

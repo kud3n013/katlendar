@@ -50,7 +50,7 @@ impl App {
                     });
                 });
                 let is_task = c.kind != CreateKind::Event;
-                let hint = if is_task { tr("New Task") } else { tr("New Event") };
+                let hint = if is_task { tr("New task") } else { tr("New event") };
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut c.ev.title)
                         .hint_text(hint)
@@ -116,7 +116,7 @@ impl App {
                             // a new start keeps the block's length
                             (s, e) = (v, (v + len).min(24 * 60));
                         }
-                        ui.label(RichText::new("to").color(muted));
+                        ui.label(RichText::new(tr("to")).color(muted));
                         time_drag(ui, &mut e, s + 5, 24 * 60, p.hour12, muted);
                         if let Some(v) = time_pick(ui, "cend", e, s + 15, 24 * 60, Some(s), p.hour12) {
                             e = v;

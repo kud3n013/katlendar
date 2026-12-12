@@ -10,6 +10,12 @@ impl App {
         while let Ok(done) = self.sync_rx.try_recv() {
             match done {
                 SyncDone::Update { res } => self.take_update(res),
+                SyncDone::Feedback(res) => {
+                    if let Some(state) = &mut self.feedback {
+                        state.sending = false;
+                        state.result = Some(res);
+                    }
+                }
                 SyncDone::Engine(report) => {
                     if !self.take_report(ctx, report, time) {
                         continue;

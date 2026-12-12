@@ -33,6 +33,12 @@ pub struct Feed {
 pub const PAST_DAYS: i64 = 60;
 pub const AHEAD_DAYS: i64 = 400;
 
+/// The range a pull actually reads. Anything outside it was not fetched, so
+/// a refresh must not treat it as deleted.
+pub fn sync_window(now: NaiveDateTime) -> (NaiveDateTime, NaiveDateTime) {
+    (now - Duration::days(PAST_DAYS), now + Duration::days(AHEAD_DAYS))
+}
+
 /// Turns what the person pasted into an address that can be fetched.
 /// `webcal://` links are https links under another name.
 pub fn normalize_url(input: &str) -> Result<String, String> {
@@ -538,7 +544,7 @@ pub fn parse(text: &str, now: NaiveDateTime) -> Result<Feed, String> {
     // occurrences that were moved or changed replace the repeating one
     let overridden: HashSet<(String, NaiveDateTime)> =
         raws.iter().filter_map(|r| r.recurrence_id.as_ref().map(|w| (r.uid.clone(), w.local()))).collect();
-    let (from, to) = (now - Duration::days(PAST_DAYS), now + Duration::days(AHEAD_DAYS));
+    let (from, to) = sync_window(now);
     let mut events = vec![];
     for r in &raws {
         let Some((start, all_day)) = r.start.clone() else { continue };
