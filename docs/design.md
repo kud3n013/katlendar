@@ -244,8 +244,11 @@ name's line, and never at the end of the row. `guide::info` draws it everywhere.
     at 50% (`DARK_TINT`) on `bg`, under `text`. It is held back further where needed, so that its
     time line (`text` 15% towards the fill) keeps 4.5:1 on every colour (`theme::dark_tint`).
     Bright pastel fills under `INK` are for the light theme only.
-  - A planned task session is the colour at 18% on `bg`, with a 3 px left bar in the full colour.
-    That shows it is a task at a glance.
+  - A planned task session is the colour at 18% on `bg`, with a 3 px left bar in the full colour
+    and a 1 px edge in the colour at 75% on `bg`. That shows it is a task at a glance.
+  - An event carries the same 1 px edge, darkened so it reads on the stronger fill: the colour
+    at 35% toward black on a light theme, the colour itself on a dark theme. A stroke in the
+    fill colour disappears.
   - Text uses `INK` on light fills and `text` on tinted and dark ones. The time is `SMALL`, and
     the title `BODY` bold.
   - Text that doesn't fit ends in "…" rather than being cut.
