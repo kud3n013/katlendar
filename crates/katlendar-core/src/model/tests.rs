@@ -467,6 +467,25 @@ fn refreshing_a_feed_keeps_event_ids() {
 }
 
 #[test]
+fn a_windowed_refresh_keeps_events_it_did_not_fetch() {
+    let mut d = empty();
+    let old = ymd(8, 1).and_hms_opt(9, 0, 0).unwrap();
+    d.events.push(Event { id: 5, title: "Old".into(), start: old, end: old + Duration::hours(1), calendar: 2, remote: true, uid: Some("old".into()), ..Default::default() });
+    let far = ymd(11, 16).and_hms_opt(9, 0, 0).unwrap() + Duration::days(500);
+    d.events.push(Event { id: 6, title: "Far".into(), start: far, end: far + Duration::hours(1), calendar: 2, remote: true, uid: Some("far".into()), href: Some("/far.ics".into()), ..Default::default() });
+    let near = ymd(11, 16).and_hms_opt(10, 0, 0).unwrap();
+    d.events.push(Event { id: 7, title: "Gone".into(), start: near, end: near + Duration::hours(1), calendar: 2, remote: true, uid: Some("gone".into()), ..Default::default() });
+    let window = crate::ics::sync_window(ymd(11, 16).and_hms_opt(12, 0, 0).unwrap());
+    d.apply(2, crate::sync::Delta { upserts: vec![feed_event("a", None, "A", 9)], full: true, window: Some(window), ..Default::default() });
+    assert!(d.event(5).is_some() && d.event(6).is_some(), "outside the window stays");
+    assert!(d.event(7).is_none(), "missing inside the window goes");
+    assert!(d.events.iter().any(|e| e.title == "A"));
+    // a changed address whose event was parsed away is not a deletion either
+    d.apply(2, crate::sync::Delta { changed: vec!["/far.ics".into()], window: Some(window), ..Default::default() });
+    assert!(d.event(6).is_some());
+}
+
+#[test]
 fn a_task_block_takes_its_list_colour() {
     let mut d = Data::sample(ymd(11, 18));
     d.lists.push(TaskList { id: 9005, color: [1, 2, 3], ..Default::default() });
