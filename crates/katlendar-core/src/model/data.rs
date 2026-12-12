@@ -3,7 +3,7 @@
 
 use crate::strings::tr;
 use super::*;
-use chrono::{Duration, NaiveDate};
+use chrono::{Duration, NaiveDate, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 
 use std::path::{Path, PathBuf};
@@ -473,15 +473,16 @@ impl Data {
         // what is waiting to be deleted on the server does not come back
         d.upserts.retain(|f| !f.href.as_ref().is_some_and(|h| self.outbox.iter().any(|o| o.calendar == cal && &o.href == h)));
         if d.full {
-            self.apply_full(cal, d.upserts);
+            self.apply_full_in(cal, d.upserts, d.window);
         } else {
             if !d.changed.is_empty() {
                 // of a changed address, only what it still holds stays
                 let keep: std::collections::HashSet<(Option<&str>, &str, Option<&str>)> =
                     d.upserts.iter().map(|f| (f.href.as_deref(), f.uid.as_str(), f.recurrence_id.as_deref())).collect();
+                let window = d.window;
                 self.events.retain(|e| {
                     let changed = e.remote && e.calendar == cal && e.href.as_ref().is_some_and(|h| d.changed.contains(h));
-                    !changed || keep.contains(&(e.href.as_deref(), e.uid.as_deref().unwrap_or(""), e.recurrence_id.as_deref()))
+                    !changed || outside_window(e, window) || keep.contains(&(e.href.as_deref(), e.uid.as_deref().unwrap_or(""), e.recurrence_id.as_deref()))
                 });
             }
             self.apply_delta(cal, d.upserts, &d.deletes);
@@ -589,6 +590,12 @@ impl Data {
     }
     /// Makes a calendar hold exactly the events of a freshly fetched feed.
     pub fn apply_full(&mut self, cal: u64, feed: Vec<crate::ics::FeedEvent>) {
+        self.apply_full_in(cal, feed, None);
+    }
+
+    /// The same, keeping events that fall entirely outside `window`: the
+    /// feed never included them, so their absence is not a deletion.
+    fn apply_full_in(&mut self, cal: u64, feed: Vec<crate::ics::FeedEvent>, window: Option<(NaiveDateTime, NaiveDateTime)>) {
         use std::collections::HashMap;
         // how many of each key the feed holds; extra copies here go
         let mut want: HashMap<(String, Option<String>), usize> = HashMap::new();
@@ -596,7 +603,7 @@ impl Data {
             *want.entry((f.uid.clone(), f.recurrence_id.clone())).or_default() += 1;
         }
         self.events.retain(|e| {
-            if !(e.remote && e.calendar == cal) {
+            if !(e.remote && e.calendar == cal) || outside_window(e, window) {
                 return true;
             }
             let Some(uid) = &e.uid else { return false };
@@ -673,4 +680,13 @@ impl Data {
         v
     }
 
+}
+
+/// An event the pull's range does not cover. Its absence from the result
+/// means it was not fetched, not that the server dropped it.
+fn outside_window(e: &Event, window: Option<(NaiveDateTime, NaiveDateTime)>) -> bool {
+    match window {
+        Some((from, to)) => e.end < from || e.start > to,
+        None => false,
+    }
 }

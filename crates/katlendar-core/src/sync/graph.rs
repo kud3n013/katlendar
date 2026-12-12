@@ -280,7 +280,10 @@ impl Provider for Graph {
         let stamp = |d: NaiveDateTime| d.format("%Y-%m-%dT00:00:00Z").to_string();
         let (from, to) = (stamp(now - Duration::days(ics::PAST_DAYS + 1)), stamp(now + Duration::days(ics::AHEAD_DAYS + 1)));
         let url = format!("{}/me/calendars/{}/calendarView/delta?startDateTime={from}&endDateTime={to}", self.base, url_encode(&cal.id));
-        self.pull_from(&url, now.date(), true)
+        let mut delta = self.pull_from(&url, now.date(), true)?;
+        // the view is only a window; events outside it stay
+        delta.window = Some((now - Duration::days(ics::PAST_DAYS + 1), now + Duration::days(ics::AHEAD_DAYS + 1)));
+        Ok(delta)
     }
 
     fn save_native(&mut self, cal: &RemoteCalendar, e: &Event) -> Option<PushResult> {
