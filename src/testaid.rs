@@ -54,7 +54,9 @@ pub struct Aids {
     pub buffers: bool,
     /// `KATLENDAR_BLOCKS=dynamic`: blocks painted as gradients of their colours *(picture)*
     pub blocks_dynamic: bool,
-    /// `KATLENDAR_SHOW_MENU=<name>`: a right-click menu, shown in a window
+    /// `KATLENDAR_SHOW_MENU=<name>`: a menu, shown in a window: a block's
+    /// right-click menu (event, task), the task panel's options (options)
+    /// or the help button's (help)
     pub show_menu: Option<String>,
     /// `KATLENDAR_SHOW_SETTINGS=<page>`: the settings fill the window (general, appearance, active, lists, tags, colours, planner, frames, quick, calendars, maps, shortcuts, info)
     pub show_settings: Option<String>,
@@ -87,6 +89,8 @@ pub struct Aids {
     pub drag: Option<(String, egui::Pos2)>,
     /// `KATLENDAR_MORPH=<0..1>`: the task panel held that far between the rail and open *(picture)*
     pub morph: Option<f32>,
+    /// `KATLENDAR_GO_TO`: the small month of the header's date title open *(picture)*
+    pub go_to: bool,
     /// `KATLENDAR_UPDATE=<version>`: the notice that that version is out *(picture)*
     pub update: Option<String>,
     /// `KATLENDAR_GEO=<lat>,<lon>`: every sample place with a text is at that spot *(picture)*
@@ -100,6 +104,12 @@ pub struct Aids {
     /// `KATLENDAR_REPEAT=<field>`: that repeat field (crep, erep, rep)
     /// repeats every 2 weeks on Mo and We, 10 times
     pub repeat: Option<String>,
+    /// `KATLENDAR_OWN_COLOUR`: every colour palette drawn has its own-colour
+    /// picker unfolded *(picture)*
+    pub own_colour: bool,
+    /// `KATLENDAR_LABEL=#9f7fa7,Gym`: the first event that is no task's
+    /// carries a label of that colour and name, as from Google *(picture)*
+    pub label: Option<([u8; 3], String)>,
 }
 
 /// The aids, read once.
@@ -145,8 +155,14 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         quick: set("QUICK"),
         list_edit: set("LIST_EDIT"),
         new_list: on("NEW_LIST"),
+        go_to: on("GO_TO"),
         update: set("UPDATE"),
         repeat: set("REPEAT"),
+        own_colour: on("OWN_COLOUR"),
+        label: set("LABEL").and_then(|v| {
+            let (hex, name) = v.split_once(',').unwrap_or((&v, ""));
+            Some((crate::model::parse_hex(hex)?, name.trim().to_string()))
+        }),
         geo: set("GEO").and_then(|v| crate::model::parse_geo_uri(&format!("geo:{v}"))),
         pick: set("PICK"),
         maps_google: set("MAPS").is_some_and(|v| v.eq_ignore_ascii_case("google")),

@@ -8,22 +8,13 @@ impl App {
     pub(super) fn page_quick_add(&mut self, ui: &mut egui::Ui) {
         let (muted, accent) = (self.pal.muted, self.pal.accent);
         let hour12 = self.data.prefs.hour12;
-        heading(ui, tr("Quick add"));
+        page_top(
+            ui,
+            tr("Quick add"),
+            tr("How the new task bar (Ctrl+T) reads what you type. A time, as in \"call mum fri at 5pm\", puts the task straight on the calendar; \
+                a date alone makes it the due date. Put words in \"quotes\" to keep them in the title."),
+        );
         let searching = finding(ui);
-        if !searching {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(tr(
-                        "How the new task bar (Ctrl+T) reads what you type. A time, as in \"call mum fri at 5pm\", puts the task straight on the calendar; \
-                         a date alone makes it the due date. Put words in \"quotes\" to keep them in the title.",
-                    ))
-                    .size(theme::size::UI)
-                    .color(muted),
-                )
-                .wrap(),
-            );
-            ui.add_space(theme::space::INSET);
-        }
         let q = &mut self.data.prefs.quick;
         let presets: Vec<(QuickPreset, String)> = QuickPreset::ALL.iter().map(|p| (*p, p.label().to_string())).collect();
         row(ui, tr("Preset"), tr("Marks like those of the app you are used to. Changing a mark below makes them your own."), |ui| {
@@ -35,7 +26,7 @@ impl App {
         row(ui, tr("Numeric dates"), "", |ui| {
             combo(ui, "qd", &mut q.day_first, &[(true, tr("Day/Month (12/4 is 12 April)").into()), (false, tr("Month/Day (12/4 is December 4)").into())])
         });
-        gap(ui);
+        heading(ui, tr("Marks"));
         let mut toks = q.tokens();
         let before = toks.clone();
         for k in Kind::ALL {

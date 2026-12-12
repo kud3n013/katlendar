@@ -21,6 +21,7 @@ mod dialogs;
 mod repeat_ui;
 mod fonts;
 mod guide;
+mod feedback;
 mod views;
 
 /// Window class (Wayland app_id). A debug build gets its own, so the window manager can tell

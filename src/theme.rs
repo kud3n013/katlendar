@@ -8,6 +8,8 @@ use eframe::egui::{self, Color32, FontId};
 
 /// the app's own colour: selection, the current choice
 pub const ACCENT: Color32 = Color32::from_rgb(0x62, 0x5e, 0xfc);
+/// text on an [`ACCENT`] fill (4.6:1)
+pub const ON_ACCENT: Color32 = Color32::WHITE;
 /// deleting, removing, errors, overdue: a fill under white text, or text on
 /// a light surface (4.5:1 either way). On a dark surface text uses
 /// [`danger`] instead.
@@ -37,7 +39,8 @@ pub struct Palette {
     pub border: Color32,
     pub border_minor: Color32,
     pub text: Color32,
-    /// secondary text: 4.5:1 on `bg` and `rail`
+    /// secondary text and a field's placeholder: 4.5:1 on `bg`, `rail`
+    /// and `fill`
     pub muted: Color32,
     pub accent: Color32,
     /// menus, popups and windows that sit above the page
@@ -46,7 +49,8 @@ pub struct Palette {
     pub fill: Color32,
     /// the same, under the pointer
     pub fill_hover: Color32,
-    /// the edge of a checkbox or radio: 3:1 against `bg`
+    /// the edge of a checkbox, radio or field at rest: 3:1 against `bg`,
+    /// `rail` and `raised`, so the control can be found before it is focused
     pub control_edge: Color32,
     /// red text and icons
     pub danger: Color32,
@@ -66,12 +70,12 @@ impl Palette {
                 border: Color32::from_rgb(0x3a, 0x3a, 0x3a),
                 border_minor: Color32::from_rgb(0x30, 0x30, 0x30),
                 text: Color32::from_rgb(0xf4, 0xf4, 0xf5),
-                muted: Color32::from_rgb(0x96, 0x95, 0xa0),
+                muted: Color32::from_rgb(0x9a, 0x99, 0xa4),
                 accent: ACCENT,
                 raised: Color32::from_rgb(0x2a, 0x2a, 0x2a),
                 fill: Color32::from_rgb(0x30, 0x30, 0x34),
                 fill_hover: Color32::from_rgb(0x3a, 0x3a, 0x40),
-                control_edge: Color32::from_rgb(0x6e, 0x6e, 0x74),
+                control_edge: Color32::from_rgb(0x75, 0x75, 0x7b),
                 danger: danger(true),
                 today: Color32::from_rgb(0x2a, 0x2d, 0x35),
                 weekend: Color32::from_rgb(0x29, 0x29, 0x29),
@@ -86,12 +90,12 @@ impl Palette {
                 border: Color32::from_rgb(0xe1, 0xe0, 0xe0),
                 border_minor: Color32::from_rgb(0xec, 0xec, 0xec),
                 text: Color32::from_rgb(0x1f, 0x23, 0x28),
-                muted: Color32::from_rgb(0x6e, 0x71, 0x75),
+                muted: Color32::from_rgb(0x6a, 0x6d, 0x71),
                 accent: ACCENT,
                 raised: Color32::WHITE,
                 fill: Color32::from_rgb(0xf0, 0xf0, 0xf2),
                 fill_hover: Color32::from_rgb(0xe6, 0xe6, 0xea),
-                control_edge: Color32::from_rgb(0x8e, 0x91, 0x96),
+                control_edge: Color32::from_rgb(0x8a, 0x8d, 0x92),
                 danger: danger(false),
                 today: Color32::from_rgb(0xf3, 0xf7, 0xfe),
                 weekend: Color32::from_rgb(0xf9, 0xf9, 0xf9),
@@ -109,6 +113,43 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 
 pub fn rgb(c: [u8; 3]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
+}
+
+/// The contrast ratio between two colours (WCAG 2), 1 to 21.
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let lum = |c: Color32| {
+        let lin = |v: u8| {
+            let v = v as f32 / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+    };
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// How strongly an event's colour tints its fill on a dark theme.
+pub const DARK_TINT: f32 = 0.5;
+
+/// The second line of an event's text on a dark tinted fill: `text`, a
+/// little towards the fill.
+pub fn dark_sub(text: Color32, fill: Color32) -> Color32 {
+    mix(text, fill, 0.15)
+}
+
+/// An event's fill on a dark theme, for timed blocks and all-day chips
+/// alike: `c` mixed into `bg` at `strength` (at most [`DARK_TINT`] at rest),
+/// held back as far as needed for its time line ([`dark_sub`] of `text`) to
+/// keep 4.5:1, so `text` on it always does.
+pub fn dark_tint(bg: Color32, text: Color32, c: Color32, strength: f32) -> Color32 {
+    let mut t = strength.clamp(0.0, 1.0);
+    loop {
+        let fill = mix(bg, c, t);
+        if t <= 0.0 || contrast(dark_sub(text, fill), fill) >= 4.5 {
+            return fill;
+        }
+        t = (t - 0.02).max(0.0);
+    }
 }
 
 // ---- text ----
@@ -236,4 +277,29 @@ pub fn fill_gradient_squircle(p: &egui::Painter, rect: egui::Rect, radius: f32, 
         v.color = c.gamma_multiply(v.color.a() as f32 / 255.0);
     }
     p.add(egui::Shape::mesh(mesh));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dark_event_text_reads_on_every_colour() {
+        let pal = Palette::new(true);
+        let mut colours: Vec<Color32> = crate::model::EVENT_COLORS.iter().map(|c| rgb(c.0)).collect();
+        colours.extend([ACCENT, Color32::WHITE, Color32::from_rgb(0xfa, 0xd0, 0x00), Color32::BLACK]);
+        for c in colours {
+            for strength in [DARK_TINT, 0.6, 1.0] {
+                let fill = dark_tint(pal.bg, pal.text, c, strength);
+                assert!(contrast(pal.text, fill) >= 4.5, "{c:?} at {strength}");
+                assert!(contrast(dark_sub(pal.text, fill), fill) >= 4.5, "{c:?} at {strength}");
+            }
+        }
+    }
+
+    #[test]
+    fn contrast_matches_wcag() {
+        assert!((contrast(Color32::BLACK, Color32::WHITE) - 21.0).abs() < 0.01);
+        assert!((contrast(ACCENT, ON_ACCENT) - 4.6).abs() < 0.1);
+    }
 }

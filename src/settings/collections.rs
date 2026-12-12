@@ -29,7 +29,7 @@ impl App {
         self.collection_top(
             ui,
             tr("Active calendars"),
-            tr("Show or hide calendars, rename them, change their colour, add new ones or remove them."),
+            tr("Show or hide calendars, rename them, change their colour, add new ones or remove them"),
             |app, ui| {
                 // where a drawn block and a new event start
                 let mut default = app.data.default_calendar();
@@ -102,17 +102,30 @@ impl App {
                     let (r, resp) = row_lead(ui, Some(&mut c.visible), mix(side, text, 0.08));
                     ui.painter().circle_filled(r.center(), 9.0, rgb(c.color));
                     let resp = resp.on_hover_text(tr("Colour"));
-                    egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
+                    // the palette closes it; one's own colour unfolds a picker in it
+                    egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                         ui.set_min_width(200.0);
+                        ui.set_max_width(236.0);
+                        let own_key = ui.scope_id().with(("own-colour", cid));
                         ui.horizontal_wrapped(|ui| {
                             for (col, name) in EVENT_COLORS.iter() {
-                                let (cr, cresp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+                                let (cr, cresp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
                                 ui.painter().circle_filled(cr.center(), 8.0, rgb(*col));
+                                if c.color == *col {
+                                    ui.painter().circle_stroke(cr.center(), 10.0, Stroke::new(1.5, text));
+                                }
                                 if cresp.on_hover_text(*name).clicked() {
                                     c.color = *col;
+                                    crate::dialogs::close_own(ui.ctx(), own_key);
+                                    ui.close();
                                 }
                             }
+                            let own = Some(c.color).filter(|x| crate::dialogs::off_palette(*x));
+                            crate::dialogs::own_dot(ui, own_key, own, 22.0, 8.0, 10.0);
                         });
+                        if let Some(x) = crate::dialogs::own_picker(ui, own_key, c.color) {
+                            c.color = x;
+                        }
                     });
                     let w = (ui.available_width() - 8.0).clamp(60.0, 280.0);
                     ui.add(
@@ -149,7 +162,7 @@ impl App {
         self.collection_top(
             ui,
             tr("Task lists"),
-            tr("Rename your task lists, change their colour and icon, add new ones or remove them."),
+            tr("Rename your task lists, change their colour and icon, add new ones or remove them"),
             |app, ui| {
                 // where a task goes when no list is picked for it
                 let mut default = app.data.default_list();

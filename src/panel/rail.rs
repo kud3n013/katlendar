@@ -6,8 +6,7 @@ use super::*;
 impl App {
     /// The task panel folded to a strip: a button for each list with the
     /// panel's tools stacked under them. Hovering a list's button shows
-    /// the list beside the strip; hovering the menu button, the calendar's
-    /// navigation.
+    /// the list beside the strip.
     pub(super) fn ui_rail(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, right: bool, c: (Color32, Color32, Color32)) {
         let side = self.pal.side;
         let today = Local::now().date_naive();
@@ -50,9 +49,6 @@ impl App {
             let menu = icon_btn(ui, icons::MENU, 17.0, &self.tip(tr("Show the task panel"), Cmd::ToggleTasks), c);
             if menu.clicked() {
                 self.run(ctx, Cmd::ToggleTasks);
-            }
-            if self.drag_task.is_none() && ui.rect_contains_pointer(menu.rect) {
-                hot = Some((Shelf::Nav, menu.rect));
             }
             ui.add_space(theme::space::SNUG);
             let (r, _) = ui.allocate_exact_size(vec2(20.0, 1.0), Sense::hover());
@@ -107,18 +103,17 @@ impl App {
         } else {
             let tip = match glyph {
                 icons::SETTINGS => self.tip(tr("Settings"), Cmd::Prefs),
-                icons::BOOK_OPEN => tr("Guide: how everything in Katlendar works").to_string(),
-                icons::HELP => self.tip(tr("Shortcuts"), Cmd::Shortcuts),
+                icons::HELP => tr("Help: the guide and keyboard shortcuts").to_string(),
                 icons::TERMINAL => self.tip(tr("Command bar"), Cmd::CommandBar),
                 icons::SEARCH => self.tip(tr("Search"), Cmd::Search),
                 _ => tr("Plan my tasks: fit open tasks into free working time").to_string(),
             };
             let b = icon_btn(ui, glyph, size, &tip, c);
-            if b.clicked() {
+            if glyph == icons::HELP {
+                egui::Popup::menu(&b).show(|ui| self.help_menu(ui));
+            } else if b.clicked() {
                 match glyph {
                     icons::SETTINGS => self.open_settings(crate::settings::Page::General),
-                    icons::BOOK_OPEN => crate::platform::open_url(crate::guide::HOME),
-                    icons::HELP => self.open_settings(crate::settings::Page::Shortcuts),
                     icons::TERMINAL => self.run(ctx, Cmd::CommandBar),
                     icons::SEARCH => self.run(ctx, Cmd::Search),
                     _ => self.run(ctx, Cmd::Plan),
@@ -127,6 +122,25 @@ impl App {
             b.rect
         };
         self.morph.seen.push((Shelf::Tool(glyph), r.center()));
+    }
+
+    /// The help button's menu: the guide on the web, and the keyboard
+    /// shortcuts in the settings.
+    pub fn help_menu(&mut self, ui: &mut egui::Ui) {
+        let m = Menu::start(ui);
+        if m.item(ui, icons::BOOK_OPEN, tr("Guide"), false).on_hover_text(tr("How everything in Katlendar works, on katlendar.date")).clicked() {
+            crate::platform::open_url(crate::guide::HOME);
+            ui.close();
+        }
+        if m.item(ui, icons::KEYBOARD, &self.tip(tr("Keyboard shortcuts"), Cmd::Shortcuts), false).clicked() {
+            self.open_settings(crate::settings::Page::Shortcuts);
+            ui.close();
+        }
+        if m.item(ui, icons::INFO, tr("Send feedback"), false).on_hover_text(tr("Report a problem or suggest an improvement")).clicked() {
+            self.open_feedback();
+            ui.close();
+        }
+        m.end(ui);
     }
 
     /// The undo button, there while something can be taken back. It grows
@@ -200,7 +214,6 @@ impl App {
             Shelf::List(lid) => lid != 0 && !self.data.lists.iter().any(|l| l.id == lid),
             Shelf::Due(key) => !groups.iter().any(|g| g.0 == key),
             Shelf::Done => self.done_ids().is_empty(),
-            Shelf::Nav => false,
             Shelf::Tool(_) => true,
         };
         if gone {
@@ -208,12 +221,9 @@ impl App {
             return;
         }
         let (side, muted) = (self.pal.side, self.pal.muted);
-        let c = (side, muted, self.pal.text);
-        let nav = shelf == Shelf::Nav;
         let screen = ctx.content_rect();
         let x = if right { rail.left() - 4.0 } else { rail.right() + 4.0 };
-        // the navigation row lines up with the menu button
-        let y = if nav { top - 5.0 } else { (top - 10.0).max(screen.top() + 8.0) };
+        let y = (top - 10.0).max(screen.top() + 8.0);
         let max_h = (screen.bottom() - y - 12.0).max(160.0);
         let out = egui::Area::new(ids::flyer())
             .order(egui::Order::Foreground)
@@ -221,15 +231,8 @@ impl App {
             .fixed_pos(pos2(x, y))
             .constrain(true)
             .show(ctx, |ui| {
-                let margin = if nav { Margin::same(4) } else { Margin { left: 14, right: 12, top: 6, bottom: 4 } };
+                let margin = Margin { left: 14, right: 12, top: 6, bottom: 4 };
                 egui::Frame::popup(ui.style()).fill(side).inner_margin(margin).show(ui, |ui| {
-                    if nav {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 2.0;
-                            self.nav_row(ui, ctx, c, false);
-                        });
-                        return;
-                    }
                     ui.set_width(FLYER_W);
                     ui.spacing_mut().scroll = egui::style::ScrollStyle { bar_inner_margin: 9.0, ..egui::style::ScrollStyle::solid() };
                     egui::ScrollArea::vertical().id_salt("flyer").max_height(max_h).min_scrolled_height(max_h).show(ui, |ui| {
@@ -247,7 +250,7 @@ impl App {
                                 self.section(ui, ctx, "flydone", tr("Completed"), Some((icons::CHECK, muted)), muted, &items, None);
                                 self.collapsed.remove("flydone");
                             }
-                            Shelf::Nav | Shelf::Tool(_) => {}
+                            Shelf::Tool(_) => {}
                         }
                     });
                 });

@@ -121,16 +121,6 @@ fn href_in(n: Option<Node>) -> Option<String> {
     n.and_then(|n| child(n, "href")).map(text_of).filter(|h| !h.is_empty())
 }
 
-/// "#RRGGBB" or "#RRGGBBAA".
-fn parse_color(v: &str) -> Option<[u8; 3]> {
-    let v = v.trim().strip_prefix('#')?;
-    if v.len() < 6 || !v.is_ascii() {
-        return None;
-    }
-    let p = |i: usize| u8::from_str_radix(&v[i..i + 2], 16).ok();
-    Some([p(0)?, p(2)?, p(4)?])
-}
-
 impl CalDav {
     pub fn new(server: &str, username: &str, password: &str, home: Option<String>) -> CalDav {
         let server = server.trim();
@@ -304,7 +294,10 @@ impl CalDav {
         let r = self.ask("REPORT", &cal.id, Some("1"), &body)?;
         let (upserts, found) = Self::events_in(&r.url, &r.body, now)?;
         let state = format!("{}|{}", now.date().format("%Y-%m-%d"), token.unwrap_or_default());
-        Ok(Delta { upserts, tasks: found, full: true, state: Some(state), ctag, ..Default::default() })
+        // tasks are read whole; events only inside the window, so an event
+        // outside it must not be taken for deleted
+        let window = (!tasks).then(|| ics::sync_window(now));
+        Ok(Delta { upserts, tasks: found, full: true, state: Some(state), ctag, window, ..Default::default() })
     }
 
     /// What changed since the token was given.
@@ -351,6 +344,9 @@ impl CalDav {
             state: Some(format!("{since}|{new_token}")),
             ctag,
             name: None,
+            labels: None,
+            // a change outside the window is parsed away; that is not a deletion
+            window: Some(ics::sync_window(now)),
         })
     }
 }
@@ -387,11 +383,12 @@ impl Provider for CalDav {
             out.push(RemoteCalendar {
                 id: join(&r.url, &href),
                 name: prop(resp, "displayname").map(text_of).filter(|n| !n.is_empty()).unwrap_or(fallback),
-                color: prop(resp, "calendar-color").and_then(|c| parse_color(&text_of(c))),
+                color: prop(resp, "calendar-color").and_then(|c| crate::model::parse_hex(&text_of(c))),
                 ctag: prop(resp, "getctag").map(text_of).filter(|t| !t.is_empty()),
                 read_only,
                 events,
                 tasks,
+                labels_state: None,
             });
         }
         self.home = Some(home);
@@ -481,7 +478,7 @@ mod tests {
         assert_eq!(base64(b"user:pass"), "dXNlcjpwYXNz");
         assert_eq!(base64(b"a"), "YQ==");
         assert_eq!(base64(b"ab"), "YWI=");
-        assert_eq!(parse_color("#FF8000FF"), Some([255, 128, 0]));
+        assert_eq!(crate::model::parse_hex("#FF8000FF"), Some([255, 128, 0]));
         assert_eq!(CalDav::new(" example.org/dav ", "u", "p", None).server, "https://example.org/dav");
     }
 

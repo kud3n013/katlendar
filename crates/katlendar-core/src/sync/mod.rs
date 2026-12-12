@@ -63,6 +63,8 @@ pub struct RemoteCalendar {
     pub events: bool,
     /// it can hold tasks
     pub tasks: bool,
+    /// the sync token of its labels, where the service has them
+    pub labels_state: Option<String>,
 }
 
 /// What a pull brought back.
@@ -75,13 +77,33 @@ pub struct Delta {
     /// addresses that changed: their events not among `upserts` are gone
     pub changed: Vec<String>,
     pub deletes: Vec<RemoteKey>,
-    /// `upserts` is everything the calendar holds
+    /// `upserts` is everything the calendar holds inside `window`, or at all
+    /// when `window` is unset
     pub full: bool,
+    /// `upserts` only covers events that overlap this range. Events entirely
+    /// outside it are left as they are: the pull never looked there.
+    pub window: Option<(NaiveDateTime, NaiveDateTime)>,
     /// to hand back on the next pull
     pub state: Option<String>,
     pub ctag: Option<String>,
     /// the calendar's own name, when the server tells it
     pub name: Option<String>,
+    /// its event labels, where the service has them and could tell them
+    pub labels: Option<LabelDelta>,
+}
+
+/// A calendar's event labels as a pull found them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LabelDelta {
+    /// every label the calendar has
+    pub labels: Vec<crate::model::EventLabel>,
+    /// events whose label changed, by `model::label_key`: the label's id,
+    /// or None for none
+    pub events: Vec<(String, Option<String>)>,
+    /// `events` is every event that carries one
+    pub full: bool,
+    /// to hand back on the next pull
+    pub state: Option<String>,
 }
 
 /// One way of reaching calendars on a server. All calls block; they run on
@@ -136,7 +158,7 @@ impl Provider for IcsFeed {
     }
     fn pull(&mut self, _cal: &RemoteCalendar, _state: Option<&str>, now: NaiveDateTime) -> Result<Delta, SyncError> {
         let feed = crate::ics::fetch(&self.url, now).map_err(SyncError::Other)?;
-        Ok(Delta { upserts: feed.events, full: true, name: feed.name, ..Default::default() })
+        Ok(Delta { upserts: feed.events, full: true, name: feed.name, window: Some(crate::ics::sync_window(now)), ..Default::default() })
     }
 }
 
