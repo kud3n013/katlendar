@@ -136,6 +136,10 @@ impl App {
             self.open_settings(crate::settings::Page::Shortcuts);
             ui.close();
         }
+        if m.item(ui, icons::INFO, tr("Send feedback"), false).on_hover_text(tr("Report a problem or suggest an improvement")).clicked() {
+            self.open_feedback();
+            ui.close();
+        }
         m.end(ui);
     }
 
