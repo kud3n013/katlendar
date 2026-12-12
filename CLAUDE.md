@@ -57,6 +57,8 @@ The app links only to addresses on `katlendar.date`, served by the site repo (`k
 - `https://katlendar.date/help/google`, `https://katlendar.date/help/microsoft`: the sign-in setup guides of older copies; the site sends them to the guide
 - `https://katlendar.date/guide/`: the guide, opened by Guide in the help (?) button's menu beside the settings cog (`guide::HOME`)
 - `https://katlendar.date/guide/<page>/#<heading>`: a guide page at a heading, opened by each (i) (`guide::url`; the pages are in `guide::page`). A settings row's (i) opens the heading named like the row in English, so a page named there is never renamed and its headings keep their words. The site's build fails when one goes missing.
+- `https://katlendar.date/api/feedback`: where Send feedback in the help menu posts its report (`feedback::ENDPOINT`); the site's Worker mails it to the developer
+- `https://katlendar.date/issues/new`: the feedback window's Open GitHub issue, when a report could not be sent; the site sends it on to GitHub's new-issue form with its `title` and `body` (`feedback::GITHUB_ISSUES`)
 
 This repo's `site/` only sends visitors of the old GitHub Pages address on to katlendar.date; the website and the sign-in guide are edited in the site repo.
 

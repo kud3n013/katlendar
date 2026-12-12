@@ -34,6 +34,8 @@ pub enum SyncDone {
     ProtonDone { username: String, res: Result<sync::proton::SignIn, sync::SyncError> },
     /// GitHub was asked for a newer release
     Update { res: Result<Option<crate::update::Release>, String> },
+    /// the private feedback report was sent, or could not be sent
+    Feedback(Result<String, String>),
 }
 
 pub struct GoogleGrant {
