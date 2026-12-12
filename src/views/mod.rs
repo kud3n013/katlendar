@@ -85,7 +85,8 @@ struct FrameBox {
 /// Draws one calendar block. Plain events are filled with their colour and
 /// carry dark text (on a dark theme: a deeper tint under light text); task
 /// sessions are a wash with a coloured bar and a box to
-/// tick. `hover` is 0..1 and brightens the block. `fade` is how far it has
+/// tick. Both carry the same coloured edge, so the shape reads against the
+/// page. `hover` is 0..1 and brightens the block. `fade` is how far it has
 /// gone grey (finished or skipped) and how far see-through (skipped), each
 /// 0..1, so the change can fade in and out.
 fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover: f32, fade: Fade) {
@@ -133,10 +134,21 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
         Some(g) => theme::fill_gradient_squircle(p, r, theme::radius::BLOCK, g.map(fill_of)),
         None => fill_squircle(p, r, theme::radius::BLOCK, fill),
     }
-    if selected || is_task || it.grad.is_none() {
-        let edge = if selected { pal.text } else if is_task { mix(pal.bg, it.color, 0.75) } else { fill };
-        stroke_squircle(p, r.shrink(0.5), theme::radius::BLOCK, Stroke::new(if selected { 1.5 } else { 1.0 }, edge));
-    }
+    // the same edge weight as a task's, which is the colour at 75% on the page
+    // against a pale wash. An event's fill is already that strong, so that
+    // mix disappears against it: darken the colour toward black on a light
+    // theme, and use the colour itself on a dark theme, where it is brighter
+    // than the tint. Selection draws over it.
+    let edge = if selected {
+        pal.text
+    } else if is_task {
+        mix(pal.bg, it.color, 0.75)
+    } else if pal.dark {
+        it.color
+    } else {
+        mix(it.color, Color32::BLACK, 0.35)
+    };
+    stroke_squircle(p, r.shrink(0.5), theme::radius::BLOCK, Stroke::new(if selected { 1.5 } else { 1.0 }, edge));
     let mut x = r.left() + 6.0;
     let tall = r.height() >= 36.0;
     if is_task {
