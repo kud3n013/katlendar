@@ -480,8 +480,21 @@ fn expand(start: NaiveDateTime, rule: &str, until_wall: NaiveDateTime, until_is_
     out
 }
 
-/// Reads the text of a calendar feed.
+/// Reads the text of a calendar feed. Occurrences outside [`sync_window`]
+/// are left out: a full pull never asked for them.
 pub fn parse(text: &str, now: NaiveDateTime) -> Result<Feed, String> {
+    parse_in(text, now, false)
+}
+
+/// Like [`parse`], and also keeps a single event or a moved occurrence
+/// that sits outside the window. A repeating rule still expands only
+/// inside the window. A changed object is fetched whole, so dropping
+/// those would look like a deletion.
+pub fn parse_keeping_outliers(text: &str, now: NaiveDateTime) -> Result<Feed, String> {
+    parse_in(text, now, true)
+}
+
+fn parse_in(text: &str, now: NaiveDateTime, keep_outliers: bool) -> Result<Feed, String> {
     if !text.to_uppercase().contains("BEGIN:VCALENDAR") {
         let hint = if text.trim_start().starts_with('<') || text.trim_start().starts_with('{') {
             " It looks like a web page: use the calendar's sharing link (it usually ends in .ics)."
@@ -585,8 +598,12 @@ pub fn parse(text: &str, now: NaiveDateTime) -> Result<Feed, String> {
         };
         for (s, recurrence_id) in starts {
             let e = s + len;
+            // a repeating rule is expanded only inside the window; one
+            // event, or one moved occurrence, is kept wherever it sits
             if e < from || s > to {
-                continue;
+                if !(keep_outliers && r.rrule.is_none()) {
+                    continue;
+                }
             }
             events.push(FeedEvent {
                 title: title.clone(),
@@ -1110,6 +1127,21 @@ pub fn write_todo(raw: Option<&str>, uid: &str, f: &TaskFields, stamp: NaiveDate
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moved_event_past_the_window_is_kept_on_a_change() {
+        let now = NaiveDate::from_ymd_opt(2026, 11, 16).unwrap().and_hms_opt(12, 0, 0).unwrap();
+        let day = now + Duration::days(PAST_DAYS + AHEAD_DAYS + 30);
+        let text = format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:soon\r\nSUMMARY:Later\r\nDTSTART:{start}\r\nDTEND:{end}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+            start = day.format("%Y%m%dT100000Z"),
+            end = day.format("%Y%m%dT110000Z"),
+        );
+        assert!(parse(&text, now).unwrap().events.is_empty(), "a full pull does not read that far");
+        let kept = parse_keeping_outliers(&text, now).unwrap().events;
+        assert_eq!(kept.len(), 1);
+        assert_eq!((kept[0].uid.as_str(), kept[0].title.as_str()), ("soon", "Later"));
+    }
 
     /// Places as real servers send them: Google over CalDAV, iCloud from an
     /// iPhone, Nextcloud's web app and Thunderbird.

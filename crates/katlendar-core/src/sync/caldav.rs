@@ -258,7 +258,7 @@ impl CalDav {
     }
 
     /// The events inside an answer that carries calendar data.
-    fn events_in(base: &str, body: &str, now: NaiveDateTime) -> Result<(Vec<FeedEvent>, Vec<FeedTask>), SyncError> {
+    fn events_in(base: &str, body: &str, now: NaiveDateTime, keep_outliers: bool) -> Result<(Vec<FeedEvent>, Vec<FeedTask>), SyncError> {
         let doc = Document::parse(body).map_err(|_| Self::bad_answer())?;
         let mut out = vec![];
         let mut tasks = vec![];
@@ -266,7 +266,8 @@ impl CalDav {
             let (Some(href), Some(data)) = (child(resp, "href").map(text_of), prop(resp, "calendar-data")) else { continue };
             let etag = prop(resp, "getetag").map(text_of);
             let text: String = data.children().filter_map(|c| c.text()).collect();
-            let Ok(feed) = ics::parse(&text, now) else { continue };
+            let parsed = if keep_outliers { ics::parse_keeping_outliers(&text, now) } else { ics::parse(&text, now) };
+            let Ok(feed) = parsed else { continue };
             let href = join(base, &href);
             tasks.extend(ics::parse_todos(&text).into_iter().map(|mut t| {
                 t.href = Some(href.clone());
@@ -292,7 +293,7 @@ impl CalDav {
         let filter = if tasks { "<c:comp-filter name=\"VTODO\"/>".to_string() } else { format!("<c:comp-filter name=\"VEVENT\"><c:time-range start=\"{from}\" end=\"{to}\"/></c:comp-filter>") };
         let body = format!("<c:calendar-query {NS}><d:prop><d:getetag/><c:calendar-data/></d:prop><c:filter><c:comp-filter name=\"VCALENDAR\">{filter}</c:comp-filter></c:filter></c:calendar-query>");
         let r = self.ask("REPORT", &cal.id, Some("1"), &body)?;
-        let (upserts, found) = Self::events_in(&r.url, &r.body, now)?;
+        let (upserts, found) = Self::events_in(&r.url, &r.body, now, false)?;
         let state = format!("{}|{}", now.date().format("%Y-%m-%d"), token.unwrap_or_default());
         // tasks are read whole; events only inside the window, so an event
         // outside it must not be taken for deleted
@@ -330,7 +331,8 @@ impl CalDav {
             let hrefs: String = batch.iter().map(|h| format!("<d:href>{}</d:href>", xml_escape(h))).collect();
             let body = format!("<c:calendar-multiget {NS}><d:prop><d:getetag/><c:calendar-data/></d:prop>{hrefs}</c:calendar-multiget>");
             let m = self.ask("REPORT", &cal.id, Some("1"), &body)?;
-            let (events, found) = Self::events_in(&m.url, &m.body, now)?;
+            // the object is whole, so an event moved past the window stays
+            let (events, found) = Self::events_in(&m.url, &m.body, now, true)?;
             upserts.extend(events);
             tasks.extend(found);
         }

@@ -486,6 +486,32 @@ fn a_windowed_refresh_keeps_events_it_did_not_fetch() {
 }
 
 #[test]
+fn a_change_that_moves_an_event_past_the_window_updates_it() {
+    let mut d = empty();
+    let near = ymd(11, 16).and_hms_opt(10, 0, 0).unwrap();
+    d.events.push(Event {
+        id: 7,
+        title: "Soon".into(),
+        start: near,
+        end: near + Duration::hours(1),
+        calendar: 2,
+        remote: true,
+        uid: Some("soon".into()),
+        href: Some("/soon.ics".into()),
+        ..Default::default()
+    });
+    let window = crate::ics::sync_window(ymd(11, 16).and_hms_opt(12, 0, 0).unwrap());
+    let far = near + Duration::days(500);
+    let mut moved = feed_event("soon", None, "Later", 10);
+    moved.start = far;
+    moved.end = far + Duration::hours(1);
+    moved.href = Some("/soon.ics".into());
+    d.apply(2, crate::sync::Delta { upserts: vec![moved], changed: vec!["/soon.ics".into()], window: Some(window), ..Default::default() });
+    let e = d.event(7).expect("moved past the window stays");
+    assert_eq!((e.title.as_str(), e.start), ("Later", far));
+}
+
+#[test]
 fn a_task_block_takes_its_list_colour() {
     let mut d = Data::sample(ymd(11, 18));
     d.lists.push(TaskList { id: 9005, color: [1, 2, 3], ..Default::default() });
