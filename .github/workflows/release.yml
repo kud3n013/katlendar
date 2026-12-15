@@ -64,7 +64,7 @@ jobs:
 
       - name: Test
         if: matrix.kind == 'linux'
-        run: cargo test --release
+        run: cargo test --release -- --test-threads=1
 
       # ---- Linux: .tar.gz and .deb ----
       - name: Build (Linux)
