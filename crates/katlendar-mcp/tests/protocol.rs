@@ -103,7 +103,10 @@ fn stdio_protocol_lists_explicit_tools_and_exits_on_eof() {
             .contains("direct store"));
     }
 
-    let create_task = tools.iter().find(|tool| tool["name"] == "create_task").unwrap();
+    let create_task = tools
+        .iter()
+        .find(|tool| tool["name"] == "create_task")
+        .unwrap();
     let schema = &create_task["inputSchema"];
     assert!(schema["properties"]["earliest"]["type"]
         .as_array()

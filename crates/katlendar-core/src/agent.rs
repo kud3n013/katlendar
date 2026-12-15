@@ -167,7 +167,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn gui_response_is_used_without_opening_store() {
-        let server = ipc::Server::bind_with_timeout(Duration::from_secs(1)).unwrap();
+        let mut server = ipc::Server::bind_with_timeout(Duration::from_secs(1)).unwrap();
         let client = Client::with_timeout(Duration::from_secs(1));
         let thread = std::thread::spawn(move || client.ask(Query::Collections));
         let mut handled = false;

@@ -10,9 +10,9 @@ use interprocess::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    io::{self, BufRead, BufReader, Write},
+    io::{self, Read, Write},
     path::PathBuf,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -133,6 +133,9 @@ pub struct Server {
     listener: Listener,
     endpoint: PathBuf,
     timeout: Duration,
+    pending: Option<LocalSocketStream>,
+    pending_since: Option<Instant>,
+    input: Vec<u8>,
 }
 impl Server {
     pub fn bind() -> Result<Self, Error> {
@@ -148,6 +151,9 @@ impl Server {
         }
         let mut opts = ListenerOptions::new()
             .name(name()?)
+            // Accept must be nonblocking so the UI can poll this listener once
+            // per frame. Accepted streams are made nonblocking below as well;
+            // a client may connect before its first write reaches the socket.
             .nonblocking(ListenerNonblockingMode::Both)
             .reclaim_name(true)
             .try_overwrite(true)
@@ -161,29 +167,73 @@ impl Server {
             listener: opts.create_sync()?,
             endpoint,
             timeout,
+            pending: None,
+            pending_since: None,
+            input: Vec::new(),
         })
     }
-    pub fn poll<F>(&self, mut handler: F) -> Result<bool, Error>
+    pub fn poll<F>(&mut self, mut handler: F) -> Result<bool, Error>
     where
         F: FnMut(Request) -> Response,
     {
-        let mut stream = match self.listener.accept() {
-            Ok(s) => s,
+        if self.pending.is_none() {
+            let stream = match self.listener.accept() {
+                Ok(s) => s,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(false),
+                Err(e) => return Err(e.into()),
+            };
+            // Both listener and stream are nonblocking. Timeout setters are
+            // intentionally unused: interprocess 2.4.11 reports Unsupported
+            // for named-pipe timeouts on Windows.
+            stream.set_nonblocking(true)?;
+            self.pending = Some(stream);
+            self.pending_since = Some(Instant::now());
+            self.input.clear();
+        }
+
+        let expired = self
+            .pending_since
+            .is_some_and(|since| since.elapsed() >= self.timeout);
+        if expired {
+            self.pending = None;
+            self.pending_since = None;
+            self.input.clear();
+            return Ok(true);
+        }
+
+        let mut buf = [0u8; 8192];
+        let read = match self
+            .pending
+            .as_mut()
+            .expect("pending stream")
+            .read(&mut buf)
+        {
+            Ok(0) => {
+                self.pending = None;
+                self.pending_since = None;
+                self.input.clear();
+                return Ok(true);
+            }
+            Ok(n) => n,
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(false),
-            Err(e) => return Err(e.into()),
+            Err(_) => {
+                self.pending = None;
+                self.pending_since = None;
+                self.input.clear();
+                return Ok(true);
+            }
         };
-        stream.set_recv_timeout(Some(self.timeout))?;
-        stream.set_send_timeout(Some(self.timeout))?;
-        let mut line = String::new();
-        // Once a client has been accepted, failures belong to that client,
-        // not to the listener. In particular, a stalled or disconnected CLI
-        // must not permanently disable IPC in the GUI.
-        if BufReader::new(&mut stream).read_line(&mut line).is_err() {
+        self.input.extend_from_slice(&buf[..read]);
+        if self.input.len() > MAX_MESSAGE {
+            self.pending = None;
+            self.pending_since = None;
+            self.input.clear();
             return Ok(true);
         }
-        if line.len() > MAX_MESSAGE {
-            return Ok(true);
-        }
+        let Some(end) = self.input.iter().position(|&b| b == b'\n') else {
+            return Ok(false);
+        };
+        let line = String::from_utf8_lossy(&self.input[..=end]);
         if !line.trim().is_empty() {
             let response = match serde_json::from_str::<Request>(&line) {
                 Ok(r) => handler(r),
@@ -195,8 +245,15 @@ impl Server {
             out.push(b'\n');
             // The peer may have timed out after sending its request. Do not
             // tear down the shared listener just because this write failed.
-            let _ = stream.write_all(&out);
+            let _ = self
+                .pending
+                .as_mut()
+                .expect("pending stream")
+                .write_all(&out);
         }
+        self.pending = None;
+        self.pending_since = None;
+        self.input.clear();
         Ok(true)
     }
 }
@@ -229,13 +286,59 @@ pub fn request_with_timeout(request: &Request, timeout: Duration) -> Result<Resp
                 Error::Io(error)
             }
         })?;
-    stream.set_recv_timeout(Some(timeout))?;
-    stream.set_send_timeout(Some(timeout))?;
+    // Windows named pipes in interprocess 2.4.11 do not support the timeout
+    // setters. Nonblocking I/O with one explicit deadline works on both
+    // transports and prevents a dead peer from blocking forever.
+    stream.set_nonblocking(true)?;
     let mut out = serde_json::to_vec(request)?;
     out.push(b'\n');
-    stream.write_all(&out)?;
-    let mut line = String::new();
-    BufReader::new(&mut stream).read_line(&mut line)?;
+    let deadline = Instant::now() + timeout;
+    let mut written = 0;
+    while written < out.len() {
+        match stream.write(&out[written..]) {
+            Ok(0) => {
+                return Err(io::Error::new(io::ErrorKind::WriteZero, "IPC write closed").into())
+            }
+            Ok(n) => written += n,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Err(
+                        io::Error::new(io::ErrorKind::TimedOut, "IPC write timed out").into(),
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let mut input = Vec::new();
+    let mut buf = [0u8; 8192];
+    let line_end = loop {
+        match stream.read(&mut buf) {
+            Ok(0) => {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "IPC peer closed").into())
+            }
+            Ok(n) => {
+                input.extend_from_slice(&buf[..n]);
+                if input.len() > MAX_MESSAGE {
+                    return Err(Error::MessageTooLarge);
+                }
+                if let Some(end) = input.iter().position(|&b| b == b'\n') {
+                    break end;
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Err(
+                        io::Error::new(io::ErrorKind::TimedOut, "IPC read timed out").into(),
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    };
+    let line = String::from_utf8_lossy(&input[..=line_end]);
     if line.len() > MAX_MESSAGE {
         return Err(Error::MessageTooLarge);
     }
@@ -245,6 +348,10 @@ pub fn request_with_timeout(request: &Request, timeout: Duration) -> Result<Resp
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::sync::Mutex;
+
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
     #[test]
     fn request_json_is_tagged() {
         let s = serde_json::to_string(&Request::Ask {
@@ -255,8 +362,103 @@ mod tests {
     }
     #[cfg(unix)]
     #[test]
+    fn delayed_request_after_accept_is_not_dropped() {
+        let _lock = TEST_LOCK.lock().unwrap();
+        let mut server = Server::bind_with_timeout(Duration::from_millis(300)).unwrap();
+        let client = std::thread::spawn(|| {
+            let mut stream = ConnectOptions::new()
+                .name(name().unwrap())
+                .wait_mode(ConnectWaitMode::Timeout(Duration::from_millis(300)))
+                .connect_sync()
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(50));
+            stream
+                .write_all(
+                    &(serde_json::to_string(&Request::Ask {
+                        query: Query::Collections,
+                    })
+                    .unwrap()
+                        + "\n")
+                        .into_bytes(),
+                )
+                .unwrap();
+            let mut line = String::new();
+            BufReader::new(&mut stream).read_line(&mut line).unwrap();
+            line
+        });
+        let mut handled = false;
+        for _ in 0..100 {
+            server
+                .poll(|request| {
+                    handled = true;
+                    assert!(matches!(request, Request::Ask { .. }));
+                    Response::Error {
+                        message: "ok".into(),
+                    }
+                })
+                .unwrap();
+            if handled {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(handled);
+        assert_eq!(
+            client.join().unwrap(),
+            r#"{"response":"error","message":"ok"}
+"#
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stalled_client_expires_and_listener_accepts_next_client() {
+        let _lock = TEST_LOCK.lock().unwrap();
+        let timeout = Duration::from_millis(20);
+        let mut server = Server::bind_with_timeout(timeout).unwrap();
+        let stalled = ConnectOptions::new()
+            .name(name().unwrap())
+            .wait_mode(ConnectWaitMode::Timeout(timeout))
+            .connect_sync()
+            .unwrap();
+
+        assert!(!server.poll(|_| unreachable!()).unwrap());
+        std::thread::sleep(timeout + Duration::from_millis(5));
+        assert!(server.poll(|_| unreachable!()).unwrap());
+        drop(stalled);
+
+        let client = std::thread::spawn(|| {
+            request(&Request::Ask {
+                query: Query::Collections,
+            })
+        });
+        let mut handled = false;
+        for _ in 0..100 {
+            if server
+                .poll(|request| {
+                    handled = true;
+                    assert!(matches!(request, Request::Ask { .. }));
+                    Response::Error {
+                        message: "ok".into(),
+                    }
+                })
+                .unwrap()
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(handled);
+        assert!(
+            matches!(client.join().unwrap().unwrap(), Response::Error { message } if message == "ok")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn unix_round_trip() {
-        let server = Server::bind_with_timeout(Duration::from_secs(1)).unwrap();
+        let _lock = TEST_LOCK.lock().unwrap();
+        let mut server = Server::bind_with_timeout(Duration::from_secs(1)).unwrap();
         let t = std::thread::spawn(|| {
             request(&Request::Ask {
                 query: Query::Collections,
