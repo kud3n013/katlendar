@@ -54,10 +54,17 @@ struct Listed {
 /// The newest release that is newer than `current`, if there is one.
 /// Blocks on the network, so it runs on a background thread.
 pub fn newest(current: &str) -> Result<Option<Release>, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(20))).build().into();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(20)))
+        .build()
+        .into();
     let list = match fetch(&agent, FEED, current) {
         Ok(list) => list,
-        Err(_) => fetch(&agent, &format!("https://api.github.com/repos/{REPO}/releases?per_page=30"), current)?,
+        Err(_) => fetch(
+            &agent,
+            &format!("https://api.github.com/repos/{REPO}/releases?per_page=30"),
+            current,
+        )?,
     };
     Ok(pick(current, &list))
 }
@@ -70,7 +77,10 @@ fn fetch(agent: &ureq::Agent, url: &str, current: &str) -> Result<Vec<Listed>, S
         .header("User-Agent", &format!("katlendar/{}", current))
         .call()
         .map_err(|e| e.to_string())?;
-    let text = resp.body_mut().read_to_string().map_err(|e| e.to_string())?;
+    let text = resp
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| e.to_string())?;
     serde_json::from_str(&text).map_err(|e| e.to_string())
 }
 
@@ -90,7 +100,10 @@ fn pick(current: &str, list: &[Listed]) -> Option<Release> {
         .filter(|(v, r)| betas || (v.pre.is_empty() && !r.prerelease))
         .filter(|(v, _)| *v > cur)
         .max_by(|a, b| a.0.cmp(&b.0))
-        .map(|(v, r)| Release { version: v.to_string(), url: r.html_url.clone() })
+        .map(|(v, r)| Release {
+            version: v.to_string(),
+            url: r.html_url.clone(),
+        })
 }
 
 #[cfg(test)]
@@ -98,24 +111,50 @@ mod tests {
     use super::*;
 
     fn rel(tag: &str, prerelease: bool) -> Listed {
-        Listed { tag_name: tag.into(), html_url: format!("https://example.org/{tag}"), draft: false, prerelease }
+        Listed {
+            tag_name: tag.into(),
+            html_url: format!("https://example.org/{tag}"),
+            draft: false,
+            prerelease,
+        }
     }
 
     #[test]
     fn newest_higher_release_is_offered() {
-        let list = [rel("v0.1.0", false), rel("v0.3.0", false), rel("v0.2.0", false)];
-        assert_eq!(pick("0.1.0", &list).map(|r| r.version), Some("0.3.0".into()));
+        let list = [
+            rel("v0.1.0", false),
+            rel("v0.3.0", false),
+            rel("v0.2.0", false),
+        ];
+        assert_eq!(
+            pick("0.1.0", &list).map(|r| r.version),
+            Some("0.3.0".into())
+        );
         assert_eq!(pick("0.3.0", &list), None, "nothing newer");
     }
 
     #[test]
     fn betas_are_offered_only_to_beta_users() {
-        let list = [rel("v0.1.0-beta.1", true), rel("v0.1.0-beta.2", true), rel("v0.2.0-beta.1", true)];
-        assert_eq!(pick("0.1.0-beta.1", &list).map(|r| r.version), Some("0.2.0-beta.1".into()));
-        assert_eq!(pick("0.1.0", &list), None, "a stable user is not moved to a beta");
+        let list = [
+            rel("v0.1.0-beta.1", true),
+            rel("v0.1.0-beta.2", true),
+            rel("v0.2.0-beta.1", true),
+        ];
+        assert_eq!(
+            pick("0.1.0-beta.1", &list).map(|r| r.version),
+            Some("0.2.0-beta.1".into())
+        );
+        assert_eq!(
+            pick("0.1.0", &list),
+            None,
+            "a stable user is not moved to a beta"
+        );
         // the final release is newer than any of its betas
         let list = [rel("v0.1.0-beta.2", true), rel("v0.1.0", false)];
-        assert_eq!(pick("0.1.0-beta.1", &list).map(|r| r.url), Some("https://example.org/v0.1.0".into()));
+        assert_eq!(
+            pick("0.1.0-beta.1", &list).map(|r| r.url),
+            Some("https://example.org/v0.1.0".into())
+        );
     }
 
     #[test]
@@ -123,7 +162,10 @@ mod tests {
         let mut draft = rel("v9.0.0", false);
         draft.draft = true;
         let list = [draft, rel("nightly", true), rel("0.2.0", false)];
-        assert_eq!(pick("0.1.0", &list).map(|r| r.version), Some("0.2.0".into()));
+        assert_eq!(
+            pick("0.1.0", &list).map(|r| r.version),
+            Some("0.2.0".into())
+        );
     }
 
     #[test]
@@ -131,8 +173,14 @@ mod tests {
         // what katlendar.date/releases.json serves; GitHub's list has more fields
         let text = r#"[{"tag_name":"v0.2.0","html_url":"https://github.com/kud3n013/katlendar/releases/tag/v0.2.0","draft":false,"prerelease":false,"name":"x"}]"#;
         let list: Vec<Listed> = serde_json::from_str(text).unwrap();
-        assert_eq!(pick("0.1.0", &list).map(|r| r.version), Some("0.2.0".into()));
-        assert!(FEED.starts_with("https://katlendar.date/") && RELEASES_PAGE.starts_with("https://katlendar.date/"));
+        assert_eq!(
+            pick("0.1.0", &list).map(|r| r.version),
+            Some("0.2.0".into())
+        );
+        assert!(
+            FEED.starts_with("https://katlendar.date/")
+                && RELEASES_PAGE.starts_with("https://katlendar.date/")
+        );
     }
 
     #[test]
@@ -158,7 +206,11 @@ impl App {
         }
         self.update = Check::Running;
         self.update_at = Some(ctx.input(|i| i.time));
-        self.in_background(ctx, |send| send(SyncDone::Update { res: newest(current()) }));
+        self.in_background(ctx, |send| {
+            send(SyncDone::Update {
+                res: newest(current()),
+            })
+        });
     }
 
     /// On start and twice a day after, unless turned off or a picture is
@@ -190,7 +242,9 @@ impl App {
     /// A card in the bottom corner when a newer version is out, with a link
     /// to its downloads.
     pub fn update_notice(&mut self, ctx: &egui::Context) {
-        let Check::Found(r) = &self.update else { return };
+        let Check::Found(r) = &self.update else {
+            return;
+        };
         if self.update_hidden {
             return;
         }
@@ -209,16 +263,43 @@ impl App {
                     .inner_margin(Margin::symmetric(14, 10))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(icons::DOWNLOAD).size(theme::size::UI).color(accent));
+                            ui.label(
+                                RichText::new(icons::DOWNLOAD)
+                                    .size(theme::size::UI)
+                                    .color(accent),
+                            );
                             ui.vertical(|ui| {
-                                ui.label(RichText::new(trf("Katlendar {} is available", &[&r.version])).font(theme::bold(theme::size::BODY)));
-                                ui.label(RichText::new(trf("You have {}.", &[&current()])).size(theme::size::LABEL).color(muted));
+                                ui.label(
+                                    RichText::new(trf("Katlendar {} is available", &[&r.version]))
+                                        .font(theme::bold(theme::size::BODY)),
+                                );
+                                ui.label(
+                                    RichText::new(trf("You have {}.", &[&current()]))
+                                        .size(theme::size::LABEL)
+                                        .color(muted),
+                                );
                             });
                             ui.add_space(theme::space::SNUG);
-                            if ui.add(crate::controls::button(ui, crate::controls::Btn::Primary, tr("Download"))).on_hover_text(&r.url).clicked() {
+                            if ui
+                                .add(crate::controls::button(
+                                    ui,
+                                    crate::controls::Btn::Primary,
+                                    tr("Download"),
+                                ))
+                                .on_hover_text(&r.url)
+                                .clicked()
+                            {
                                 crate::platform::open_url(&r.url);
                             }
-                            if ui.add(crate::controls::button(ui, crate::controls::Btn::Ghost, icons::X)).on_hover_text(tr("Not now")).clicked() {
+                            if ui
+                                .add(crate::controls::button(
+                                    ui,
+                                    crate::controls::Btn::Ghost,
+                                    icons::X,
+                                ))
+                                .on_hover_text(tr("Not now"))
+                                .clicked()
+                            {
                                 close = true;
                             }
                         });
@@ -237,29 +318,45 @@ impl App {
             Check::NotYet => (tr("Not checked yet.").to_string(), None),
             Check::Running => (tr("Checking…").to_string(), None),
             Check::UpToDate => (tr("You have the newest version.").to_string(), None),
-            Check::Found(r) => (trf("Version {} is available.", &[&r.version]), Some(r.url.clone())),
+            Check::Found(r) => (
+                trf("Version {} is available.", &[&r.version]),
+                Some(r.url.clone()),
+            ),
             Check::Failed(e) => (trf("Could not check for updates ({}).", &[e]), None),
         };
         // a row like a settings row: what is known on the left, the buttons
         // right-aligned, the primary one rightmost
         let h = crate::controls::HEIGHT + theme::space::ITEM;
-        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), h), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            use crate::controls::{button, Btn};
-            if let Some(url) = link {
-                if ui.add(button(ui, Btn::Primary, tr("Download"))).clicked() {
-                    crate::platform::open_url(&url);
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), h),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                use crate::controls::{button, Btn};
+                if let Some(url) = link {
+                    if ui.add(button(ui, Btn::Primary, tr("Download"))).clicked() {
+                        crate::platform::open_url(&url);
+                    }
                 }
-            }
-            let running = self.update == Check::Running;
-            if ui.add_enabled(!running, button(ui, Btn::Secondary, tr("Check now"))).clicked() {
-                self.check_for_update(ui.ctx());
-            }
-            if ui.add(button(ui, Btn::Secondary, tr("All releases"))).clicked() {
-                crate::platform::open_url(RELEASES_PAGE);
-            }
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.add(egui::Label::new(RichText::new(text).size(theme::size::UI).color(muted)).truncate());
-            });
-        });
+                let running = self.update == Check::Running;
+                if ui
+                    .add_enabled(!running, button(ui, Btn::Secondary, tr("Check now")))
+                    .clicked()
+                {
+                    self.check_for_update(ui.ctx());
+                }
+                if ui
+                    .add(button(ui, Btn::Secondary, tr("All releases")))
+                    .clicked()
+                {
+                    crate::platform::open_url(RELEASES_PAGE);
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(
+                        egui::Label::new(RichText::new(text).size(theme::size::UI).color(muted))
+                            .truncate(),
+                    );
+                });
+            },
+        );
     }
 }

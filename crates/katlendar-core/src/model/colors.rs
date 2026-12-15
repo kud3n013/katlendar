@@ -2,8 +2,8 @@
 //! calendar, in the order the person put them, as one colour or as a
 //! gradient of them all.
 
-use crate::strings::{tr, trf};
 use super::*;
+use crate::strings::{tr, trf};
 use serde::{Deserialize, Serialize};
 
 /// Where a block's colour may come from.
@@ -15,7 +15,11 @@ pub enum ColorSource {
 }
 
 impl ColorSource {
-    pub const ALL: [ColorSource; 3] = [ColorSource::Lists, ColorSource::Tags, ColorSource::Calendars];
+    pub const ALL: [ColorSource; 3] = [
+        ColorSource::Lists,
+        ColorSource::Tags,
+        ColorSource::Calendars,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             ColorSource::Tags => tr("Tags"),
@@ -60,7 +64,10 @@ impl BlockColors {
         }
     }
     fn count(&self) -> usize {
-        [self.list, self.tag, self.cal].iter().filter(|c| c.is_some()).count()
+        [self.list, self.tag, self.cal]
+            .iter()
+            .filter(|c| c.is_some())
+            .count()
     }
     /// The four corners of the gradient: top left, top right, bottom left,
     /// bottom right. The list's colour runs along the top, the tag's comes
@@ -162,7 +169,10 @@ impl Prefs {
         }
         for s in ColorSource::ALL {
             if !out.iter().any(|o| o.source == s) {
-                out.push(SourcePref { source: s, on: true });
+                out.push(SourcePref {
+                    source: s,
+                    on: true,
+                });
             }
         }
         out
@@ -180,7 +190,10 @@ impl Prefs {
     }
     /// The colour of the first source in the priority list that has one.
     pub fn first_color(&self, c: &BlockColors) -> Option<[u8; 3]> {
-        self.color_order().iter().filter(|p| p.on).find_map(|p| c.get(p.source))
+        self.color_order()
+            .iter()
+            .filter(|p| p.on)
+            .find_map(|p| c.get(p.source))
     }
     /// How a block with these colours is painted: as the scheme says, with
     /// `fallback` when no source gives one.
@@ -196,11 +209,15 @@ impl Prefs {
 impl Data {
     /// A tag's colour: the one picked for it, else its own automatic one.
     pub fn tag_color(&self, name: &str) -> [u8; 3] {
-        self.tag_picked(name).unwrap_or_else(|| auto_tag_color(name))
+        self.tag_picked(name)
+            .unwrap_or_else(|| auto_tag_color(name))
     }
     /// The colour picked for a tag, if one was.
     pub fn tag_picked(&self, name: &str) -> Option<[u8; 3]> {
-        self.prefs.tag_colors.get(&name.trim().to_lowercase()).copied()
+        self.prefs
+            .tag_colors
+            .get(&name.trim().to_lowercase())
+            .copied()
     }
     /// Picks a tag's colour; None goes back to its automatic one.
     pub fn set_tag_color(&mut self, name: &str, color: Option<[u8; 3]>) {
@@ -216,7 +233,9 @@ impl Data {
     pub fn block_colors(&self, task: Option<&Task>, cal: u64) -> BlockColors {
         BlockColors {
             list: task.map(|t| self.color_of_list(t.list)),
-            tag: task.and_then(|t| t.tags.iter().find(|g| !g.trim().is_empty())).map(|g| self.tag_color(g)),
+            tag: task
+                .and_then(|t| t.tags.iter().find(|g| !g.trim().is_empty()))
+                .map(|g| self.tag_color(g)),
             cal: Some(self.calendar_color(cal)),
         }
     }
@@ -224,7 +243,9 @@ impl Data {
     /// The colour of the first source switched on in the priority list that
     /// has one, else the main colour.
     pub fn primary_color(&self, c: &BlockColors) -> [u8; 3] {
-        self.prefs.first_color(&self.prefs.colors_on(*c)).unwrap_or_else(|| self.main_color())
+        self.prefs
+            .first_color(&self.prefs.colors_on(*c))
+            .unwrap_or_else(|| self.main_color())
     }
 
     /// How a block is painted: a colour picked for it (or for its task)
@@ -232,14 +253,20 @@ impl Data {
     pub fn block_paint(&self, own: Option<[u8; 3]>, task: Option<&Task>, cal: u64) -> BlockPaint {
         match own.or_else(|| task.and_then(|t| t.color)) {
             Some(c) => BlockPaint::Solid(c),
-            None => self.prefs.paint_of(&self.block_colors(task, cal), self.main_color()),
+            None => self
+                .prefs
+                .paint_of(&self.block_colors(task, cal), self.main_color()),
         }
     }
 
     /// How an event's block is painted: a label it carries counts as a
     /// colour picked for it, after one picked here.
     pub fn event_paint(&self, e: &Event) -> BlockPaint {
-        self.block_paint(self.event_own_color(e), e.task_id.and_then(|t| self.task(t)), e.calendar)
+        self.block_paint(
+            self.event_own_color(e),
+            e.task_id.and_then(|t| self.task(t)),
+            e.calendar,
+        )
     }
 
     /// The colour picked for an event: here, else with the label it
@@ -252,9 +279,18 @@ impl Data {
     /// for it: its label's, else its calendar's.
     pub fn event_base_color(&self, e: &Event) -> ([u8; 3], String) {
         match self.event_label(e) {
-            Some(l) if l.name.is_empty() => (l.color, tr("Its label's colour, from its calendar's server").into()),
-            Some(l) => (l.color, trf("Its label, {}, from its calendar's server", &[&l.name])),
-            None => (self.calendar_color(e.calendar), tr("Calendar colour").into()),
+            Some(l) if l.name.is_empty() => (
+                l.color,
+                tr("Its label's colour, from its calendar's server").into(),
+            ),
+            Some(l) => (
+                l.color,
+                trf("Its label, {}, from its calendar's server", &[&l.name]),
+            ),
+            None => (
+                self.calendar_color(e.calendar),
+                tr("Calendar colour").into(),
+            ),
         }
     }
 
@@ -263,7 +299,11 @@ impl Data {
     pub fn event_label(&self, e: &Event) -> Option<&EventLabel> {
         let uid = e.uid.as_deref()?;
         let c = self.calendar(e.calendar).filter(|c| !c.labels.is_empty())?;
-        let id = e.recurrence_id.as_deref().and_then(|r| c.event_labels.get(&label_key(uid, Some(r)))).or_else(|| c.event_labels.get(uid))?;
+        let id = e
+            .recurrence_id
+            .as_deref()
+            .and_then(|r| c.event_labels.get(&label_key(uid, Some(r))))
+            .or_else(|| c.event_labels.get(uid))?;
         c.labels.iter().find(|l| &l.id == id)
     }
 }

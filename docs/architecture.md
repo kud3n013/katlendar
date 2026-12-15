@@ -10,9 +10,9 @@ when a stage of the migration below lands, or twice a year.
 Katlendar keeps one person's events, tasks, task lists, calendars, frames
 and settings in two JSON files. It shows them in an egui window, plans tasks
 into free time, and syncs with Google, Microsoft 365, CalDAV, Proton and
-Todoist on background threads. Next on the roadmap are a `katlendar`
-command line and an MCP server. Both must do what the window does, on the
-same data, without egui.
+Todoist on background threads. The workspace also provides a `katlendar`
+command line and a `katlendar-mcp` stdio server. Both use the same egui-free
+core and local data, without depending on egui.
 
 ## Where the code stood (0.1.0-beta.3)
 
@@ -138,8 +138,10 @@ crates/
       worker.rs         named background threads
 ```
 
-Later, beside it: `crates/katlendar-cli` (the `katlendar` command line, with
-an `mcp` subcommand for the MCP server, or a crate of its own if it grows).
+The workspace also contains `crates/katlendar-cli` for the `katlendar` command
+line and `crates/katlendar-mcp` for the `katlendar-mcp` stdio MCP server.
+They share `katlendar-core`; the MCP setup workflow and client config paths
+are documented in [docs/mcp.md](mcp.md).
 
 The app reaches the core through `use katlendar_core::...`; `src/main.rs`
 re-exports the core's modules, so `crate::model::Task` still works in app

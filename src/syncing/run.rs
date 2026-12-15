@@ -55,15 +55,26 @@ impl App {
     /// Brings the tasks kept in a synced calendar in as a task list, or
     /// takes that list away again. The server keeps its tasks either way.
     pub fn set_calendar_tasks(&mut self, ctx: &egui::Context, cal: u64, on: bool) {
-        let Some(c) = self.data.calendar(cal).cloned() else { return };
-        let (Some(account), Some(remote_id)) = (c.account, c.remote_id.clone()) else { return };
+        let Some(c) = self.data.calendar(cal).cloned() else {
+            return;
+        };
+        let (Some(account), Some(remote_id)) = (c.account, c.remote_id.clone()) else {
+            return;
+        };
         if on && !self.data.calendar_tasks_on(cal) {
-            self.data.add_synced_list(account, remote_id, &c.name, Some(c.color), c.read_only);
+            self.data
+                .add_synced_list(account, remote_id, &c.name, Some(c.color), c.read_only);
             self.reshadow();
             self.commit();
             self.pull_account(ctx, account);
         } else if !on {
-            let lists: Vec<u64> = self.data.lists.iter().filter(|l| l.account == Some(account) && l.remote_id.as_ref() == Some(&remote_id)).map(|l| l.id).collect();
+            let lists: Vec<u64> = self
+                .data
+                .lists
+                .iter()
+                .filter(|l| l.account == Some(account) && l.remote_id.as_ref() == Some(&remote_id))
+                .map(|l| l.id)
+                .collect();
             for l in lists {
                 self.data.remove_synced_list(l);
             }

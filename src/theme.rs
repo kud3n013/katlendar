@@ -19,7 +19,11 @@ const DANGER_ON_DARK: Color32 = Color32::from_rgb(0xeb, 0x62, 0x62);
 
 /// Red for text and icons that read 4.5:1 on this theme's surfaces.
 pub fn danger(dark: bool) -> Color32 {
-    if dark { DANGER_ON_DARK } else { DANGER }
+    if dark {
+        DANGER_ON_DARK
+    } else {
+        DANGER
+    }
 }
 /// connected, working
 pub const SUCCESS: Color32 = Color32::from_rgb(0x4c, 0xc3, 0x7a);
@@ -120,7 +124,11 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
     let lum = |c: Color32| {
         let lin = |v: u8| {
             let v = v as f32 / 255.0;
-            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
         };
         0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
     };
@@ -225,7 +233,12 @@ pub mod stroke {
 pub fn squircle_points(rect: egui::Rect, radius: f32) -> Vec<egui::Pos2> {
     let r = radius.min(rect.width() / 2.0).min(rect.height() / 2.0);
     if r <= 0.5 {
-        return vec![rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom()];
+        return vec![
+            rect.left_top(),
+            rect.right_top(),
+            rect.right_bottom(),
+            rect.left_bottom(),
+        ];
     }
     const STEPS: usize = 10;
     // |x|^4 + |y|^4 = r^4, so the offsets are cos(t)^0.5 and sin(t)^0.5
@@ -255,24 +268,45 @@ pub fn squircle_points(rect: egui::Rect, radius: f32) -> Vec<egui::Pos2> {
 }
 
 pub fn fill_squircle(p: &egui::Painter, rect: egui::Rect, radius: f32, fill: Color32) {
-    p.add(egui::Shape::convex_polygon(squircle_points(rect, radius), fill, egui::Stroke::NONE));
+    p.add(egui::Shape::convex_polygon(
+        squircle_points(rect, radius),
+        fill,
+        egui::Stroke::NONE,
+    ));
 }
 
 pub fn stroke_squircle(p: &egui::Painter, rect: egui::Rect, radius: f32, stroke: egui::Stroke) {
-    p.add(egui::Shape::closed_line(squircle_points(rect, radius), stroke));
+    p.add(egui::Shape::closed_line(
+        squircle_points(rect, radius),
+        stroke,
+    ));
 }
 
 /// A squircle filled with a gradient between four corner colours: top left,
 /// top right, bottom left, bottom right. Its edge is smoothed like a plain
 /// fill's.
-pub fn fill_gradient_squircle(p: &egui::Painter, rect: egui::Rect, radius: f32, corners: [Color32; 4]) {
-    let shape = egui::epaint::PathShape::convex_polygon(squircle_points(rect, radius), Color32::WHITE, egui::Stroke::NONE);
+pub fn fill_gradient_squircle(
+    p: &egui::Painter,
+    rect: egui::Rect,
+    radius: f32,
+    corners: [Color32; 4],
+) {
+    let shape = egui::epaint::PathShape::convex_polygon(
+        squircle_points(rect, radius),
+        Color32::WHITE,
+        egui::Stroke::NONE,
+    );
     let mut mesh = egui::epaint::Mesh::default();
-    egui::epaint::Tessellator::new(p.pixels_per_point(), Default::default(), [1, 1], vec![]).tessellate_path(&shape, &mut mesh);
+    egui::epaint::Tessellator::new(p.pixels_per_point(), Default::default(), [1, 1], vec![])
+        .tessellate_path(&shape, &mut mesh);
     for v in &mut mesh.vertices {
         let u = ((v.pos.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
         let t = ((v.pos.y - rect.top()) / rect.height().max(1.0)).clamp(0.0, 1.0);
-        let c = mix(mix(corners[0], corners[1], u), mix(corners[2], corners[3], u), t);
+        let c = mix(
+            mix(corners[0], corners[1], u),
+            mix(corners[2], corners[3], u),
+            t,
+        );
         // white times coverage: keep the coverage
         v.color = c.gamma_multiply(v.color.a() as f32 / 255.0);
     }
@@ -286,13 +320,24 @@ mod tests {
     #[test]
     fn dark_event_text_reads_on_every_colour() {
         let pal = Palette::new(true);
-        let mut colours: Vec<Color32> = crate::model::EVENT_COLORS.iter().map(|c| rgb(c.0)).collect();
-        colours.extend([ACCENT, Color32::WHITE, Color32::from_rgb(0xfa, 0xd0, 0x00), Color32::BLACK]);
+        let mut colours: Vec<Color32> = crate::model::EVENT_COLORS
+            .iter()
+            .map(|c| rgb(c.0))
+            .collect();
+        colours.extend([
+            ACCENT,
+            Color32::WHITE,
+            Color32::from_rgb(0xfa, 0xd0, 0x00),
+            Color32::BLACK,
+        ]);
         for c in colours {
             for strength in [DARK_TINT, 0.6, 1.0] {
                 let fill = dark_tint(pal.bg, pal.text, c, strength);
                 assert!(contrast(pal.text, fill) >= 4.5, "{c:?} at {strength}");
-                assert!(contrast(dark_sub(pal.text, fill), fill) >= 4.5, "{c:?} at {strength}");
+                assert!(
+                    contrast(dark_sub(pal.text, fill), fill) >= 4.5,
+                    "{c:?} at {strength}"
+                );
             }
         }
     }

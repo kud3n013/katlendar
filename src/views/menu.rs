@@ -16,14 +16,34 @@ impl App {
         let mut m = Menu::start(ui);
         if self.data.locked(&ev).is_some() {
             // a subscribed event can only be copied
-            let cal = self.data.calendar(ev.calendar).map(|c| c.name.clone()).unwrap_or_default();
+            let cal = self
+                .data
+                .calendar(ev.calendar)
+                .map(|c| c.name.clone())
+                .unwrap_or_default();
             m.heading(ui, &trf("From {} (read-only)", &[&cal]));
-            if m.item_keys(ui, icons::COPY, tr("Copy event"), &self.menu_keys(Cmd::Copy), false).clicked() {
+            if m.item_keys(
+                ui,
+                icons::COPY,
+                tr("Copy event"),
+                &self.menu_keys(Cmd::Copy),
+                false,
+            )
+            .clicked()
+            {
                 self.selected = Some(id);
                 self.run(&ctx, Cmd::Copy);
                 ui.close();
             }
-            if m.item_keys(ui, icons::PEN, tr("Side notes"), &self.menu_keys(Cmd::Edit), false).clicked() {
+            if m.item_keys(
+                ui,
+                icons::PEN,
+                tr("Side notes"),
+                &self.menu_keys(Cmd::Edit),
+                false,
+            )
+            .clicked()
+            {
                 self.edit_event_at(id, None);
                 ui.close();
             }
@@ -46,19 +66,42 @@ impl App {
                 if row == 0 {
                     let (r, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
                     let c = if resp.hovered() { self.pal.text } else { muted };
-                    ui.painter().circle_stroke(r.center(), 8.5, Stroke::new(theme::stroke::FOCUS, c));
-                    ui.painter().line_segment([r.center() + vec2(-6.0, -6.0), r.center() + vec2(6.0, 6.0)], Stroke::new(theme::stroke::FOCUS, c));
-                    if resp.on_hover_text(self.data.event_base_color(&ev).1).clicked() {
+                    ui.painter().circle_stroke(
+                        r.center(),
+                        8.5,
+                        Stroke::new(theme::stroke::FOCUS, c),
+                    );
+                    ui.painter().line_segment(
+                        [r.center() + vec2(-6.0, -6.0), r.center() + vec2(6.0, 6.0)],
+                        Stroke::new(theme::stroke::FOCUS, c),
+                    );
+                    if resp
+                        .on_hover_text(self.data.event_base_color(&ev).1)
+                        .clicked()
+                    {
                         pick = Some(None);
                     }
                 }
-                let (from, to) = if row == 0 { (0, 6) } else { (6, EVENT_COLORS.len()) };
+                let (from, to) = if row == 0 {
+                    (0, 6)
+                } else {
+                    (6, EVENT_COLORS.len())
+                };
                 for (i, (col, name)) in EVENT_COLORS.iter().enumerate().take(to).skip(from) {
                     let (r, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
-                    let grow = ctx.animate_bool_with_time(ids::colour_dot(i), resp.hovered(), motion::HOVER.secs());
-                    ui.painter().circle_filled(r.center(), 9.0 + 2.0 * grow, rgb(*col));
+                    let grow = ctx.animate_bool_with_time(
+                        ids::colour_dot(i),
+                        resp.hovered(),
+                        motion::HOVER.secs(),
+                    );
+                    ui.painter()
+                        .circle_filled(r.center(), 9.0 + 2.0 * grow, rgb(*col));
                     if ev.color == Some(*col) {
-                        ui.painter().circle_stroke(r.center(), 12.0, Stroke::new(1.5, self.pal.text));
+                        ui.painter().circle_stroke(
+                            r.center(),
+                            12.0,
+                            Stroke::new(1.5, self.pal.text),
+                        );
                     }
                     if resp.on_hover_text(*name).clicked() {
                         pick = Some(Some(*col));
@@ -81,7 +124,8 @@ impl App {
         let picked = ui
             .horizontal(|ui| {
                 ui.add_space(theme::space::ITEM);
-                ui.vertical(|ui| crate::dialogs::own_picker(ui, own_key, start)).inner
+                ui.vertical(|ui| crate::dialogs::own_picker(ui, own_key, start))
+                    .inner
             })
             .inner;
         // a drag in the picker is one undo step, saved once let go
@@ -95,17 +139,35 @@ impl App {
                 e.color = Some(c);
             }
         }
-        if ui.data(|d| d.get_temp::<bool>(busy)).unwrap_or(false) && !ui.input(|i| i.pointer.any_down()) {
+        if ui.data(|d| d.get_temp::<bool>(busy)).unwrap_or(false)
+            && !ui.input(|i| i.pointer.any_down())
+        {
             ui.data_mut(|d| d.remove::<bool>(busy));
             self.commit();
         }
         m.line(ui);
-        if m.item_keys(ui, icons::PEN, tr("Edit"), &self.menu_keys(Cmd::Edit), false).clicked() {
+        if m.item_keys(
+            ui,
+            icons::PEN,
+            tr("Edit"),
+            &self.menu_keys(Cmd::Edit),
+            false,
+        )
+        .clicked()
+        {
             self.edit_event_at(id, None);
             ui.close();
         }
         if let Some(tid) = ev.task_id {
-            if m.item_keys(ui, icons::COPY, tr("Copy task session"), &self.menu_keys(Cmd::Copy), false).clicked() {
+            if m.item_keys(
+                ui,
+                icons::COPY,
+                tr("Copy task session"),
+                &self.menu_keys(Cmd::Copy),
+                false,
+            )
+            .clicked()
+            {
                 self.selected = Some(id);
                 self.run(&ctx, Cmd::Copy);
                 ui.close();
@@ -114,20 +176,53 @@ impl App {
             m.heading(ui, tr("Planner"));
             m.sub(ui, icons::REFRESH, tr("Replan session"), |ui| {
                 let mut s = Menu::start(ui);
-                if s.item_keys(ui, icons::CALENDAR_DAYS, tr("Reschedule this session"), &self.menu_keys(Cmd::Reschedule), false).clicked() {
+                if s.item_keys(
+                    ui,
+                    icons::CALENDAR_DAYS,
+                    tr("Reschedule this session"),
+                    &self.menu_keys(Cmd::Reschedule),
+                    false,
+                )
+                .clicked()
+                {
                     self.reschedule_session(&ctx, id);
                     ui.close();
                 }
-                if s.item_keys(ui, icons::CHECK, tr("Complete & schedule more time"), &self.menu_keys(Cmd::FollowUp), false).clicked() {
+                if s.item_keys(
+                    ui,
+                    icons::CHECK,
+                    tr("Complete & schedule more time"),
+                    &self.menu_keys(Cmd::FollowUp),
+                    false,
+                )
+                .clicked()
+                {
                     self.follow_up(&ctx, id);
                     ui.close();
                 }
-                if s.row(ui, self.split_time(id).is_some(), icons::SHUFFLE, tr("Split & reschedule remaining time"), &self.menu_keys(Cmd::Split), false).clicked() {
+                if s.row(
+                    ui,
+                    self.split_time(id).is_some(),
+                    icons::SHUFFLE,
+                    tr("Split & reschedule remaining time"),
+                    &self.menu_keys(Cmd::Split),
+                    false,
+                )
+                .clicked()
+                {
                     self.split_session(&ctx, id);
                     ui.close();
                 }
                 s.line(ui);
-                if s.item_keys(ui, icons::X, tr("Unschedule session"), &self.menu_keys(Cmd::Delete), true).clicked() {
+                if s.item_keys(
+                    ui,
+                    icons::X,
+                    tr("Unschedule session"),
+                    &self.menu_keys(Cmd::Delete),
+                    true,
+                )
+                .clicked()
+                {
                     self.delete_event(&ctx, id);
                     ui.close();
                 }
@@ -138,8 +233,17 @@ impl App {
             // stretch the menu to its widest
             ui.horizontal(|ui| {
                 ui.add_space(theme::space::INSET);
-                ui.label(RichText::new(format!("{}   {}", icons::SHUFFLE, tr("Flexible task"))).size(theme::size::UI));
-                crate::guide::info_sized(ui, tr("The planner may move flexible tasks to make room for more important ones."), crate::guide::page::PLANNER, "Flexible tasks", theme::size::SMALL);
+                ui.label(
+                    RichText::new(format!("{}   {}", icons::SHUFFLE, tr("Flexible task")))
+                        .size(theme::size::UI),
+                );
+                crate::guide::info_sized(
+                    ui,
+                    tr("The planner may move flexible tasks to make room for more important ones."),
+                    crate::guide::page::PLANNER,
+                    "Flexible tasks",
+                    theme::size::SMALL,
+                );
                 ui.add_space(theme::space::SNUG);
                 if ui.checkbox(&mut flexible, "").changed() {
                     self.snapshot();
@@ -150,16 +254,34 @@ impl App {
                 }
             });
             m.line(ui);
-            if m.item_keys(ui, icons::X, tr("Unschedule session"), &self.menu_keys(Cmd::Delete), true).clicked() {
+            if m.item_keys(
+                ui,
+                icons::X,
+                tr("Unschedule session"),
+                &self.menu_keys(Cmd::Delete),
+                true,
+            )
+            .clicked()
+            {
                 self.delete_event(&ctx, id);
                 ui.close();
             }
-            if m.item(ui, icons::TRASH, tr("Unschedule and delete task"), true).clicked() {
+            if m.item(ui, icons::TRASH, tr("Unschedule and delete task"), true)
+                .clicked()
+            {
                 self.delete_task(&ctx, tid);
                 ui.close();
             }
         } else {
-            if m.item_keys(ui, icons::COPY, tr("Copy event"), &self.menu_keys(Cmd::Copy), false).clicked() {
+            if m.item_keys(
+                ui,
+                icons::COPY,
+                tr("Copy event"),
+                &self.menu_keys(Cmd::Copy),
+                false,
+            )
+            .clicked()
+            {
                 self.selected = Some(id);
                 self.run(&ctx, Cmd::Copy);
                 ui.close();
@@ -169,18 +291,28 @@ impl App {
             // of a repeat, the key asks which events to delete, so it is
             // not this row's
             let series = self.data.series_others(id) > 0;
-            let del = if series { String::new() } else { self.menu_keys(Cmd::Delete) };
-            if m.item_keys(ui, icons::TRASH, tr("Delete event"), &del, true).clicked() {
+            let del = if series {
+                String::new()
+            } else {
+                self.menu_keys(Cmd::Delete)
+            };
+            if m.item_keys(ui, icons::TRASH, tr("Delete event"), &del, true)
+                .clicked()
+            {
                 self.delete_event(&ctx, id);
                 ui.close();
             }
             // one of a repeat's events: the rest of them may go too
             if series {
-                if m.item(ui, icons::TRASH, tr("Delete this and following"), true).clicked() {
+                if m.item(ui, icons::TRASH, tr("Delete this and following"), true)
+                    .clicked()
+                {
                     self.delete_from_series(&ctx, id, SeriesScope::Following);
                     ui.close();
                 }
-                if m.item(ui, icons::TRASH, tr("Delete all events"), true).clicked() {
+                if m.item(ui, icons::TRASH, tr("Delete all events"), true)
+                    .clicked()
+                {
                     self.delete_from_series(&ctx, id, SeriesScope::All);
                     ui.close();
                 }
@@ -191,7 +323,11 @@ impl App {
 
     /// Skip or Unskip in a block's menu.
     fn skip_item(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, m: &mut Menu, ev: &Event) {
-        let (icon, text) = if ev.skipped { (icons::UNDO, tr("Unskip event")) } else { (icons::BAN, tr("Skip event")) };
+        let (icon, text) = if ev.skipped {
+            (icons::UNDO, tr("Unskip event"))
+        } else {
+            (icons::BAN, tr("Skip event"))
+        };
         if m.item(ui, icon, text, false).clicked() {
             self.toggle_skip(ctx, ev.id);
             ui.close();
@@ -216,11 +352,17 @@ pub fn block_context_menu(resp: &egui::Response, add: impl FnOnce(&mut egui::Ui)
 }
 
 /// A right-click menu that closes as `close` says.
-pub fn menu_on(resp: &egui::Response, close: egui::PopupCloseBehavior, add: impl FnOnce(&mut egui::Ui)) {
+pub fn menu_on(
+    resp: &egui::Response,
+    close: egui::PopupCloseBehavior,
+    add: impl FnOnce(&mut egui::Ui),
+) {
     let ctx = &resp.ctx;
     let id = egui::Popup::default_response_id(resp);
     let again = id.with("again");
-    let reopen = ctx.data_mut(|d| d.remove_temp::<bool>(again)).unwrap_or(false);
+    let reopen = ctx
+        .data_mut(|d| d.remove_temp::<bool>(again))
+        .unwrap_or(false);
     if resp.secondary_clicked() && egui::Popup::is_id_open(ctx, id) {
         ctx.data_mut(|d| d.insert_temp(again, true));
         ctx.request_repaint();
@@ -256,7 +398,10 @@ impl Menu {
         ui.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
         ui.add_space(theme::space::HAIR);
         let width = ui.ctx().data(|d| d.get_temp(width_id(ui))).unwrap_or(0.0);
-        Menu { seps: vec![], width }
+        Menu {
+            seps: vec![],
+            width,
+        }
     }
 
     /// A row: an icon, then its words. A red one removes something.
@@ -266,24 +411,49 @@ impl Menu {
 
     /// A row with the keys that do the same at its far end, in grey (see
     /// `App::menu_keys`); no keys, no text.
-    pub fn item_keys(&self, ui: &mut egui::Ui, icon: &str, label: &str, keys: &str, red: bool) -> egui::Response {
+    pub fn item_keys(
+        &self,
+        ui: &mut egui::Ui,
+        icon: &str,
+        label: &str,
+        keys: &str,
+        red: bool,
+    ) -> egui::Response {
         self.row(ui, true, icon, label, keys, red)
     }
 
     /// A row that can be greyed out.
-    pub fn item_if(&self, ui: &mut egui::Ui, enabled: bool, icon: &str, label: &str, red: bool) -> egui::Response {
+    pub fn item_if(
+        &self,
+        ui: &mut egui::Ui,
+        enabled: bool,
+        icon: &str,
+        label: &str,
+        red: bool,
+    ) -> egui::Response {
         self.row(ui, enabled, icon, label, "", red)
     }
 
     /// Every row is made here: the icon and words at the left and, when
     /// given, the keys right-aligned in `muted`, at least a gap apart.
-    pub fn row(&self, ui: &mut egui::Ui, enabled: bool, icon: &str, label: &str, keys: &str, red: bool) -> egui::Response {
+    pub fn row(
+        &self,
+        ui: &mut egui::Ui,
+        enabled: bool,
+        icon: &str,
+        label: &str,
+        keys: &str,
+        red: bool,
+    ) -> egui::Response {
         let w = words(icon, label, red, ui.visuals().dark_mode);
         let mut b = egui::Button::new(w);
         if !keys.is_empty() {
             use egui::AtomExt as _;
             let muted = ui.visuals().weak_text_color();
-            b = b.right_text((egui::Atom::grow().atom_size(vec2(theme::space::GROUP, 0.0)), RichText::new(keys).size(theme::size::LABEL).color(muted)));
+            b = b.right_text((
+                egui::Atom::grow().atom_size(vec2(theme::space::GROUP, 0.0)),
+                RichText::new(keys).size(theme::size::LABEL).color(muted),
+            ));
         }
         ui.add_enabled(enabled, b.min_size(vec2(self.width, 0.0)))
     }

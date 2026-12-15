@@ -1,7 +1,7 @@
 //! The settings and the views they choose between.
 
-use crate::strings::{tr, trn};
 use super::*;
+use crate::strings::{tr, trn};
 use chrono::{Datelike, Duration, NaiveDate, NaiveTime, Timelike};
 use serde::{Deserialize, Serialize};
 
@@ -185,7 +185,10 @@ impl Default for Prefs {
             default_calendar: None,
             default_list: None,
             main_color: None,
-            color_order: ColorSource::ALL.iter().map(|&source| SourcePref { source, on: true }).collect(),
+            color_order: ColorSource::ALL
+                .iter()
+                .map(|&source| SourcePref { source, on: true })
+                .collect(),
             block_scheme: BlockScheme::Primary,
             tag_colors: Default::default(),
             first_day: 0,
@@ -250,7 +253,11 @@ impl Default for Prefs {
 impl Prefs {
     pub fn inbox_name(&self) -> String {
         let n = self.inbox_name.trim();
-        if n.is_empty() { tr("Inbox").to_string() } else { n.to_string() }
+        if n.is_empty() {
+            tr("Inbox").to_string()
+        } else {
+            n.to_string()
+        }
     }
     pub fn hour_height(&self) -> f32 {
         if let Some(h) = self.hour_height_px {

@@ -49,7 +49,8 @@ jobs:
         if: steps.changes.outputs.code == 'true'
       - name: Test
         if: steps.changes.outputs.code == 'true' && runner.os == 'Linux'
-        run: cargo test --locked
+        # IPC tests intentionally serialize environment-dependent endpoints.
+        run: cargo test --locked -- --test-threads=1
       - name: Check
         if: steps.changes.outputs.code == 'true' && runner.os != 'Linux'
         run: cargo check --locked

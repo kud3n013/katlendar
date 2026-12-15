@@ -5,30 +5,116 @@ use super::*;
 impl App {
     pub(super) fn page_calendars(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         if finding(ui) {
-            let names: Vec<&str> = self.data.calendars.iter().filter(|c| c.url.is_some()).map(|c| c.name.as_str()).collect();
-            let words = [&["integration", "subscription", "link", "url", "ics", "webcal", "feed", "proton", "import", "refresh", "unsubscribe", "account", "caldav", "nextcloud", "fastmail", "radicale", "sync", "password", "keyring", "sign in", "server", "google", "gmail", "oauth", "client id", "microsoft", "outlook", "office 365", "entra", "todoist", "api token", "tasks", "to-do"][..], &names].concat();
-            page_result(ui, Page::Calendars, tr("Subscribe to a calendar"), tr("Bring other calendars in by their link, such as Proton Calendar"), &words);
+            let names: Vec<&str> = self
+                .data
+                .calendars
+                .iter()
+                .filter(|c| c.url.is_some())
+                .map(|c| c.name.as_str())
+                .collect();
+            let words = [
+                &[
+                    "integration",
+                    "subscription",
+                    "link",
+                    "url",
+                    "ics",
+                    "webcal",
+                    "feed",
+                    "proton",
+                    "import",
+                    "refresh",
+                    "unsubscribe",
+                    "account",
+                    "caldav",
+                    "nextcloud",
+                    "fastmail",
+                    "radicale",
+                    "sync",
+                    "password",
+                    "keyring",
+                    "sign in",
+                    "server",
+                    "google",
+                    "gmail",
+                    "oauth",
+                    "client id",
+                    "microsoft",
+                    "outlook",
+                    "office 365",
+                    "entra",
+                    "todoist",
+                    "api token",
+                    "tasks",
+                    "to-do",
+                ][..],
+                &names,
+            ]
+            .concat();
+            page_result(
+                ui,
+                Page::Calendars,
+                tr("Subscribe to a calendar"),
+                tr("Bring other calendars in by their link, such as Proton Calendar"),
+                &words,
+            );
             return;
         }
-        let (muted, border, side, text) = (self.pal.muted, self.pal.border, self.pal.side, self.pal.text);
-        page_top(ui, tr("Integrate your calendars"), tr("Bring calendars in from a link or from an account. Pick a kind to set it up."));
+        let (muted, border, side, text) = (
+            self.pal.muted,
+            self.pal.border,
+            self.pal.side,
+            self.pal.text,
+        );
+        page_top(
+            ui,
+            tr("Integrate your calendars"),
+            tr("Bring calendars in from a link or from an account. Pick a kind to set it up."),
+        );
         // one button per kind; the chosen one shows its form below
-        const KINDS: [(u8, &str); 7] = [(1, later("Calendar feed")), (2, "CalDAV"), (3, "Nextcloud"), (4, "Google"), (5, "Microsoft"), (6, "Proton"), (7, "Todoist")];
+        const KINDS: [(u8, &str); 7] = [
+            (1, later("Calendar feed")),
+            (2, "CalDAV"),
+            (3, "Nextcloud"),
+            (4, "Google"),
+            (5, "Microsoft"),
+            (6, "Proton"),
+            (7, "Todoist"),
+        ];
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(theme::space::ITEM, theme::space::ITEM);
             // each as wide as its name needs, and what is left of the row
             // shared out, so they fill one line where they fit
             let font = FontId::proportional(theme::size::UI);
-            let natural: Vec<f32> = KINDS.iter().map(|(_, l)| ui.painter().layout_no_wrap(tr(l).to_string(), font.clone(), Color32::WHITE).size().x + 2.0 * ui.spacing().button_padding.x).collect();
+            let natural: Vec<f32> = KINDS
+                .iter()
+                .map(|(_, l)| {
+                    ui.painter()
+                        .layout_no_wrap(tr(l).to_string(), font.clone(), Color32::WHITE)
+                        .size()
+                        .x
+                        + 2.0 * ui.spacing().button_padding.x
+                })
+                .collect();
             let gaps = theme::space::ITEM * (KINDS.len() - 1) as f32;
-            let extra = ((ui.available_width() - gaps - natural.iter().sum::<f32>()) / KINDS.len() as f32).floor().max(0.0);
+            let extra = ((ui.available_width() - gaps - natural.iter().sum::<f32>())
+                / KINDS.len() as f32)
+                .floor()
+                .max(0.0);
             for ((kind, label), natural) in KINDS.into_iter().zip(natural) {
                 let on = self.sub_kind == kind;
                 let b = egui::Button::new(RichText::new(tr(label)).size(theme::size::UI))
                     .min_size(vec2(natural + extra, 48.0))
                     .corner_radius(theme::radius::CONTROL)
                     .fill(mix(side, text, if on { 0.2 } else { 0.09 }))
-                    .stroke(Stroke::new(theme::stroke::HAIR, if on { self.pal.accent } else { Color32::TRANSPARENT }));
+                    .stroke(Stroke::new(
+                        theme::stroke::HAIR,
+                        if on {
+                            self.pal.accent
+                        } else {
+                            Color32::TRANSPARENT
+                        },
+                    ));
                 if ui.add(b).clicked() {
                     self.sub_kind = if on { 0 } else { kind };
                     self.acct_error = None;
@@ -223,52 +309,116 @@ impl App {
         heading(ui, tr("Manage integrations"));
         let mut refresh: Option<u64> = None;
         let mut remove: Option<u64> = None;
-        let subs: Vec<(u64, Calendar)> = self.data.calendars.iter().filter(|c| c.url.is_some()).map(|c| (c.id, c.clone())).collect();
+        let subs: Vec<(u64, Calendar)> = self
+            .data
+            .calendars
+            .iter()
+            .filter(|c| c.url.is_some())
+            .map(|c| (c.id, c.clone()))
+            .collect();
         if subs.is_empty() && !self.data.accounts.iter().any(|a| a.home.is_some()) {
-            ui.label(RichText::new(tr("Nothing is connected yet.")).size(theme::size::UI).color(muted));
+            ui.label(
+                RichText::new(tr("Nothing is connected yet."))
+                    .size(theme::size::UI)
+                    .color(muted),
+            );
         }
         for (i, c) in subs {
             let url = c.url.clone().unwrap_or_default();
-            ui.allocate_ui_with_layout(vec2(ui.available_width(), 70.0), Layout::right_to_left(Align::Center), |ui| {
-                    ui.menu_button(RichText::new(icons::ELLIPSIS).size(theme::size::TITLE).color(muted), |ui| {
-                        if ui.button(tr("Refresh")).clicked() {
-                            refresh = Some(i);
-                            ui.close();
-                        }
-                        if ui.button(RichText::new(tr("Unsubscribe")).color(theme::danger(ui.visuals().dark_mode))).clicked() {
-                            remove = Some(i);
-                            ui.close();
-                        }
-                    });
+            ui.allocate_ui_with_layout(
+                vec2(ui.available_width(), 70.0),
+                Layout::right_to_left(Align::Center),
+                |ui| {
+                    ui.menu_button(
+                        RichText::new(icons::ELLIPSIS)
+                            .size(theme::size::TITLE)
+                            .color(muted),
+                        |ui| {
+                            if ui.button(tr("Refresh")).clicked() {
+                                refresh = Some(i);
+                                ui.close();
+                            }
+                            if ui
+                                .button(
+                                    RichText::new(tr("Unsubscribe"))
+                                        .color(theme::danger(ui.visuals().dark_mode)),
+                                )
+                                .clicked()
+                            {
+                                remove = Some(i);
+                                ui.close();
+                            }
+                        },
+                    );
                     ui.add_space(theme::space::INSET);
                     if self.sync.syncing.contains(&i) {
-                        ui.label(RichText::new(tr("Refreshing…")).size(theme::size::UI).color(muted));
+                        ui.label(
+                            RichText::new(tr("Refreshing…"))
+                                .size(theme::size::UI)
+                                .color(muted),
+                        );
                         ui.spinner();
                     } else if let Some(e) = &c.error {
-                        ui.label(RichText::new(tr("Not connected")).size(theme::size::UI).color(theme::danger(ui.visuals().dark_mode))).on_hover_text(e);
+                        ui.label(
+                            RichText::new(tr("Not connected"))
+                                .size(theme::size::UI)
+                                .color(theme::danger(ui.visuals().dark_mode)),
+                        )
+                        .on_hover_text(e);
                     } else if c.last_sync.is_some() {
                         ok_status(ui, tr("Connected"), theme::size::UI, muted);
                     } else {
-                        ui.label(RichText::new(tr("Waiting")).size(theme::size::UI).color(muted));
+                        ui.label(
+                            RichText::new(tr("Waiting"))
+                                .size(theme::size::UI)
+                                .color(muted),
+                        );
                     }
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
-                ui.painter().circle_filled(r.center(), 7.0, rgb(c.color));
-                ui.painter().circle_stroke(r.center(), 13.0, Stroke::new(1.5, muted));
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = theme::space::HAIR;
-                    ui.add_space(theme::space::INSET);
-                    ui.add(egui::Label::new(RichText::new(&c.name).size(theme::size::UI)).truncate());
-                    let kind = if url == SECRET_URL {
-                        tr("Private link, kept in the keyring").to_string()
-                    } else if ics::is_proton(&url) { tr("Proton Calendar").to_string() } else { trf("Feed from {}", &[&ics::default_name(&url)]) };
-                    let when = c.last_sync.as_ref().map(|t| format!("  ·  refreshed {t}")).unwrap_or_default();
-                    ui.add(egui::Label::new(RichText::new(trf("{}{}", &[&kind, &when])).size(theme::size::BODY).color(muted)).truncate());
-                });
-                });
-            });
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
+                        ui.painter().circle_filled(r.center(), 7.0, rgb(c.color));
+                        ui.painter()
+                            .circle_stroke(r.center(), 13.0, Stroke::new(1.5, muted));
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = theme::space::HAIR;
+                            ui.add_space(theme::space::INSET);
+                            ui.add(
+                                egui::Label::new(RichText::new(&c.name).size(theme::size::UI))
+                                    .truncate(),
+                            );
+                            let kind = if url == SECRET_URL {
+                                tr("Private link, kept in the keyring").to_string()
+                            } else if ics::is_proton(&url) {
+                                tr("Proton Calendar").to_string()
+                            } else {
+                                trf("Feed from {}", &[&ics::default_name(&url)])
+                            };
+                            let when = c
+                                .last_sync
+                                .as_ref()
+                                .map(|t| format!("  ·  refreshed {t}"))
+                                .unwrap_or_default();
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(trf("{}{}", &[&kind, &when]))
+                                        .size(theme::size::BODY)
+                                        .color(muted),
+                                )
+                                .truncate(),
+                            );
+                        });
+                    });
+                },
+            );
             if let Some(e) = &c.error {
-                ui.add(egui::Label::new(RichText::new(e).size(theme::size::LABEL).color(theme::danger(ui.visuals().dark_mode))).wrap());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(e)
+                            .size(theme::size::LABEL)
+                            .color(theme::danger(ui.visuals().dark_mode)),
+                    )
+                    .wrap(),
+                );
             }
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
             ui.painter().rect_filled(r, 0.0, border);
@@ -290,54 +440,135 @@ impl App {
         let mut changed = false;
         // a calendar whose tasks are to be brought in, or no longer
         let mut tasks_toggle: Option<(u64, bool)> = None;
-        let with_tasks: std::collections::HashSet<u64> = self.data.calendars.iter().filter(|c| self.data.calendar_tasks_on(c.id)).map(|c| c.id).collect();
+        let with_tasks: std::collections::HashSet<u64> = self
+            .data
+            .calendars
+            .iter()
+            .filter(|c| self.data.calendar_tasks_on(c.id))
+            .map(|c| c.id)
+            .collect();
         // accounts still signing in for the first time are not listed yet
-        let accounts: Vec<Account> = self.data.accounts.iter().filter(|a| a.home.is_some()).cloned().collect();
+        let accounts: Vec<Account> = self
+            .data
+            .accounts
+            .iter()
+            .filter(|a| a.home.is_some())
+            .cloned()
+            .collect();
         for a in &accounts {
             ui.add_space(theme::space::SNUG);
             // the status and menu first; the name takes what is left
-            ui.allocate_ui_with_layout(vec2(ui.available_width(), 64.0), Layout::right_to_left(Align::Center), |ui| {
-                {
-                    ui.menu_button(RichText::new(icons::ELLIPSIS).size(theme::size::TITLE).color(muted), |ui| {
-                        if ui.button(tr("Sync now")).clicked() {
-                            sync_now = Some(a.id);
-                            ui.close();
-                        }
-                        if ui.button(RichText::new(tr("Sign out and remove")).color(theme::danger(ui.visuals().dark_mode))).clicked() {
-                            remove = Some(a.id);
-                            ui.close();
-                        }
-                    });
-                    ui.add_space(theme::space::INSET);
-                    let busy = self.sync.syncing.contains(&a.id) || self.data.calendars.iter().any(|c| c.account == Some(a.id) && self.sync.syncing.contains(&c.id));
-                    if busy {
-                        ui.label(RichText::new(tr("Syncing…")).size(theme::size::UI).color(muted));
-                        ui.spinner();
-                    } else if let Some(e) = &a.error {
-                        ui.label(RichText::new(tr("Not connected")).size(theme::size::UI).color(theme::danger(ui.visuals().dark_mode))).on_hover_text(e);
-                    } else {
-                        ok_status(ui, tr("Connected"), theme::size::UI, muted);
-                    }
-                }
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = theme::space::HAIR;
+            ui.allocate_ui_with_layout(
+                vec2(ui.available_width(), 64.0),
+                Layout::right_to_left(Align::Center),
+                |ui| {
+                    {
+                        ui.menu_button(
+                            RichText::new(icons::ELLIPSIS)
+                                .size(theme::size::TITLE)
+                                .color(muted),
+                            |ui| {
+                                if ui.button(tr("Sync now")).clicked() {
+                                    sync_now = Some(a.id);
+                                    ui.close();
+                                }
+                                if ui
+                                    .button(
+                                        RichText::new(tr("Sign out and remove"))
+                                            .color(theme::danger(ui.visuals().dark_mode)),
+                                    )
+                                    .clicked()
+                                {
+                                    remove = Some(a.id);
+                                    ui.close();
+                                }
+                            },
+                        );
                         ui.add_space(theme::space::INSET);
-                        ui.add(egui::Label::new(RichText::new(a.label()).size(theme::size::UI)).truncate());
-                        let when = a.last_sync.as_ref().map(|t| format!("  ·  synced {t}")).unwrap_or_default();
-                        let kind = if a.todoist { tr("Todoist account") } else if a.proton { tr("Proton account") } else if a.microsoft { tr("Microsoft account") } else if a.google { tr("Google account") } else if a.nextcloud { tr("Nextcloud account") } else { tr("CalDAV account") };
-                        ui.add(egui::Label::new(RichText::new(trf("{}{}", &[&kind, &when])).size(theme::size::BODY).color(muted)).truncate());
+                        let busy = self.sync.syncing.contains(&a.id)
+                            || self.data.calendars.iter().any(|c| {
+                                c.account == Some(a.id) && self.sync.syncing.contains(&c.id)
+                            });
+                        if busy {
+                            ui.label(
+                                RichText::new(tr("Syncing…"))
+                                    .size(theme::size::UI)
+                                    .color(muted),
+                            );
+                            ui.spinner();
+                        } else if let Some(e) = &a.error {
+                            ui.label(
+                                RichText::new(tr("Not connected"))
+                                    .size(theme::size::UI)
+                                    .color(theme::danger(ui.visuals().dark_mode)),
+                            )
+                            .on_hover_text(e);
+                        } else {
+                            ok_status(ui, tr("Connected"), theme::size::UI, muted);
+                        }
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = theme::space::HAIR;
+                            ui.add_space(theme::space::INSET);
+                            ui.add(
+                                egui::Label::new(RichText::new(a.label()).size(theme::size::UI))
+                                    .truncate(),
+                            );
+                            let when = a
+                                .last_sync
+                                .as_ref()
+                                .map(|t| format!("  ·  synced {t}"))
+                                .unwrap_or_default();
+                            let kind = if a.todoist {
+                                tr("Todoist account")
+                            } else if a.proton {
+                                tr("Proton account")
+                            } else if a.microsoft {
+                                tr("Microsoft account")
+                            } else if a.google {
+                                tr("Google account")
+                            } else if a.nextcloud {
+                                tr("Nextcloud account")
+                            } else {
+                                tr("CalDAV account")
+                            };
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(trf("{}{}", &[&kind, &when]))
+                                        .size(theme::size::BODY)
+                                        .color(muted),
+                                )
+                                .truncate(),
+                            );
+                        });
                     });
-                });
-            });
+                },
+            );
             if let Some(e) = &a.error {
-                ui.add(egui::Label::new(RichText::new(e).size(theme::size::LABEL).color(theme::danger(ui.visuals().dark_mode))).wrap());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(e)
+                            .size(theme::size::LABEL)
+                            .color(theme::danger(ui.visuals().dark_mode)),
+                    )
+                    .wrap(),
+                );
             }
             // its calendars: a tick brings one in and keeps it in step
-            for c in self.data.calendars.iter_mut().filter(|c| c.account == Some(a.id)) {
+            for c in self
+                .data
+                .calendars
+                .iter_mut()
+                .filter(|c| c.account == Some(a.id))
+            {
                 ui.horizontal_wrapped(|ui| {
                     ui.add_space(theme::space::INSET);
-                    if ui.checkbox(&mut c.visible, "").on_hover_text(tr("Show and sync this calendar")).changed() {
+                    if ui
+                        .checkbox(&mut c.visible, "")
+                        .on_hover_text(tr("Show and sync this calendar"))
+                        .changed()
+                    {
                         changed = true;
                         if c.visible {
                             sync_now = Some(a.id);
@@ -347,29 +578,69 @@ impl App {
                     ui.painter().circle_filled(r.center(), 6.0, rgb(c.color));
                     ui.label(RichText::new(&c.name).size(theme::size::UI));
                     if c.read_only {
-                        ui.label(RichText::new("read-only").size(theme::size::LABEL).color(muted));
+                        ui.label(
+                            RichText::new("read-only")
+                                .size(theme::size::LABEL)
+                                .color(muted),
+                        );
                     }
                     if let Some(e) = &c.error {
-                        ui.label(RichText::new(tr("could not sync")).size(theme::size::LABEL).color(theme::danger(ui.visuals().dark_mode))).on_hover_text(e);
+                        ui.label(
+                            RichText::new(tr("could not sync"))
+                                .size(theme::size::LABEL)
+                                .color(theme::danger(ui.visuals().dark_mode)),
+                        )
+                        .on_hover_text(e);
                     }
                     if c.holds_tasks {
                         let mut on = with_tasks.contains(&c.id);
-                        if ui.checkbox(&mut on, RichText::new("tasks too").size(theme::size::LABEL).color(muted)).on_hover_text(tr("Bring the tasks kept in this calendar in as a task list")).changed() {
+                        if ui
+                            .checkbox(
+                                &mut on,
+                                RichText::new("tasks too")
+                                    .size(theme::size::LABEL)
+                                    .color(muted),
+                            )
+                            .on_hover_text(tr(
+                                "Bring the tasks kept in this calendar in as a task list",
+                            ))
+                            .changed()
+                        {
                             tasks_toggle = Some((c.id, on));
                         }
                     }
                 });
             }
             // lists on the server that hold only tasks
-            for l in self.data.lists.iter().filter(|l| l.account == Some(a.id) && !self.data.calendars.iter().any(|c| c.account == l.account && c.remote_id == l.remote_id)) {
+            for l in self.data.lists.iter().filter(|l| {
+                l.account == Some(a.id)
+                    && !self
+                        .data
+                        .calendars
+                        .iter()
+                        .any(|c| c.account == l.account && c.remote_id == l.remote_id)
+            }) {
                 ui.horizontal_wrapped(|ui| {
                     ui.add_space(42.0);
                     let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
                     ui.painter().circle_filled(r.center(), 6.0, rgb(l.color));
                     ui.label(RichText::new(&l.name).size(theme::size::UI));
-                    ui.label(RichText::new(if l.read_only { "task list, read-only" } else { "task list" }).size(theme::size::LABEL).color(muted));
+                    ui.label(
+                        RichText::new(if l.read_only {
+                            "task list, read-only"
+                        } else {
+                            "task list"
+                        })
+                        .size(theme::size::LABEL)
+                        .color(muted),
+                    );
                     if let Some(e) = &l.error {
-                        ui.label(RichText::new(tr("could not sync")).size(theme::size::LABEL).color(theme::danger(ui.visuals().dark_mode))).on_hover_text(e);
+                        ui.label(
+                            RichText::new(tr("could not sync"))
+                                .size(theme::size::LABEL)
+                                .color(theme::danger(ui.visuals().dark_mode)),
+                        )
+                        .on_hover_text(e);
                     }
                 });
             }
@@ -400,7 +671,8 @@ impl App {
 /// on the tick alone, as it is too light to read as text. Drawn the same in
 /// a left-to-right or a right-to-left row.
 fn ok_status(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) {
-    let tick = |ui: &mut egui::Ui| ui.label(RichText::new(icons::CHECK).size(size).color(theme::SUCCESS));
+    let tick =
+        |ui: &mut egui::Ui| ui.label(RichText::new(icons::CHECK).size(size).color(theme::SUCCESS));
     let words = |ui: &mut egui::Ui| ui.label(RichText::new(text).size(size).color(color));
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = theme::space::TIGHT;

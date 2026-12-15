@@ -23,7 +23,9 @@ impl FrameFilter {
     }
     /// How many conditions it sets; the more, the more specific.
     pub fn specificity(&self) -> usize {
-        usize::from(!self.lists.is_empty()) + usize::from(!self.tags.is_empty()) + usize::from(self.max_min.is_some())
+        usize::from(!self.lists.is_empty())
+            + usize::from(!self.tags.is_empty())
+            + usize::from(self.max_min.is_some())
     }
 }
 
@@ -88,7 +90,11 @@ impl Frame {
         let f = &self.filter;
         let list_ok = f.lists.contains(&t.list);
         let has = |g: &String| t.tags.iter().any(|x| x.to_lowercase() == g.to_lowercase());
-        let tags_ok = if f.tags_all { f.tags.iter().all(has) } else { f.tags.iter().any(has) };
+        let tags_ok = if f.tags_all {
+            f.tags.iter().all(has)
+        } else {
+            f.tags.iter().any(has)
+        };
         let ok = match (f.lists.is_empty(), f.tags.is_empty()) {
             (true, true) => true,
             (false, true) => list_ok,
@@ -150,7 +156,14 @@ impl Data {
     pub fn frames_skipped_on(&self, day: NaiveDate) -> Vec<&Frame> {
         self.frames
             .iter()
-            .filter(|f| f.skip.contains(&day) && f.end_min > f.start_min && Self::frame_falls_on(f, day) && self.calendar(f.calendar).is_some_and(|c| c.visible && c.is_local()))
+            .filter(|f| {
+                f.skip.contains(&day)
+                    && f.end_min > f.start_min
+                    && Self::frame_falls_on(f, day)
+                    && self
+                        .calendar(f.calendar)
+                        .is_some_and(|c| c.visible && c.is_local())
+            })
             .collect()
     }
     pub fn frames_on(&self, day: NaiveDate) -> Vec<FrameOcc> {
@@ -159,7 +172,8 @@ impl Data {
             .frames
             .iter()
             .filter(|f| {
-                self.calendar(f.calendar).is_some_and(|c| c.visible && c.is_local())
+                self.calendar(f.calendar)
+                    .is_some_and(|c| c.visible && c.is_local())
                     && f.end_min > f.start_min
                     && Self::frame_occurs_on(f, day)
             })

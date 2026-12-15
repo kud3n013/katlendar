@@ -9,7 +9,7 @@
 
 use crate::api::{Answer, Command, Outcome, Query, Refusal};
 use crate::edits::Shadow;
-use crate::model::{config_path, data_path, lock_at, AlreadyOpen, Data};
+use crate::model::{config_path, data_path, lock_at, AlreadyOpen, Data, StorageError};
 use chrono::NaiveDateTime;
 use std::path::PathBuf;
 
@@ -18,8 +18,23 @@ use std::path::PathBuf;
 pub enum OpenError {
     /// The window, or another store, has it open.
     AlreadyOpen,
+    /// The lock could not be acquired, so an agent must not write.
+    LockUnavailable,
     /// There is no data yet; the window makes it the first time it runs.
     NoData,
+}
+
+/// A command failed either in the data rules or while persisting its result.
+#[derive(Debug)]
+pub enum StoreError {
+    Refused(Refusal),
+    Storage(StorageError),
+}
+
+impl From<Refusal> for StoreError {
+    fn from(value: Refusal) -> Self {
+        Self::Refused(value)
+    }
 }
 
 /// The data, opened for changes. Each change is saved at once; the lock
@@ -41,17 +56,24 @@ impl Store {
 
     /// Opens the data kept in these files, with the lock beside them.
     pub fn open_at(data_file: PathBuf, config_file: PathBuf) -> Result<Store, OpenError> {
-        // a disk that can't lock gets no lock, as the window does
-        let lock = lock_at(&data_file.with_file_name("katlendar.lock")).map_err(|AlreadyOpen| OpenError::AlreadyOpen)?;
+        let lock = lock_at(&data_file.with_file_name("katlendar.lock"))
+            .map_err(|AlreadyOpen| OpenError::AlreadyOpen)?
+            .ok_or(OpenError::LockUnavailable)?;
         let data = Data::load_from(&data_file, &config_file).ok_or(OpenError::NoData)?;
         let shadow = Shadow::of(&data);
-        Ok(Store { data, shadow, data_file, config_file, _lock: lock })
+        Ok(Store {
+            data,
+            shadow,
+            data_file,
+            config_file,
+            _lock: Some(lock),
+        })
     }
 
     /// Carries out a command and saves what it changed.
-    pub fn run(&mut self, cmd: Command, now: NaiveDateTime) -> Result<Outcome, Refusal> {
+    pub fn run(&mut self, cmd: Command, now: NaiveDateTime) -> Result<Outcome, StoreError> {
         let out = self.data.run(cmd, now)?;
-        self.save();
+        self.save().map_err(StoreError::Storage)?;
         Ok(out)
     }
 
@@ -60,8 +82,8 @@ impl Store {
     }
 
     /// Notes what changed for sync and writes the files.
-    pub fn save(&mut self) {
+    pub fn save(&mut self) -> Result<(), StorageError> {
         self.shadow.note(&mut self.data);
-        self.data.save_to(&self.data_file, &self.config_file);
+        self.data.save_to_result(&self.data_file, &self.config_file)
     }
 }

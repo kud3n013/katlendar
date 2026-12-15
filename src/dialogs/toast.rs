@@ -32,7 +32,11 @@ impl App {
         let (mut do_undo, mut do_move, mut dismiss) = (false, false, false);
         let fill = mix(self.pal.side, self.pal.text, 0.12);
         // a warning wears a bright orange edge and sign, so it is not missed
-        let border = if warn { Stroke::new(theme::stroke::FOCUS, theme::WARNING) } else { Stroke::new(theme::stroke::HAIR, self.pal.border) };
+        let border = if warn {
+            Stroke::new(theme::stroke::FOCUS, theme::WARNING)
+        } else {
+            Stroke::new(theme::stroke::HAIR, self.pal.border)
+        };
         let accent = self.pal.accent;
         let left = (((until - now) / (until - born).max(0.001)) as f32).clamp(0.0, 1.0);
         egui::Area::new(ids::toast())
@@ -48,17 +52,43 @@ impl App {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             if warn {
-                                ui.label(RichText::new(icons::ALERT).size(theme::size::UI).color(theme::WARNING));
+                                ui.label(
+                                    RichText::new(icons::ALERT)
+                                        .size(theme::size::UI)
+                                        .color(theme::WARNING),
+                                );
                             }
                             ui.label(text);
-                            if undo && ui.add(crate::controls::compact(ui, crate::controls::Btn::Secondary, tr("Undo"))).clicked() {
+                            if undo
+                                && ui
+                                    .add(crate::controls::compact(
+                                        ui,
+                                        crate::controls::Btn::Secondary,
+                                        tr("Undo"),
+                                    ))
+                                    .clicked()
+                            {
                                 do_undo = true;
                             }
                             if move_due.is_some() {
-                                if ui.add(crate::controls::compact(ui, crate::controls::Btn::Secondary, tr("Move due date"))).clicked() {
+                                if ui
+                                    .add(crate::controls::compact(
+                                        ui,
+                                        crate::controls::Btn::Secondary,
+                                        tr("Move due date"),
+                                    ))
+                                    .clicked()
+                                {
                                     do_move = true;
                                 }
-                                if ui.add(crate::controls::compact(ui, crate::controls::Btn::Secondary, tr("Keep"))).clicked() {
+                                if ui
+                                    .add(crate::controls::compact(
+                                        ui,
+                                        crate::controls::Btn::Secondary,
+                                        tr("Keep"),
+                                    ))
+                                    .clicked()
+                                {
                                     dismiss = true;
                                 }
                             }
@@ -71,7 +101,10 @@ impl App {
                     let y = r.bottom() - 4.0;
                     let x0 = r.left() + inset;
                     let x1 = x0 + (r.width() - 2.0 * inset).max(0.0) * left;
-                    ui.painter().line_segment([egui::pos2(x0, y), egui::pos2(x1, y)], Stroke::new(theme::stroke::FOCUS, accent));
+                    ui.painter().line_segment(
+                        [egui::pos2(x0, y), egui::pos2(x1, y)],
+                        Stroke::new(theme::stroke::FOCUS, accent),
+                    );
                 }
             });
         if do_undo {
@@ -79,7 +112,13 @@ impl App {
         } else if do_move {
             if let Some((task, day)) = move_due {
                 // part of the scheduling's undo step, so no step of its own
-                let _ = self.data.run(Command::SetDue { task, due: Some(day) }, Self::now());
+                let _ = self.data.run(
+                    Command::SetDue {
+                        task,
+                        due: Some(day),
+                    },
+                    Self::now(),
+                );
                 self.commit();
             }
             self.toast = None;

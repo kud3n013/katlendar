@@ -1,19 +1,24 @@
 //! One frame of the window: styling, input, the panels and views in order,
 //! and the screenshot mode.
 
-use chrono::Duration;
-use eframe::egui::{self, Color32};
 use crate::model::*;
 use crate::*;
+use chrono::Duration;
+use eframe::egui::{self, Color32};
 
 impl App {
     pub fn screenshot(&mut self, ctx: &egui::Context) {
-        let Some(path) = self.shot.clone() else { return };
+        let Some(path) = self.shot.clone() else {
+            return;
+        };
         self.frames += 1;
         ctx.request_repaint();
         // a map in the picture waits for its tiles, for at most about ten seconds
         static WAITED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        if self.frames == 120 && crate::maps::busy() && WAITED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 600 {
+        if self.frames == 120
+            && crate::maps::busy()
+            && WAITED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 600
+        {
             self.frames -= 1;
         }
         // for screenshots: step this many periods just before the picture,
@@ -39,7 +44,8 @@ impl App {
             }
         }
         // the picture arrives later, from the renderer, so it is passed back here
-        static PICTURE: std::sync::Mutex<Option<std::sync::Arc<egui::ColorImage>>> = std::sync::Mutex::new(None);
+        static PICTURE: std::sync::Mutex<Option<std::sync::Arc<egui::ColorImage>>> =
+            std::sync::Mutex::new(None);
         if self.frames == 120 {
             let c = ctx.clone();
             ctx.request_screenshot(move |img| {
@@ -91,14 +97,20 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &ui.ctx().clone();
         self.tray_frame(ctx);
-        motion::ANIMATE.store(self.data.prefs.animations, std::sync::atomic::Ordering::Relaxed);
+        motion::ANIMATE.store(
+            self.data.prefs.animations,
+            std::sync::atomic::Ordering::Relaxed,
+        );
         ctx.set_theme(match self.data.prefs.theme {
             Theme::System => egui::ThemePreference::System,
             Theme::Light => egui::ThemePreference::Light,
             Theme::Dark => egui::ThemePreference::Dark,
         });
         // the font and the size of everything follow the settings
-        let want = (self.data.prefs.font.clone(), self.data.prefs.ui_scale.clamp(0.8, 2.0));
+        let want = (
+            self.data.prefs.font.clone(),
+            self.data.prefs.ui_scale.clamp(0.8, 2.0),
+        );
         if self.font_applied.as_ref() != Some(&want) {
             if self.font_applied.as_ref().map(|a| &a.0) != Some(&want.0) {
                 fonts::apply(ctx, &want.0);
@@ -150,6 +162,7 @@ impl eframe::App for App {
             s.visuals.text_edit_bg_color = Some(fill);
         });
 
+        self.poll_ipc(ctx);
         self.poll_sync(ctx);
         self.auto_update_check(ctx);
         if let Some(page) = &testaid::get().show_settings {
@@ -184,7 +197,9 @@ impl eframe::App for App {
                 self.sub_kind = 1;
                 self.sub_url = u.clone();
             }
-            egui::CentralPanel::default().frame(egui::Frame::new().fill(self.pal.bg)).show(ui, |ui| self.settings_body(ui));
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(self.pal.bg))
+                .show(ui, |ui| self.settings_body(ui));
             self.dlg_toast_public(ctx);
             return self.screenshot(ctx);
         }
@@ -192,7 +207,8 @@ impl eframe::App for App {
         self.mouse_nav(ctx);
         // a narrow window shows one day and no task panel; widening it
         // brings back what was there
-        let narrow = ctx.content_rect().width() < COMPACT_W || (self.shot.is_some() && testaid::get().narrow);
+        let narrow = ctx.content_rect().width() < COMPACT_W
+            || (self.shot.is_some() && testaid::get().narrow);
         match (narrow, self.compact) {
             (true, None) => {
                 self.compact = Some((self.data.prefs.sidebar_open, self.view));
@@ -215,7 +231,10 @@ impl eframe::App for App {
         let time = ctx.input(|i| i.time);
         // the first day on screen, not the anchor: a week view keeps its
         // week while the anchor moves inside it, and that is no step
-        let shown = (self.view, self.visible_days().first().copied().unwrap_or(self.anchor));
+        let shown = (
+            self.view,
+            self.visible_days().first().copied().unwrap_or(self.anchor),
+        );
         // a step in time, as the share of the columns it moved (a step
         // shorter than the days on screen moves just that many columns)
         let mut stepped: Option<f32> = None;
@@ -234,92 +253,133 @@ impl eframe::App for App {
             }
         }
         self.last_shown = Some(shown);
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(self.pal.bg)).show(ui, |ui| {
-            let full = ui.max_rect();
-            ui.set_clip_rect(full);
-            // the hour gutter of the time grid stays put; the day columns
-            // slide past it, exactly as far as the days moved
-            let gutter = if matches!(self.view, View::Month | View::Agenda) { 0.0 } else { GUTTER_W };
-            let cols = full.with_min_x(full.left() + gutter);
-            if let Some(share) = stepped {
-                self.slide.step(time, share * cols.width(), std::mem::take(&mut self.page_shot), cols.width());
-            }
-            self.slide.settle(time);
-            if self.slide.moving(time) {
-                ui.ctx().request_repaint();
-            }
-            let sliding = self.slide.sliding(time);
-            let dx = self.slide.offset(time).round();
-            let layer = ui.layer_id();
-            let first = ctx.graphics(|g| g.get(layer).map_or(0, |l| l.next_idx().0));
-            ui.scope_builder(egui::UiBuilder::new().max_rect(full.translate(egui::vec2(dx, 0.0))), |ui| {
-                ui.set_opacity(self.slide.opacity(time));
-                match self.view {
-                    View::Month => self.ui_month(ui),
-                    View::Agenda => self.ui_agenda(ui),
-                    _ => self.ui_time_grid(ui),
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(self.pal.bg))
+            .show(ui, |ui| {
+                let full = ui.max_rect();
+                ui.set_clip_rect(full);
+                // the hour gutter of the time grid stays put; the day columns
+                // slide past it, exactly as far as the days moved
+                let gutter = if matches!(self.view, View::Month | View::Agenda) {
+                    0.0
+                } else {
+                    GUTTER_W
+                };
+                let cols = full.with_min_x(full.left() + gutter);
+                if let Some(share) = stepped {
+                    self.slide.step(
+                        time,
+                        share * cols.width(),
+                        std::mem::take(&mut self.page_shot),
+                        cols.width(),
+                    );
                 }
-            });
-            // keep what was painted, in its resting place, for the next slide
-            let spread = dx.abs() + 1.0;
-            self.page_shot = ctx.graphics(|g| {
-                g.get(layer).map_or(vec![], |l| {
-                    l.all_entries()
-                        .skip(first)
-                        .map(|cs| {
-                            let mut cs = cs.clone();
-                            cs.shape.translate(egui::vec2(-dx, 0.0));
-                            // what the edge of the view cut off while sliding
-                            // is there again once the page is at rest
-                            if sliding && cs.clip_rect.left() <= full.left() + 0.5 {
-                                cs.clip_rect.min.x -= spread;
-                            }
-                            if sliding && cs.clip_rect.right() >= full.right() - 0.5 {
-                                cs.clip_rect.max.x += spread;
-                            }
-                            cs.clip_rect = cs.clip_rect.translate(egui::vec2(-dx, 0.0));
-                            cs
-                        })
-                        .collect()
-                })
-            });
-            if sliding && dx != 0.0 {
-                let p = ui.painter();
-                // the pages slid aside, as they were last painted, over the
-                // stretch the page on screen does not cover
-                let open = if dx > 0.0 { cols.with_max_x(cols.left() + dx) } else { cols.with_min_x(cols.right() + dx) };
-                p.rect_filled(open, 0.0, self.pal.bg);
-                for (shapes, rest) in &self.slide.pages {
-                    let off = egui::vec2(dx + rest, 0.0);
-                    for cs in shapes {
-                        let mut shape = cs.shape.clone();
-                        shape.translate(off);
-                        p.with_clip_rect(cs.clip_rect.translate(off).intersect(open)).add(shape);
+                self.slide.settle(time);
+                if self.slide.moving(time) {
+                    ui.ctx().request_repaint();
+                }
+                let sliding = self.slide.sliding(time);
+                let dx = self.slide.offset(time).round();
+                let layer = ui.layer_id();
+                let first = ctx.graphics(|g| g.get(layer).map_or(0, |l| l.next_idx().0));
+                ui.scope_builder(
+                    egui::UiBuilder::new().max_rect(full.translate(egui::vec2(dx, 0.0))),
+                    |ui| {
+                        ui.set_opacity(self.slide.opacity(time));
+                        match self.view {
+                            View::Month => self.ui_month(ui),
+                            View::Agenda => self.ui_agenda(ui),
+                            _ => self.ui_time_grid(ui),
+                        }
+                    },
+                );
+                // keep what was painted, in its resting place, for the next slide
+                let spread = dx.abs() + 1.0;
+                self.page_shot = ctx.graphics(|g| {
+                    g.get(layer).map_or(vec![], |l| {
+                        l.all_entries()
+                            .skip(first)
+                            .map(|cs| {
+                                let mut cs = cs.clone();
+                                cs.shape.translate(egui::vec2(-dx, 0.0));
+                                // what the edge of the view cut off while sliding
+                                // is there again once the page is at rest
+                                if sliding && cs.clip_rect.left() <= full.left() + 0.5 {
+                                    cs.clip_rect.min.x -= spread;
+                                }
+                                if sliding && cs.clip_rect.right() >= full.right() - 0.5 {
+                                    cs.clip_rect.max.x += spread;
+                                }
+                                cs.clip_rect = cs.clip_rect.translate(egui::vec2(-dx, 0.0));
+                                cs
+                            })
+                            .collect()
+                    })
+                });
+                if sliding && dx != 0.0 {
+                    let p = ui.painter();
+                    // the pages slid aside, as they were last painted, over the
+                    // stretch the page on screen does not cover
+                    let open = if dx > 0.0 {
+                        cols.with_max_x(cols.left() + dx)
+                    } else {
+                        cols.with_min_x(cols.right() + dx)
+                    };
+                    p.rect_filled(open, 0.0, self.pal.bg);
+                    for (shapes, rest) in &self.slide.pages {
+                        let off = egui::vec2(dx + rest, 0.0);
+                        for cs in shapes {
+                            let mut shape = cs.shape.clone();
+                            shape.translate(off);
+                            p.with_clip_rect(cs.clip_rect.translate(off).intersect(open))
+                                .add(shape);
+                        }
+                    }
+                    // and the gutter of the page on screen, where it rests
+                    if gutter > 0.0 {
+                        let strip = full.with_max_x(cols.left());
+                        p.rect_filled(strip, 0.0, self.pal.bg);
+                        for cs in &self.page_shot {
+                            p.with_clip_rect(cs.clip_rect.intersect(strip))
+                                .add(cs.shape.clone());
+                        }
                     }
                 }
-                // and the gutter of the page on screen, where it rests
-                if gutter > 0.0 {
-                    let strip = full.with_max_x(cols.left());
-                    p.rect_filled(strip, 0.0, self.pal.bg);
-                    for cs in &self.page_shot {
-                        p.with_clip_rect(cs.clip_rect.intersect(strip)).add(cs.shape.clone());
-                    }
-                }
-            }
-        });
+            });
         self.ui_dialogs(ctx);
         if self.demo_menu.as_deref() == Some("options") {
-            egui::Window::new("menu").id(ids::demo_menu()).title_bar(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| self.list_options(ui));
+            egui::Window::new("menu")
+                .id(ids::demo_menu())
+                .title_bar(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| self.list_options(ui));
         } else if self.demo_menu.as_deref() == Some("help") {
-            egui::Window::new("menu").id(ids::demo_menu()).title_bar(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-                self.help_menu(ui);
-            });
+            egui::Window::new("menu")
+                .id(ids::demo_menu())
+                .title_bar(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    self.help_menu(ui);
+                });
         } else if let Some(kind) = self.demo_menu.clone() {
             let want_task = kind == "task";
-            if let Some(id) = self.data.events.iter().find(|e| e.task_id.is_some() == want_task && !e.all_day).map(|e| e.id) {
-                egui::Window::new("menu").id(ids::demo_menu()).title_bar(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-                    self.block_menu(ui, id);
-                });
+            if let Some(id) = self
+                .data
+                .events
+                .iter()
+                .find(|e| e.task_id.is_some() == want_task && !e.all_day)
+                .map(|e| e.id)
+            {
+                egui::Window::new("menu")
+                    .id(ids::demo_menu())
+                    .title_bar(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .show(ctx, |ui| {
+                        self.block_menu(ui, id);
+                    });
             }
         }
         self.ui_drag_ghost(ctx);

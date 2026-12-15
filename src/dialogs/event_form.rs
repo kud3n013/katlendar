@@ -4,7 +4,9 @@ use super::*;
 
 impl App {
     pub(super) fn dlg_event(&mut self, ctx: &egui::Context) {
-        let Some(mut ed) = self.editor.take() else { return };
+        let Some(mut ed) = self.editor.take() else {
+            return;
+        };
         self.sync_event_edit(&mut ed);
         let is_task = ed.ev.task_id.is_some();
         let title = if ed.is_new && is_task {
@@ -18,11 +20,24 @@ impl App {
         };
         let at = self.editor_spot(ctx, ids::event_editor().with(ed.ev.id), ed.anchor_rect);
         let stored = (!ed.is_new).then(|| self.data.event(ed.ev.id)).flatten();
-        let offer = Offer { delete: stored.is_some_and(|e| self.data.locked(e).is_none()), skip: stored.filter(|e| e.task_id.is_none()).map(|e| e.skipped), scope: ed.scope_ask };
+        let offer = Offer {
+            delete: stored.is_some_and(|e| self.data.locked(e).is_none()),
+            skip: stored.filter(|e| e.task_id.is_none()).map(|e| e.skipped),
+            scope: ed.scope_ask,
+        };
         let focus = ed.focus;
         let pressed = {
             let ed = std::cell::RefCell::new(&mut ed);
-            self.edit_window(ctx, "event_editor", title, at, focus, offer, |_| ed.borrow().changed(), |app, ui| app.event_form(ui, &mut ed.borrow_mut()))
+            self.edit_window(
+                ctx,
+                "event_editor",
+                title,
+                at,
+                focus,
+                offer,
+                |_| ed.borrow().changed(),
+                |app, ui| app.event_form(ui, &mut ed.borrow_mut()),
+            )
         };
         self.finish_event_edit(ctx, ed, pressed);
     }
@@ -34,7 +49,9 @@ impl App {
             self.sync_task_edit(t);
         }
         let Some(base) = ed.base.as_ref() else { return };
-        let Some(now) = self.shown_event(ed.ev.id) else { return };
+        let Some(now) = self.shown_event(ed.ev.id) else {
+            return;
+        };
         if (now.start, now.end, now.all_day) != (base.start, base.end, base.all_day) {
             (ed.ev.start, ed.ev.end, ed.ev.all_day) = (now.start, now.end, now.all_day);
         }
@@ -66,7 +83,11 @@ impl App {
         let look = self.pick_look();
         let muted = self.pal.muted;
         // a read-only event: only Skip and the side notes can change
-        let locked = if ed.is_new { None } else { self.data.locked(&ed.ev) };
+        let locked = if ed.is_new {
+            None
+        } else {
+            self.data.locked(&ed.ev)
+        };
         let open = self.data.open_in_of(ed.ev.calendar);
         let provider = self.data.map_provider_of(ed.ev.calendar);
         if let Some(why) = locked {
@@ -82,10 +103,24 @@ impl App {
         let mut notes = ed.ev.notes.clone();
         // a read-only event's place can still be looked up: the button keeps
         // its row under the place, and is drawn after the fields, enabled
-        let maps_link = ed.ev.place.as_ref().filter(|_| locked.is_some() && !is_task).and_then(|p| open.link(p));
+        let maps_link = ed
+            .ev
+            .place
+            .as_ref()
+            .filter(|_| locked.is_some() && !is_task)
+            .and_then(|p| open.link(p));
         let mut maps_at = None;
         ui.add_enabled_ui(locked.is_none(), |ui| {
-            save |= editor_title(ui, &mut ed.ev.title, if is_task { tr("New task") } else { tr("New event") }, &mut to_title);
+            save |= editor_title(
+                ui,
+                &mut ed.ev.title,
+                if is_task {
+                    tr("New task")
+                } else {
+                    tr("New event")
+                },
+                &mut to_title,
+            );
             let was_all_day = ed.ev.all_day;
             ui.checkbox(&mut ed.ev.all_day, tr("All day"));
             if ed.ev.all_day && !was_all_day {
@@ -127,17 +162,41 @@ impl App {
                     let (mut eh, mut em) = (ed.ev.end.hour(), ed.ev.end.minute());
                     let start_m = (sh * 60 + sm) as i64;
                     // the end's list runs a day on from the start, as it may end tomorrow
-                    let time = |ui: &mut egui::Ui, h: &mut u32, m: &mut u32, after: Option<String>| -> bool {
+                    let time = |ui: &mut egui::Ui,
+                                h: &mut u32,
+                                m: &mut u32,
+                                after: Option<String>|
+                     -> bool {
                         let mut ch = false;
                         ui.horizontal(|ui| {
                             let end = after.is_some();
-                            let (salt, lo, hi, from) = if end { ("eend", start_m + 15, start_m + 24 * 60, Some(start_m)) } else { ("estart", 0, 24 * 60 - 15, None) };
+                            let (salt, lo, hi, from) = if end {
+                                ("eend", start_m + 15, start_m + 24 * 60, Some(start_m))
+                            } else {
+                                ("estart", 0, 24 * 60 - 15, None)
+                            };
                             ch |= super::pickers::clock_fields(ui, |ui| {
-                                let hc = ui.add(egui::DragValue::new(h).range(0..=23).speed(0.1).custom_formatter(|v, _| format!("{:02}", v as u32))).changed();
+                                let hc = ui
+                                    .add(
+                                        egui::DragValue::new(h)
+                                            .range(0..=23)
+                                            .speed(0.1)
+                                            .custom_formatter(|v, _| format!("{:02}", v as u32)),
+                                    )
+                                    .changed();
                                 ui.label(":");
-                                hc | ui.add(egui::DragValue::new(m).range(0..=59).speed(0.25).custom_formatter(|v, _| format!("{:02}", v as u32))).changed()
+                                hc | ui
+                                    .add(
+                                        egui::DragValue::new(m)
+                                            .range(0..=59)
+                                            .speed(0.25)
+                                            .custom_formatter(|v, _| format!("{:02}", v as u32)),
+                                    )
+                                    .changed()
                             });
-                            if let Some(v) = time_pick(ui, salt, (*h * 60 + *m) as i64, lo, hi, from, hour12) {
+                            if let Some(v) =
+                                time_pick(ui, salt, (*h * 60 + *m) as i64, lo, hi, from, hour12)
+                            {
                                 let v = v.rem_euclid(24 * 60) as u32;
                                 (*h, *m) = (v / 60, v % 60);
                                 ch = true;
@@ -145,7 +204,9 @@ impl App {
                             if hour12 {
                                 let h12 = if *h % 12 == 0 { 12 } else { *h % 12 };
                                 let ap = if *h < 12 { "AM" } else { "PM" };
-                                ui.label(RichText::new(format!("{h12}:{:02} {ap}", *m)).color(muted));
+                                ui.label(
+                                    RichText::new(format!("{h12}:{:02} {ap}", *m)).color(muted),
+                                );
                             }
                             if let Some(a) = after {
                                 ui.label(RichText::new(a).color(muted).size(theme::size::SMALL));
@@ -178,12 +239,23 @@ impl App {
                     ui.end_row();
                 }
                 editor_label(ui, tr("Calendar"), muted);
-                let name = self.data.calendar(ed.ev.calendar).map(|c| c.name.clone()).unwrap_or_default();
-                egui::ComboBox::from_id_salt("cal").selected_text(name).show_ui(ui, |ui| {
-                    for c in self.data.calendars.iter().filter(|c| c.writable()) {
-                        ui.selectable_value(&mut ed.ev.calendar, c.id, RichText::new(format!("{} {}", icons::CIRCLE, c.name)).color(rgb(c.color)));
-                    }
-                });
+                let name = self
+                    .data
+                    .calendar(ed.ev.calendar)
+                    .map(|c| c.name.clone())
+                    .unwrap_or_default();
+                egui::ComboBox::from_id_salt("cal")
+                    .selected_text(name)
+                    .show_ui(ui, |ui| {
+                        for c in self.data.calendars.iter().filter(|c| c.writable()) {
+                            ui.selectable_value(
+                                &mut ed.ev.calendar,
+                                c.id,
+                                RichText::new(format!("{} {}", icons::CIRCLE, c.name))
+                                    .color(rgb(c.color)),
+                            );
+                        }
+                    });
                 ui.end_row();
                 if !is_task {
                     // a task's block takes its list's colour and its task's repeat
@@ -198,13 +270,24 @@ impl App {
                     ui.end_row();
                     if maps_link.is_some() {
                         ui.label("");
-                        let size = ui.data(|d| d.get_temp::<egui::Vec2>(ids::maps_button())).unwrap_or_else(|| {
-                            egui::vec2(icon_button_w(ui, &open_place_label(open, true)), ui.spacing().interact_size.y)
-                        });
+                        let size = ui
+                            .data(|d| d.get_temp::<egui::Vec2>(ids::maps_button()))
+                            .unwrap_or_else(|| {
+                                egui::vec2(
+                                    icon_button_w(ui, &open_place_label(open, true)),
+                                    ui.spacing().interact_size.y,
+                                )
+                            });
                         maps_at = Some(ui.allocate_exact_size(size, egui::Sense::hover()).0);
                         ui.end_row();
                     }
-                    if let Some(spot) = ed.ev.place.as_ref().and_then(|p| p.geo).filter(|_| locked.is_none()) {
+                    if let Some(spot) = ed
+                        .ev
+                        .place
+                        .as_ref()
+                        .and_then(|p| p.geo)
+                        .filter(|_| locked.is_none())
+                    {
                         ui.label("");
                         place_map(ui, "event", spot, provider);
                         ui.end_row();
@@ -212,19 +295,35 @@ impl App {
                     let day = ed.ev.start.date();
                     let label = |ui: &mut egui::Ui, t: &str| editor_label(ui, t, muted);
                     let tip = tr("Saving adds a copy of this event each time, up to the last one");
-                    repeat_ui::repeat_rows(ui, "erep", &mut ed.repeat, &mut ed.ends, day, look, false, &label, Some(tip), None);
+                    repeat_ui::repeat_rows(
+                        ui,
+                        "erep",
+                        &mut ed.repeat,
+                        &mut ed.ends,
+                        day,
+                        look,
+                        false,
+                        &label,
+                        Some(tip),
+                        None,
+                    );
                 }
-        });
-        // a task's block shows the whole task, as its own editor does
-        if let Some(t) = ed.task.as_mut() {
-            ui.add_space(theme::space::SNUG);
-            ui.separator();
-            ui.add_space(theme::space::HAIR);
-            self.task_fields(ui, t);
-        }
+            });
+            // a task's block shows the whole task, as its own editor does
+            if let Some(t) = ed.task.as_mut() {
+                ui.add_space(theme::space::SNUG);
+                ui.separator();
+                ui.add_space(theme::space::HAIR);
+                self.task_fields(ui, t);
+            }
         });
         if let (Some(url), Some(at)) = (&maps_link, maps_at) {
-            let b = open_place_button(&mut ui.new_child(egui::UiBuilder::new().max_rect(at)), url, open, true);
+            let b = open_place_button(
+                &mut ui.new_child(egui::UiBuilder::new().max_rect(at)),
+                url,
+                open,
+                true,
+            );
             if (b.size() - at.size()).length() > 0.5 {
                 ui.data_mut(|d| d.insert_temp(ids::maps_button(), b.size()));
                 ui.ctx().request_discard("the map button took other room");
@@ -252,12 +351,25 @@ impl App {
             // its own notes, to read and copy from
             ui.add_space(theme::space::TIGHT);
             let mut notes = ed.ev.notes.as_str();
-            ui.add(egui::TextEdit::multiline(&mut notes).desired_rows(2).desired_width(f32::INFINITY));
+            ui.add(
+                egui::TextEdit::multiline(&mut notes)
+                    .desired_rows(2)
+                    .desired_width(f32::INFINITY),
+            );
         }
         if locked.is_some() || !ed.ev.side_notes.is_empty() {
             ui.add_space(theme::space::SNUG);
-            ui.label(RichText::new(tr("Side notes · kept in this app only")).size(theme::size::SMALL).color(muted));
-            save |= editor_notes(ui, &mut ed.ev.side_notes, tr("Your own notes on this event"), &mut to_notes);
+            ui.label(
+                RichText::new(tr("Side notes · kept in this app only"))
+                    .size(theme::size::SMALL)
+                    .color(muted),
+            );
+            save |= editor_notes(
+                ui,
+                &mut ed.ev.side_notes,
+                tr("Your own notes on this event"),
+                &mut to_notes,
+            );
         }
         ed.focus = to_title || to_notes;
         save
@@ -272,7 +384,11 @@ impl App {
             Off,
         }
         let muted = self.pal.muted;
-        let cal = self.data.prefs.buffer_for(ev.calendar).map(|c| (c.before_min, c.after_min));
+        let cal = self
+            .data
+            .prefs
+            .buffer_for(ev.calendar)
+            .map(|c| (c.before_min, c.after_min));
         let mut mode = match ev.buffer {
             None => Mode::Calendar,
             Some(b) if b == EventBuffer::default() => Mode::Off,
@@ -286,11 +402,14 @@ impl App {
                 Mode::Own => tr("Own"),
                 Mode::Off => tr("None"),
             };
-            egui::ComboBox::from_id_salt("ebufmode").width(52.0).selected_text(name(mode)).show_ui(ui, |ui| {
-                for m in [Mode::Calendar, Mode::Own, Mode::Off] {
-                    ui.selectable_value(&mut mode, m, name(m));
-                }
-            });
+            egui::ComboBox::from_id_salt("ebufmode")
+                .width(52.0)
+                .selected_text(name(mode))
+                .show_ui(ui, |ui| {
+                    for m in [Mode::Calendar, Mode::Own, Mode::Off] {
+                        ui.selectable_value(&mut mode, m, name(m));
+                    }
+                });
             if mode != was {
                 ev.buffer = match mode {
                     Mode::Calendar => None,
@@ -298,7 +417,10 @@ impl App {
                     // starts from the calendar's lengths, else a quarter hour each
                     Mode::Own => {
                         let (b, a) = cal.unwrap_or((15, 15));
-                        Some(EventBuffer { before_min: b, after_min: a })
+                        Some(EventBuffer {
+                            before_min: b,
+                            after_min: a,
+                        })
                     }
                 };
             }
@@ -312,7 +434,9 @@ impl App {
                 }
                 (Mode::Calendar, _) => {
                     let what = match cal {
-                        Some((b, a)) => trf("{} before · {} after", &[&buffer_len(b), &buffer_len(a)]),
+                        Some((b, a)) => {
+                            trf("{} before · {} after", &[&buffer_len(b), &buffer_len(a)])
+                        }
                         None => tr("none set").into(),
                     };
                     ui.label(small(what));
@@ -323,7 +447,13 @@ impl App {
     }
 
     pub(super) fn finish_event_edit(&mut self, ctx: &egui::Context, mut ed: EventEdit, p: Pressed) {
-        let Pressed { save, cancel, delete, skip, .. } = p;
+        let Pressed {
+            save,
+            cancel,
+            delete,
+            skip,
+            ..
+        } = p;
         if skip {
             // the editor stays open, showing Unskip
             self.toggle_skip(ctx, ed.ev.id);
@@ -336,10 +466,16 @@ impl App {
         }
         // one of a repeat's events asks first which of them the edit or the
         // deletion is for; a new repeat set on it makes a repeat of its own
-        let in_series = !ed.is_new && self.data.locked(&ed.ev).is_none() && self.data.series_others(ed.ev.id) > 0;
+        let in_series = !ed.is_new
+            && self.data.locked(&ed.ev).is_none()
+            && self.data.series_others(ed.ev.id) > 0;
         let series = in_series && ed.repeat == Repeat::None;
         if p.scope.is_none() && ((save && series) || (delete && in_series)) {
-            ed.scope_ask = Some(if save { ScopeFor::Save } else { ScopeFor::Delete });
+            ed.scope_ask = Some(if save {
+                ScopeFor::Save
+            } else {
+                ScopeFor::Delete
+            });
             return self.editor = Some(ed);
         }
         if save && ed.task.as_mut().is_some_and(|t| t.read_text().is_err()) {

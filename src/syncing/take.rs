@@ -1,7 +1,7 @@
 //! Taking in what the background threads hand back.
 
-use crate::strings::{tr, trf};
 use super::*;
+use crate::strings::{tr, trf};
 
 impl App {
     /// Takes in whatever the background work has finished.
@@ -33,11 +33,23 @@ impl App {
                     match res {
                         Ok(g) => {
                             let (server, user) = (g.caldav(), g.username.clone());
-                            if self.data.accounts.iter().any(|a| a.server == server && a.username == user) {
-                                self.acct_error = Some(tr("This account is already connected.").into());
+                            if self
+                                .data
+                                .accounts
+                                .iter()
+                                .any(|a| a.server == server && a.username == user)
+                            {
+                                self.acct_error =
+                                    Some(tr("This account is already connected.").into());
                             } else {
                                 let id = self.data.new_id();
-                                self.data.accounts.push(Account { id, server, username: user, nextcloud: true, ..Default::default() });
+                                self.data.accounts.push(Account {
+                                    id,
+                                    server,
+                                    username: user,
+                                    nextcloud: true,
+                                    ..Default::default()
+                                });
                                 self.sync_account(ctx, id, Some(g.app_password));
                             }
                         }
@@ -50,14 +62,36 @@ impl App {
                     }
                     match res {
                         Ok(g) => {
-                            let server = if g.microsoft { format!("microsoft:{}", g.email.to_lowercase()) } else { sync::google::server(&g.email) };
+                            let server = if g.microsoft {
+                                format!("microsoft:{}", g.email.to_lowercase())
+                            } else {
+                                sync::google::server(&g.email)
+                            };
                             if self.data.accounts.iter().any(|a| a.server == server) {
-                                self.acct_error = Some(tr("This account is already connected.").into());
+                                self.acct_error =
+                                    Some(tr("This account is already connected.").into());
                             } else {
                                 let id = self.data.new_id();
-                                self.data.accounts.push(Account { id, server, username: g.email, google: !g.microsoft, microsoft: g.microsoft, client_id: Some(g.client_id), ..Default::default() });
+                                self.data.accounts.push(Account {
+                                    id,
+                                    server,
+                                    username: g.email,
+                                    google: !g.microsoft,
+                                    microsoft: g.microsoft,
+                                    client_id: Some(g.client_id),
+                                    ..Default::default()
+                                });
                                 if let Ok(mut cache) = self.sync.tokens.lock() {
-                                    cache.insert(id, (g.access, std::time::Instant::now() + std::time::Duration::from_secs(g.expires_in.saturating_sub(60))));
+                                    cache.insert(
+                                        id,
+                                        (
+                                            g.access,
+                                            std::time::Instant::now()
+                                                + std::time::Duration::from_secs(
+                                                    g.expires_in.saturating_sub(60),
+                                                ),
+                                        ),
+                                    );
                                 }
                                 self.g_secret.clear();
                                 self.sub_kind = 0;
@@ -73,11 +107,20 @@ impl App {
                         Ok(sync::proton::SignIn::Done(g)) => {
                             let server = format!("proton:{}", username.to_lowercase());
                             if self.data.accounts.iter().any(|a| a.server == server) {
-                                self.acct_error = Some(tr("This account is already connected.").into());
-                                crate::worker::spawn("sign-out", move || sync::proton::sign_out(sync::proton::API, &g.uid, &g.access));
+                                self.acct_error =
+                                    Some(tr("This account is already connected.").into());
+                                crate::worker::spawn("sign-out", move || {
+                                    sync::proton::sign_out(sync::proton::API, &g.uid, &g.access)
+                                });
                             } else {
                                 let id = self.data.new_id();
-                                self.data.accounts.push(Account { id, server, username, proton: true, ..Default::default() });
+                                self.data.accounts.push(Account {
+                                    id,
+                                    server,
+                                    username,
+                                    proton: true,
+                                    ..Default::default()
+                                });
                                 if let Ok(mut cache) = self.sync.tokens.lock() {
                                     cache.insert(id, (g.access, std::time::Instant::now()));
                                 }
@@ -86,7 +129,11 @@ impl App {
                                 self.pr_second.clear();
                                 self.pr_human = None;
                                 self.sub_kind = 0;
-                                self.sync_account(ctx, id, Some(sync::proton::pack(&g.uid, &g.refresh, &g.key_pass)));
+                                self.sync_account(
+                                    ctx,
+                                    id,
+                                    Some(sync::proton::pack(&g.uid, &g.refresh, &g.key_pass)),
+                                );
                             }
                         }
                         Ok(sync::proton::SignIn::Human { token, url }) => {
@@ -97,20 +144,29 @@ impl App {
                         Err(e) => {
                             self.pr_human = None;
                             self.acct_error = Some(match e {
-                                sync::SyncError::Auth => tr("Proton refused the user name or password.").into(),
+                                sync::SyncError::Auth => {
+                                    tr("Proton refused the user name or password.").into()
+                                }
                                 e => e.text(),
                             });
                         }
                     }
                 }
                 SyncDone::Link { cal, res } => {
-                    let Some(c) = self.data.calendar_mut(cal) else { continue };
+                    let Some(c) = self.data.calendar_mut(cal) else {
+                        continue;
+                    };
                     match res {
                         Ok(url) => {
                             c.url = Some(url);
                             self.sync_feed(ctx, cal);
                         }
-                        Err(e) => c.error = Some(trf("Its link is in the keyring and could not be read. {}", &[&e])),
+                        Err(e) => {
+                            c.error = Some(trf(
+                                "Its link is in the keyring and could not be read. {}",
+                                &[&e],
+                            ))
+                        }
                     }
                 }
                 SyncDone::LinkKept { cal, res } => {
@@ -140,14 +196,18 @@ impl App {
         }
         // on start, every 15 minutes, and when the window is come back to;
         // never while it is minimised
-        let (focused, minimized) = ctx.input(|i| (i.focused, i.viewport().minimized.unwrap_or(false)));
-        let came_back = focused && !self.was_focused && time - self.last_auto_sync > SYNC_ON_FOCUS_S;
+        let (focused, minimized) =
+            ctx.input(|i| (i.focused, i.viewport().minimized.unwrap_or(false)));
+        let came_back =
+            focused && !self.was_focused && time - self.last_auto_sync > SYNC_ON_FOCUS_S;
         self.was_focused = focused;
         if !self.synced_on_start {
             self.reshadow();
             self.keep_private_links(ctx);
         }
-        if (!self.synced_on_start || time - self.last_auto_sync > SYNC_EVERY_S || came_back) && !minimized {
+        if (!self.synced_on_start || time - self.last_auto_sync > SYNC_EVERY_S || came_back)
+            && !minimized
+        {
             self.synced_on_start = true;
             self.last_auto_sync = time;
             self.sync_due(ctx, time);
@@ -171,14 +231,22 @@ impl App {
                 }
                 self.pull_account(ctx, account);
             }
-            sync::Taken::SignInFailed { server, user, todoist, error } => {
+            sync::Taken::SignInFailed {
+                server,
+                user,
+                todoist,
+                error,
+            } => {
                 // nothing was kept: the form shows what went wrong
                 if !todoist {
                     (self.acct_server, self.acct_user) = (server, user);
                 }
                 self.acct_error = Some(error);
             }
-            sync::Taken::Pushed { outbox_changed: true, .. } => self.outbox_changed = Some(f64::NAN),
+            sync::Taken::Pushed {
+                outbox_changed: true,
+                ..
+            } => self.outbox_changed = Some(f64::NAN),
             _ => {}
         }
         true

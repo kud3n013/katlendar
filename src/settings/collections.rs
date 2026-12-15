@@ -8,7 +8,14 @@ impl App {
     /// its title, what the page is for, the default picker, then the row that
     /// adds one. Every such page goes through here so they stay alike: put a
     /// new collection page's top through it too, not by hand.
-    fn collection_top(&mut self, ui: &mut egui::Ui, title: &str, desc: &str, default: impl FnOnce(&mut Self, &mut egui::Ui), add: impl FnOnce(&mut Self, &mut egui::Ui)) {
+    fn collection_top(
+        &mut self,
+        ui: &mut egui::Ui,
+        title: &str,
+        desc: &str,
+        default: impl FnOnce(&mut Self, &mut egui::Ui),
+        add: impl FnOnce(&mut Self, &mut egui::Ui),
+    ) {
         page_top(ui, title, desc);
         default(self, ui);
         ui.add_space(theme::space::ITEM);
@@ -19,9 +26,35 @@ impl App {
     /// Manage calendars: show or hide, rename, recolour, add and remove.
     pub(super) fn page_active(&mut self, ui: &mut egui::Ui) {
         if finding(ui) {
-            let names: Vec<&str> = self.data.calendars.iter().map(|c| c.name.as_str()).collect();
-            let words = [&["show", "hide", "colour", "color", "rename", "add", "remove", "delete", "new calendar", "default"][..], &names].concat();
-            page_result(ui, Page::ActiveCalendars, tr("Manage calendars"), tr("Show or hide calendars, rename, recolour, add or remove them"), &words);
+            let names: Vec<&str> = self
+                .data
+                .calendars
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect();
+            let words = [
+                &[
+                    "show",
+                    "hide",
+                    "colour",
+                    "color",
+                    "rename",
+                    "add",
+                    "remove",
+                    "delete",
+                    "new calendar",
+                    "default",
+                ][..],
+                &names,
+            ]
+            .concat();
+            page_result(
+                ui,
+                Page::ActiveCalendars,
+                tr("Manage calendars"),
+                tr("Show or hide calendars, rename, recolour, add or remove them"),
+                &words,
+            );
             return;
         }
         let ctx = ui.ctx().clone();
@@ -57,7 +90,18 @@ impl App {
             },
         );
         let own_count = self.data.calendars.iter().filter(|c| c.is_local()).count();
-        let counts: Vec<usize> = self.data.calendars.iter().map(|c| self.data.events.iter().filter(|e| e.calendar == c.id).count()).collect();
+        let counts: Vec<usize> = self
+            .data
+            .calendars
+            .iter()
+            .map(|c| {
+                self.data
+                    .events
+                    .iter()
+                    .filter(|e| e.calendar == c.id)
+                    .count()
+            })
+            .collect();
         let mut remove: Option<u64> = None;
         let mut ask: Option<Option<u64>> = None;
         for (i, c) in self.data.calendars.iter_mut().enumerate() {
@@ -65,10 +109,22 @@ impl App {
             let synced = c.account.is_some();
             let cid = c.id;
             let events = trn(counts[i], "1 event", "{} events", &[&counts[i]]);
-            let what = if synced && c.read_only { tr("from an account, read-only").to_string() } else if synced { trf("from an account, {}", &[&events]) } else if subscribed { tr("subscribed, read-only").to_string() } else { events };
+            let what = if synced && c.read_only {
+                tr("from an account, read-only").to_string()
+            } else if synced {
+                trf("from an account, {}", &[&events])
+            } else if subscribed {
+                tr("subscribed, read-only").to_string()
+            } else {
+                events
+            };
             // the buttons first; the name takes what is left. They show on
             // hover, keeping their room so nothing moves
-            let hover = self.confirm_remove == Some(cid) || ui.rect_contains_pointer(egui::Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), ROW_H)));
+            let hover = self.confirm_remove == Some(cid)
+                || ui.rect_contains_pointer(egui::Rect::from_min_size(
+                    ui.cursor().min,
+                    vec2(ui.available_width(), ROW_H),
+                ));
             ui.allocate_ui_with_layout(vec2(ui.available_width(), ROW_H), Layout::right_to_left(Align::Center), |ui| {
                 {
                     if self.confirm_remove == Some(cid) {
@@ -154,8 +210,30 @@ impl App {
     pub(super) fn page_lists(&mut self, ui: &mut egui::Ui) {
         if finding(ui) {
             let names: Vec<&str> = self.data.lists.iter().map(|l| l.name.as_str()).collect();
-            let words = [&["task list", "inbox", "icon", "colour", "color", "rename", "add", "remove", "delete", "new list", "default"][..], &names].concat();
-            page_result(ui, Page::Lists, tr("Manage task lists"), tr("Rename task lists, change their colour and icon, add or remove them"), &words);
+            let words = [
+                &[
+                    "task list",
+                    "inbox",
+                    "icon",
+                    "colour",
+                    "color",
+                    "rename",
+                    "add",
+                    "remove",
+                    "delete",
+                    "new list",
+                    "default",
+                ][..],
+                &names,
+            ]
+            .concat();
+            page_result(
+                ui,
+                Page::Lists,
+                tr("Manage task lists"),
+                tr("Rename task lists, change their colour and icon, add or remove them"),
+                &words,
+            );
             return;
         }
         let (muted, side, text) = (self.pal.muted, self.pal.side, self.pal.text);
@@ -167,31 +245,64 @@ impl App {
                 // where a task goes when no list is picked for it
                 let mut default = app.data.default_list();
                 let was = default;
-                let lists: Vec<(u64, String)> =
-                    std::iter::once(0).chain(app.data.lists.iter().filter(|l| !l.read_only).map(|l| l.id)).map(|id| (id, app.data.list_title(id))).collect();
-                row(ui, tr("Default task list"), tr("A new task goes to this list unless you pick another"), |ui| combo(ui, "deflist", &mut default, &lists));
+                let lists: Vec<(u64, String)> = std::iter::once(0)
+                    .chain(app.data.lists.iter().filter(|l| !l.read_only).map(|l| l.id))
+                    .map(|id| (id, app.data.list_title(id)))
+                    .collect();
+                row(
+                    ui,
+                    tr("Default task list"),
+                    tr("A new task goes to this list unless you pick another"),
+                    |ui| combo(ui, "deflist", &mut default, &lists),
+                );
                 if default != was {
                     // a default is no undo step
-                    let _ = app.data.run(Command::SetDefaultList { id: default }, App::now());
+                    let _ = app
+                        .data
+                        .run(Command::SetDefaultList { id: default }, App::now());
                     app.commit();
                 }
             },
             |app, ui| {
-                if let Some(name) = add_row(ui, &mut app.new_list_name, tr("New list name"), tr("+ Add list"), |_| {}) {
+                if let Some(name) = add_row(
+                    ui,
+                    &mut app.new_list_name,
+                    tr("New list name"),
+                    tr("+ Add list"),
+                    |_| {},
+                ) {
                     let _ = app.act(Command::AddList { name });
                 }
             },
         );
-        let ids: Vec<u64> = std::iter::once(0).chain(self.data.lists.iter().map(|l| l.id)).collect();
+        let ids: Vec<u64> = std::iter::once(0)
+            .chain(self.data.lists.iter().map(|l| l.id))
+            .collect();
         let mut remove: Option<u64> = None;
         for lid in ids {
             let (mut name, color, icon) = self.data.list_look(lid);
-            let synced = self.data.lists.iter().any(|l| l.id == lid && l.account.is_some());
-            let count = self.data.tasks.iter().filter(|t| t.list == lid && !t.done).count();
+            let synced = self
+                .data
+                .lists
+                .iter()
+                .any(|l| l.id == lid && l.account.is_some());
+            let count = self
+                .data
+                .tasks
+                .iter()
+                .filter(|t| t.list == lid && !t.done)
+                .count();
             let open = trn(count, "1 open task", "{} open tasks", &[&count]);
-            let what = if synced { trf("from an account, {}", &[&open]) } else { open };
+            let what = if synced {
+                trf("from an account, {}", &[&open])
+            } else {
+                open
+            };
             // the button first; the name takes what is left
-            let hover = ui.rect_contains_pointer(egui::Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), ROW_H)));
+            let hover = ui.rect_contains_pointer(egui::Rect::from_min_size(
+                ui.cursor().min,
+                vec2(ui.available_width(), ROW_H),
+            ));
             ui.allocate_ui_with_layout(vec2(ui.available_width(), ROW_H), Layout::right_to_left(Align::Center), |ui| {
                 if lid == 0 {
                     ui.label(RichText::new(tr("always there")).size(theme::size::LABEL).color(muted));

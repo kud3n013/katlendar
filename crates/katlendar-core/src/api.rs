@@ -12,34 +12,115 @@ use crate::strings::{tr, trf, trn};
 use chrono::{Duration, NaiveDate, NaiveDateTime, Timelike};
 use serde::{Deserialize, Serialize};
 
+/// The safe input surface for creating a task. Internal sync fields are not
+/// part of this type; ids and defaults are assigned by [`Data::run`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct TaskRequest {
+    pub title: String,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub due: Option<NaiveDate>,
+    #[serde(default)]
+    pub earliest: Option<NaiveDate>,
+    #[serde(default)]
+    pub priority: u8,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// The list, or the configured default list when omitted. Zero is Inbox.
+    #[serde(default)]
+    pub list: Option<u64>,
+    #[serde(default)]
+    pub duration_min: Option<i64>,
+    /// When present, the task is created with its first calendar block.
+    #[serde(default)]
+    pub start: Option<NaiveDateTime>,
+    #[serde(default)]
+    pub end: Option<NaiveDateTime>,
+}
+
+/// The safe input surface for creating an event. Internal sync fields are not
+/// part of this type; ids, repeat metadata and defaults are assigned by
+/// [`Data::run`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct EventRequest {
+    pub title: String,
+    pub start: NaiveDateTime,
+    pub end: NaiveDateTime,
+    #[serde(default)]
+    pub calendar: Option<u64>,
+    #[serde(default)]
+    pub all_day: bool,
+    #[serde(default)]
+    pub notes: String,
+}
+
 /// A change to the data.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
 pub enum Command {
+    /// Creates a task from the small, user-facing request used by agents.
+    CreateTask {
+        request: TaskRequest,
+    },
+    /// Creates an event from the small, user-facing request used by agents.
+    CreateEvent {
+        request: EventRequest,
+    },
     /// Ticks or unticks a task; a repeating one leaves its next copy behind.
-    ToggleTask { id: u64 },
+    ToggleTask {
+        id: u64,
+    },
     /// Deletes a task and its blocks on the calendar.
-    DeleteTask { id: u64 },
+    DeleteTask {
+        id: u64,
+    },
     /// Deletes one event, or unschedules one session of a task.
-    DeleteEvent { id: u64 },
+    DeleteEvent {
+        id: u64,
+    },
     /// Deletes the events of a repeat that `scope` names.
-    DeleteFromSeries { id: u64, scope: SeriesScope },
+    DeleteFromSeries {
+        id: u64,
+        scope: SeriesScope,
+    },
     /// Puts a task on the calendar at `start` and applies the due-date rules.
-    ScheduleTask { task: u64, start: NaiveDateTime },
+    ScheduleTask {
+        task: u64,
+        start: NaiveDateTime,
+    },
     /// Moves a task's session to the next free working time.
-    RescheduleSession { id: u64 },
+    RescheduleSession {
+        id: u64,
+    },
     /// Books another session of the same length after this one.
-    FollowUp { id: u64 },
+    FollowUp {
+        id: u64,
+    },
     /// Ends a running session now and books the rest of its time later.
-    SplitSession { id: u64 },
+    SplitSession {
+        id: u64,
+    },
     /// Plans open tasks into free time, or only those of one list.
-    Plan { list: Option<u64> },
+    Plan {
+        list: Option<u64>,
+    },
     /// Adds a new event; a `repeat` lays out a copy for each time until it
     /// `ends`, all of one series.
-    AddEvent { event: Event, repeat: Repeat, ends: Ends },
+    AddEvent {
+        event: Event,
+        repeat: Repeat,
+        ends: Ends,
+    },
     /// Makes a new task with `event` as its first block. `due` is the task's
     /// due date; a repeat without one counts from the block's day.
-    AddTaskBlock { event: Event, task: Task, due: Option<NaiveDate>, repeat: Repeat, ends: Ends },
+    AddTaskBlock {
+        event: Event,
+        task: Task,
+        due: Option<NaiveDate>,
+        repeat: Repeat,
+        ends: Ends,
+    },
     /// Saves an event as the event editor left it, adding it when new.
     /// `task`: the task of a block, as edited beside it (made when it is
     /// new). `repeat` lays out copies, as in `AddEvent`. `scope` takes the
@@ -56,71 +137,142 @@ pub enum Command {
     },
     /// Saves a task as the task editor left it; one deleted meanwhile comes
     /// back. Its blocks take its name and notes.
-    SaveTask { task: Task },
+    SaveTask {
+        task: Task,
+    },
     /// Saves a frame, adding it when new.
-    SaveFrame { frame: Frame },
-    DeleteFrame { id: u64 },
+    SaveFrame {
+        frame: Frame,
+    },
+    DeleteFrame {
+        id: u64,
+    },
     /// Sets or clears a task's due date.
-    SetDue { task: u64, due: Option<NaiveDate> },
+    SetDue {
+        task: u64,
+        due: Option<NaiveDate>,
+    },
     /// Adds a calendar of one's own, in the next colour of the palette.
-    AddCalendar { name: String },
+    AddCalendar {
+        name: String,
+    },
     /// Removes a calendar with its events and frames.
-    RemoveCalendar { id: u64 },
+    RemoveCalendar {
+        id: u64,
+    },
     /// Where a drawn block and a new event start.
-    SetDefaultCalendar { id: u64 },
+    SetDefaultCalendar {
+        id: u64,
+    },
     /// Adds a task list of one's own, in the next colour of the palette.
-    AddList { name: String },
+    AddList {
+        name: String,
+    },
     /// Removes one of one's own lists; its tasks go to the default list,
     /// or the Inbox when it was the default.
-    RemoveList { id: u64 },
+    RemoveList {
+        id: u64,
+    },
     /// Where a task goes when no list is picked for it; 0 is the Inbox.
-    SetDefaultList { id: u64 },
+    SetDefaultList {
+        id: u64,
+    },
     /// Renames the tags in `from` to `to` on every task, merging them when
     /// there are several.
-    RenameTags { from: Vec<String>, to: String },
+    RenameTags {
+        from: Vec<String>,
+        to: String,
+    },
     /// Takes the tags in `from` off every task.
-    RemoveTags { from: Vec<String> },
+    RemoveTags {
+        from: Vec<String>,
+    },
 }
 
 /// What a command did.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum Outcome {
+    TaskAdded {
+        task: u64,
+        event: Option<u64>,
+    },
     /// `next` is the copy a repeating task left behind.
-    TaskToggled { done: bool, next: Option<u64> },
+    TaskToggled {
+        done: bool,
+        next: Option<u64>,
+    },
     TaskDeleted,
     /// `session`: the event was a task's block, so the task lost a session.
-    EventDeleted { session: bool },
-    SeriesDeleted { count: usize },
+    EventDeleted {
+        session: bool,
+    },
+    SeriesDeleted {
+        count: usize,
+    },
     /// The block `event` was made. `ask_due`: it lies after the task's due
     /// date and the settings say to ask whether the due date moves to it.
-    TaskScheduled { event: u64, ask_due: Option<NaiveDate> },
-    SessionMoved { start: NaiveDateTime },
-    FollowUpBooked { event: u64, start: NaiveDateTime },
+    TaskScheduled {
+        event: u64,
+        ask_due: Option<NaiveDate>,
+    },
+    SessionMoved {
+        start: NaiveDateTime,
+    },
+    FollowUpBooked {
+        event: u64,
+        start: NaiveDateTime,
+    },
     /// `minutes` were cut off the session; `moved_to` is where they went,
     /// None when no free time was found for them.
-    SessionSplit { minutes: i64, moved_to: Option<NaiveDateTime> },
-    Planned { made: usize, left: usize },
+    SessionSplit {
+        minutes: i64,
+        moved_to: Option<NaiveDateTime>,
+    },
+    Planned {
+        made: usize,
+        left: usize,
+    },
     /// `count` events were added, the first `event` and its copies.
-    EventsAdded { event: u64, count: usize },
+    EventsAdded {
+        event: u64,
+        count: usize,
+    },
     /// `copies` of the event were laid out for a repeat set on it.
     /// `ask_due` as in `TaskScheduled`, for a task's block.
-    EventSaved { event: u64, copies: usize, ask_due: Option<NaiveDate> },
+    EventSaved {
+        event: u64,
+        copies: usize,
+        ask_due: Option<NaiveDate>,
+    },
     /// Only the side notes or buffer of a locked event were saved.
     SideNotesSaved,
     TaskSaved,
-    FrameSaved { frame: u64 },
+    FrameSaved {
+        frame: u64,
+    },
     FrameDeleted,
     DueSet,
-    CalendarAdded { id: u64 },
+    CalendarAdded {
+        id: u64,
+    },
     /// `forget_link`: the calendar's private link is kept in the system's
     /// keyring, which the caller clears.
-    CalendarRemoved { name: String, forget_link: bool },
-    ListAdded { id: u64 },
+    CalendarRemoved {
+        name: String,
+        forget_link: bool,
+    },
+    ListAdded {
+        id: u64,
+    },
     ListRemoved,
     DefaultSet,
     /// `to` is None when the tags were removed.
-    TagsChanged { from: Vec<String>, to: Option<String>, tasks: usize },
+    TagsChanged {
+        from: Vec<String>,
+        to: Option<String>,
+        tasks: usize,
+    },
     /// The command found nothing to change.
     Unchanged,
 }
@@ -132,11 +284,18 @@ pub enum Refusal {
     /// No event or task has that id, or the event is not a task's session.
     NotFound,
     /// The event is on a calendar that can't be changed here; says why.
-    Locked { why: String },
+    Locked {
+        why: String,
+    },
     NoFreeTime,
     /// Only a session that is running now, with time on both sides of now,
     /// can be split.
     NotRunning,
+    InvalidCalendar,
+    InvalidList,
+    InvalidTime,
+    InvalidPriority,
+    InvalidTag,
     /// A frame needs at least one weekday.
     NoDays,
 }
@@ -151,6 +310,12 @@ pub enum Query {
     Tasks { list: Option<u64>, open: bool },
     /// Calendars and task lists, with their ids.
     Collections,
+    /// Finds the first free planner slot at or after `from`.
+    FreeTime {
+        from: NaiveDateTime,
+        minutes: i64,
+        task: Option<u64>,
+    },
 }
 
 /// A calendar or task list as a query shows it: what a command needs to
@@ -163,12 +328,24 @@ pub struct Collection {
 }
 
 /// What a query found.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "answer", rename_all = "snake_case")]
 pub enum Answer {
-    Events { events: Vec<Event> },
-    Tasks { tasks: Vec<Task> },
-    Collections { calendars: Vec<Collection>, lists: Vec<Collection> },
+    Events {
+        events: Vec<Event>,
+    },
+    Tasks {
+        tasks: Vec<Task>,
+    },
+    Collections {
+        calendars: Vec<Collection>,
+        lists: Vec<Collection>,
+    },
+    FreeTime {
+        from: NaiveDateTime,
+        minutes: i64,
+        start: Option<NaiveDateTime>,
+    },
 }
 
 /// How a time is written in the messages below.
@@ -178,7 +355,8 @@ impl Outcome {
     /// What the window says about it, if anything.
     pub fn message(&self) -> Option<String> {
         Some(match self {
-            Outcome::TaskToggled { .. }
+            Outcome::TaskAdded { .. }
+            | Outcome::TaskToggled { .. }
             | Outcome::TaskScheduled { .. }
             | Outcome::SideNotesSaved
             | Outcome::TaskSaved
@@ -191,7 +369,9 @@ impl Outcome {
             | Outcome::Unchanged
             | Outcome::EventsAdded { count: 0..=1, .. }
             | Outcome::EventSaved { copies: 0, .. } => return None,
-            Outcome::EventsAdded { count: n, .. } | Outcome::EventSaved { copies: n, .. } => trn(*n, "Added 1 event", "Added {} events", &[n]),
+            Outcome::EventsAdded { count: n, .. } | Outcome::EventSaved { copies: n, .. } => {
+                trn(*n, "Added 1 event", "Added {} events", &[n])
+            }
             Outcome::FrameDeleted => tr("Frame deleted").into(),
             Outcome::CalendarRemoved { name, .. } => trf("Calendar \"{}\" removed", &[name]),
             Outcome::TagsChanged { from, to, tasks } => {
@@ -201,24 +381,39 @@ impl Outcome {
                     (None, 1) => trf("Removed #{}", &[&from[0]]),
                     (None, k) => trf("Removed {} tags", &[&k]),
                 };
-                format!("{what} · {}", trn(*tasks, "1 task changed", "{} tasks changed", &[tasks]))
+                format!(
+                    "{what} · {}",
+                    trn(*tasks, "1 task changed", "{} tasks changed", &[tasks])
+                )
             }
             Outcome::TaskDeleted => tr("Task deleted").into(),
             Outcome::EventDeleted { session: true } => tr("Session unscheduled").into(),
             Outcome::EventDeleted { session: false } => tr("Event deleted").into(),
-            Outcome::SeriesDeleted { count } => trn(*count, "Event deleted", "Deleted {} events", &[count]),
+            Outcome::SeriesDeleted { count } => {
+                trn(*count, "Event deleted", "Deleted {} events", &[count])
+            }
             Outcome::SessionMoved { start } => trf("Moved to {}", &[&start.format(WHEN)]),
             Outcome::FollowUpBooked { start, .. } => trf("Follow-up on {}", &[&start.format(WHEN)]),
-            Outcome::SessionSplit { minutes, moved_to: Some(at) } => {
-                trf("Remaining {} min moved to {}", &[minutes, &at.format(WHEN)])
+            Outcome::SessionSplit {
+                minutes,
+                moved_to: Some(at),
+            } => trf("Remaining {} min moved to {}", &[minutes, &at.format(WHEN)]),
+            Outcome::SessionSplit { moved_to: None, .. } => {
+                tr("Session shortened; no free time found for the rest").into()
             }
-            Outcome::SessionSplit { moved_to: None, .. } => tr("Session shortened; no free time found for the rest").into(),
             Outcome::Planned { made, left } => {
                 let planned = trn(*made, "Planned 1 session", "Planned {} sessions", &[made]);
                 if *made == 0 && *left == 0 {
                     tr("Nothing to plan").into()
                 } else if *left > 0 {
-                    trf("{}; {} did not fit in the next {} days", &[&planned, &trn(*left, "1 task", "{} tasks", &[left]), &PLAN_SPAN_DAYS])
+                    trf(
+                        "{}; {} did not fit in the next {} days",
+                        &[
+                            &planned,
+                            &trn(*left, "1 task", "{} tasks", &[left]),
+                            &PLAN_SPAN_DAYS,
+                        ],
+                    )
                 } else {
                     planned
                 }
@@ -240,7 +435,14 @@ impl Refusal {
             Refusal::NotFound => None,
             Refusal::Locked { why } => Some(why.clone()),
             Refusal::NoFreeTime => Some(tr("No free working time found in the next days").into()),
-            Refusal::NotRunning => Some(tr("Only a session that is running now can be split").into()),
+            Refusal::NotRunning => {
+                Some(tr("Only a session that is running now can be split").into())
+            }
+            Refusal::InvalidCalendar => Some(tr("Invalid calendar").into()),
+            Refusal::InvalidList => Some(tr("Invalid task list").into()),
+            Refusal::InvalidTime => Some(tr("End time must not be before start time").into()),
+            Refusal::InvalidPriority => Some(tr("Priority must be between 0 and 9").into()),
+            Refusal::InvalidTag => Some(tr("Tags must be non-empty words without spaces").into()),
             Refusal::NoDays => Some(tr("Pick at least one day").into()),
         }
     }
@@ -251,6 +453,8 @@ impl Data {
     /// as it was.
     pub fn run(&mut self, cmd: Command, now: NaiveDateTime) -> Result<Outcome, Refusal> {
         match cmd {
+            Command::CreateEvent { request } => self.create_event(request),
+            Command::CreateTask { request } => self.create_task(request, now),
             Command::ToggleTask { id } => self.toggle_task(id),
             Command::DeleteTask { id } => {
                 self.tasks.retain(|t| t.id != id);
@@ -266,7 +470,9 @@ impl Data {
             }
             Command::DeleteFromSeries { id, scope } => {
                 self.refuse_locked(self.event(id).ok_or(Refusal::NotFound)?)?;
-                Ok(Outcome::SeriesDeleted { count: self.delete_from_series(id, scope) })
+                Ok(Outcome::SeriesDeleted {
+                    count: self.delete_from_series(id, scope),
+                })
             }
             Command::ScheduleTask { task, start } => {
                 let (event, ask_due) = self.place_task(task, start).ok_or(Refusal::NotFound)?;
@@ -279,9 +485,26 @@ impl Data {
                 let (made, left) = self.plan_tasks_in(now, list);
                 Ok(Outcome::Planned { made, left })
             }
-            Command::AddEvent { event, repeat, ends } => Ok(self.add_event(event, repeat, ends)),
-            Command::AddTaskBlock { event, task, due, repeat, ends } => Ok(self.add_task_block(event, task, due, repeat, ends)),
-            Command::SaveEvent { event, task, repeat, ends, scope, base } => Ok(self.save_event(event, task, repeat, ends, scope, base)),
+            Command::AddEvent {
+                event,
+                repeat,
+                ends,
+            } => Ok(self.add_event(event, repeat, ends)),
+            Command::AddTaskBlock {
+                event,
+                task,
+                due,
+                repeat,
+                ends,
+            } => Ok(self.add_task_block(event, task, due, repeat, ends)),
+            Command::SaveEvent {
+                event,
+                task,
+                repeat,
+                ends,
+                scope,
+                base,
+            } => Ok(self.save_event(event, task, repeat, ends, scope, base)),
             Command::SaveTask { task } => {
                 let id = task.id;
                 match self.task_mut(id) {
@@ -309,7 +532,13 @@ impl Data {
             Command::AddCalendar { name } => {
                 let id = self.new_id();
                 let color = EVENT_COLORS[(self.calendars.len() * 3 + 1) % EVENT_COLORS.len()].0;
-                self.calendars.push(Calendar { id, name, color, visible: true, ..Default::default() });
+                self.calendars.push(Calendar {
+                    id,
+                    name,
+                    color,
+                    visible: true,
+                    ..Default::default()
+                });
                 Ok(Outcome::CalendarAdded { id })
             }
             Command::RemoveCalendar { id } => {
@@ -325,11 +554,19 @@ impl Data {
             Command::AddList { name } => {
                 let id = self.new_id();
                 let color = EVENT_COLORS[self.lists.len() % EVENT_COLORS.len()].0;
-                self.lists.push(TaskList { id, name, color, ..Default::default() });
+                self.lists.push(TaskList {
+                    id,
+                    name,
+                    color,
+                    ..Default::default()
+                });
                 Ok(Outcome::ListAdded { id })
             }
             Command::RemoveList { id } => {
-                self.lists.iter().find(|l| l.id == id).ok_or(Refusal::NotFound)?;
+                self.lists
+                    .iter()
+                    .find(|l| l.id == id)
+                    .ok_or(Refusal::NotFound)?;
                 self.remove_own_list(id);
                 Ok(Outcome::ListRemoved)
             }
@@ -339,11 +576,19 @@ impl Data {
             }
             Command::RenameTags { from, to } => {
                 let tasks = self.rename_tags(&from, &to);
-                Ok(Outcome::TagsChanged { from, to: Some(to), tasks })
+                Ok(Outcome::TagsChanged {
+                    from,
+                    to: Some(to),
+                    tasks,
+                })
             }
             Command::RemoveTags { from } => {
                 let tasks = self.remove_tags(&from);
-                Ok(Outcome::TagsChanged { from, to: None, tasks })
+                Ok(Outcome::TagsChanged {
+                    from,
+                    to: None,
+                    tasks,
+                })
             }
         }
     }
@@ -365,11 +610,43 @@ impl Data {
                 Answer::Events { events }
             }
             Query::Tasks { list, open } => Answer::Tasks {
-                tasks: self.tasks.iter().filter(|t| list.is_none_or(|l| t.list == l) && !(open && (t.done || t.archived))).cloned().collect(),
+                tasks: self
+                    .tasks
+                    .iter()
+                    .filter(|t| {
+                        list.is_none_or(|l| t.list == l) && !(open && (t.done || t.archived))
+                    })
+                    .cloned()
+                    .collect(),
             },
             Query::Collections => Answer::Collections {
-                calendars: self.calendars.iter().map(|c| Collection { id: c.id, name: c.name.clone(), color: c.color }).collect(),
-                lists: self.lists.iter().map(|l| Collection { id: l.id, name: l.name.clone(), color: l.color }).collect(),
+                calendars: self
+                    .calendars
+                    .iter()
+                    .map(|c| Collection {
+                        id: c.id,
+                        name: c.name.clone(),
+                        color: c.color,
+                    })
+                    .collect(),
+                lists: self
+                    .lists
+                    .iter()
+                    .map(|l| Collection {
+                        id: l.id,
+                        name: l.name.clone(),
+                        color: l.color,
+                    })
+                    .collect(),
+            },
+            Query::FreeTime {
+                from,
+                minutes,
+                task,
+            } => Answer::FreeTime {
+                from,
+                minutes,
+                start: self.next_free_slot(from, minutes, task.and_then(|id| self.task(id))),
             },
         }
     }
@@ -415,7 +692,11 @@ impl Data {
     /// Adds the calendar block for a task and applies the due-date rules.
     /// Returns the block's id and, when the settings say to ask, the day the
     /// due date could move to. None when there is no such task.
-    pub fn place_task(&mut self, task_id: u64, start: NaiveDateTime) -> Option<(u64, Option<NaiveDate>)> {
+    pub fn place_task(
+        &mut self,
+        task_id: u64,
+        start: NaiveDateTime,
+    ) -> Option<(u64, Option<NaiveDate>)> {
         let t = self.task(task_id)?.clone();
         let mins = t.duration_min.unwrap_or(self.prefs.default_task_min);
         let id = self.new_id();
@@ -459,7 +740,11 @@ impl Data {
     fn tidy_times(&self, ev: &mut Event) {
         if ev.all_day {
             ev.start = ev.start.date().and_time(chrono::NaiveTime::MIN);
-            ev.end = ev.end.date().and_time(chrono::NaiveTime::MIN).max(ev.start + Duration::days(1));
+            ev.end = ev
+                .end
+                .date()
+                .and_time(chrono::NaiveTime::MIN)
+                .max(ev.start + Duration::days(1));
         } else if ev.end <= ev.start {
             ev.end = ev.start + Duration::minutes(self.prefs.snap_min);
         }
@@ -478,6 +763,121 @@ impl Data {
             .collect()
     }
 
+    fn create_event(&mut self, request: EventRequest) -> Result<Outcome, Refusal> {
+        if request.end < request.start {
+            return Err(Refusal::InvalidTime);
+        }
+        let calendar = request.calendar.unwrap_or_else(|| self.default_calendar());
+        if !self.calendar(calendar).is_some_and(|c| c.writable()) {
+            return Err(Refusal::InvalidCalendar);
+        }
+        let event = Event {
+            id: self.new_id(),
+            title: request.title,
+            start: request.start,
+            end: request.end,
+            all_day: request.all_day,
+            calendar,
+            notes: request.notes,
+            ..Default::default()
+        };
+        self.run(
+            Command::AddEvent {
+                event,
+                repeat: Repeat::None,
+                ends: Ends::Never,
+            },
+            request.start,
+        )
+    }
+
+    fn create_task(
+        &mut self,
+        request: TaskRequest,
+        now: NaiveDateTime,
+    ) -> Result<Outcome, Refusal> {
+        if request.duration_min.is_some_and(|minutes| minutes <= 0)
+            || (request.start.is_none() && request.end.is_some())
+        {
+            return Err(Refusal::InvalidTime);
+        }
+        if request.priority > 9 {
+            return Err(Refusal::InvalidPriority);
+        }
+        if request
+            .tags
+            .iter()
+            .any(|tag| tag.trim().is_empty() || tag.contains(char::is_whitespace))
+        {
+            return Err(Refusal::InvalidTag);
+        }
+        let list = request.list.unwrap_or_else(|| self.default_list());
+        if list != 0 && !self.lists.iter().any(|l| l.id == list && !l.read_only) {
+            return Err(Refusal::InvalidList);
+        }
+        let Some(start) = request.start else {
+            let id = self.new_id();
+            let task = Task {
+                id,
+                title: request.title,
+                notes: request.notes,
+                due: request.due,
+                earliest: request.earliest,
+                priority: request.priority,
+                tags: request.tags,
+                list,
+                duration_min: request.duration_min,
+                ..Default::default()
+            };
+            self.run(Command::SaveTask { task }, now)?;
+            return Ok(Outcome::TaskAdded {
+                task: id,
+                event: None,
+            });
+        };
+        let end = request.end.unwrap_or_else(|| {
+            start + Duration::minutes(request.duration_min.unwrap_or(self.prefs.snap_min))
+        });
+        if end < start {
+            return Err(Refusal::InvalidTime);
+        }
+        let event = Event {
+            id: self.new_id(),
+            title: request.title,
+            start,
+            end,
+            notes: request.notes,
+            ..Default::default()
+        };
+        let result = self.run(
+            Command::AddTaskBlock {
+                event,
+                task: Task {
+                    list,
+                    due: request.due,
+                    earliest: request.earliest,
+                    priority: request.priority,
+                    tags: request.tags,
+                    duration_min: request.duration_min,
+                    ..Default::default()
+                },
+                due: request.due,
+                repeat: Repeat::None,
+                ends: Ends::Never,
+            },
+            start,
+        )?;
+        let event = match result {
+            Outcome::TaskScheduled { event, .. } => event,
+            _ => unreachable!("AddTaskBlock always schedules one task"),
+        };
+        let task = self.event(event).and_then(|e| e.task_id).unwrap();
+        Ok(Outcome::TaskAdded {
+            task,
+            event: Some(event),
+        })
+    }
+
     fn add_event(&mut self, mut ev: Event, repeat: Repeat, ends: Ends) -> Outcome {
         if ev.end <= ev.start {
             ev.end = ev.start + Duration::minutes(self.prefs.snap_min);
@@ -492,10 +892,20 @@ impl Data {
         self.events.extend(copies);
         let event = ev.id;
         self.events.push(ev);
-        Outcome::EventsAdded { event, count: times.len() + 1 }
+        Outcome::EventsAdded {
+            event,
+            count: times.len() + 1,
+        }
     }
 
-    fn add_task_block(&mut self, mut ev: Event, task: Task, due: Option<NaiveDate>, repeat: Repeat, ends: Ends) -> Outcome {
+    fn add_task_block(
+        &mut self,
+        mut ev: Event,
+        task: Task,
+        due: Option<NaiveDate>,
+        repeat: Repeat,
+        ends: Ends,
+    ) -> Outcome {
         if ev.end <= ev.start {
             ev.end = ev.start + Duration::minutes(self.prefs.snap_min);
         }
@@ -521,7 +931,11 @@ impl Data {
                 // a repeat counts from the due date: without one, the block's day
                 due: due.or((repeat != Repeat::None).then_some(day)),
                 repeat,
-                repeat_end: if repeat == Repeat::None { Ends::Never } else { ends },
+                repeat_end: if repeat == Repeat::None {
+                    Ends::Never
+                } else {
+                    ends
+                },
                 ..task
             },
         );
@@ -532,11 +946,22 @@ impl Data {
         Outcome::TaskScheduled { event, ask_due }
     }
 
-    fn save_event(&mut self, mut ev: Event, edited: Option<Task>, repeat: Repeat, ends: Ends, scope: Option<SeriesScope>, base: Option<Event>) -> Outcome {
+    fn save_event(
+        &mut self,
+        mut ev: Event,
+        edited: Option<Task>,
+        repeat: Repeat,
+        ends: Ends,
+        scope: Option<SeriesScope>,
+        base: Option<Event>,
+    ) -> Outcome {
         let id = ev.id;
         if self.locked(&ev).is_some() {
             // only the side notes and the buffer are its own here
-            let Some(e) = self.event_mut(id).filter(|e| e.side_notes != ev.side_notes || e.buffer != ev.buffer) else {
+            let Some(e) = self
+                .event_mut(id)
+                .filter(|e| e.side_notes != ev.side_notes || e.buffer != ev.buffer)
+            else {
                 return Outcome::Unchanged;
             };
             e.side_notes = ev.side_notes;
@@ -545,10 +970,15 @@ impl Data {
         }
         // an edit of one of a repeat's events can go to the others; a new
         // repeat set on it makes a repeat of its own
-        let series = repeat == Repeat::None && self.event(id).is_some() && self.series_others(id) > 0;
+        let series =
+            repeat == Repeat::None && self.event(id).is_some() && self.series_others(id) > 0;
         let base = base.or_else(|| self.event(id).cloned());
         // a repeat is laid out as copies of the event, until it ends
-        let times = if repeat != Repeat::None && ev.task_id.is_none() { repeat.times_after(ev.start.date(), ends) } else { vec![] };
+        let times = if repeat != Repeat::None && ev.task_id.is_none() {
+            repeat.times_after(ev.start.date(), ends)
+        } else {
+            vec![]
+        };
         self.tidy_times(&mut ev);
         // a new task made from the calendar is kept now
         if let (Some(tid), Some(new)) = (ev.task_id, edited.as_ref()) {
@@ -557,7 +987,15 @@ impl Data {
                     ev.title = tr("New task").into();
                 }
                 let duration_min = new.duration_min.or(Some(ev.minutes()));
-                self.tasks.insert(0, Task { title: ev.title.clone(), notes: ev.notes.clone(), duration_min, ..new.clone() });
+                self.tasks.insert(
+                    0,
+                    Task {
+                        title: ev.title.clone(),
+                        notes: ev.notes.clone(),
+                        duration_min,
+                        ..new.clone()
+                    },
+                );
             }
         }
         // a block's name and note are its task's, and so its other blocks'
@@ -598,7 +1036,11 @@ impl Data {
             self.sync_blocks(t);
             self.after_task_scheduled(t, day)
         });
-        Outcome::EventSaved { event: id, copies: times.len(), ask_due }
+        Outcome::EventSaved {
+            event: id,
+            copies: times.len(),
+            ask_due,
+        }
     }
 
     fn save_frame(&mut self, mut f: Frame) -> Result<Outcome, Refusal> {
@@ -622,7 +1064,10 @@ impl Data {
 
     /// A task's session that is on the calendar.
     fn session(&self, id: u64) -> Result<Event, Refusal> {
-        self.event(id).filter(|e| e.task_id.is_some()).cloned().ok_or(Refusal::NotFound)
+        self.event(id)
+            .filter(|e| e.task_id.is_some())
+            .cloned()
+            .ok_or(Refusal::NotFound)
     }
 
     fn free_slot_for(&self, e: &Event, from: NaiveDateTime, mins: i64) -> Option<NaiveDateTime> {
@@ -632,7 +1077,11 @@ impl Data {
     fn reschedule_session(&mut self, id: u64, now: NaiveDateTime) -> Result<Outcome, Refusal> {
         let e = self.session(id)?;
         // the session's own time counts as free while looking
-        let at = self.events.iter().position(|x| x.id == id).ok_or(Refusal::NotFound)?;
+        let at = self
+            .events
+            .iter()
+            .position(|x| x.id == id)
+            .ok_or(Refusal::NotFound)?;
         self.events.remove(at);
         match self.free_slot_for(&e, now.max(e.end), e.minutes()) {
             Some(start) => {
@@ -651,7 +1100,9 @@ impl Data {
 
     fn follow_up(&mut self, id: u64, now: NaiveDateTime) -> Result<Outcome, Refusal> {
         let e = self.session(id)?;
-        let start = self.free_slot_for(&e, now.max(e.end), e.minutes()).ok_or(Refusal::NoFreeTime)?;
+        let start = self
+            .free_slot_for(&e, now.max(e.end), e.minutes())
+            .ok_or(Refusal::NoFreeTime)?;
         let mut next = e.clone();
         next.id = self.new_id();
         next.start = start;
