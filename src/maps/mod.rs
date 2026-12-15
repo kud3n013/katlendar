@@ -11,7 +11,11 @@ mod widget;
 pub use widget::{show, MapView};
 
 /// The tile and search policies ask for a name that tells this app apart.
-const USER_AGENT: &str = concat!("katlendar/", env!("CARGO_PKG_VERSION"), " (+https://github.com/kud3n013/katlendar)");
+const USER_AGENT: &str = concat!(
+    "katlendar/",
+    env!("CARGO_PKG_VERSION"),
+    " (+https://github.com/kud3n013/katlendar)"
+);
 
 /// A window opened again (from the tray) has a new context: the tiles and
 /// the place lookups move to it.

@@ -187,10 +187,22 @@ mod tests {
     fn names_as_servers_write_them() {
         assert_eq!(resolve("Europe/Berlin"), Some(Tz::Europe__Berlin));
         assert_eq!(resolve("W. Europe Standard Time"), Some(Tz::Europe__Berlin));
-        assert_eq!(resolve("\"pacific standard time\""), Some(Tz::America__Los_Angeles));
-        assert_eq!(resolve("/mozilla.org/20050126_1/Europe/Berlin"), Some(Tz::Europe__Berlin));
-        assert_eq!(resolve("/freeassociation.sourceforge.net/Tzfile/America/Argentina/Buenos_Aires"), Some(Tz::America__Argentina__Buenos_Aires));
-        assert_eq!(resolve("/softwarestudio.org/Olson_20011030_5/America/Chicago"), Some(Tz::America__Chicago));
+        assert_eq!(
+            resolve("\"pacific standard time\""),
+            Some(Tz::America__Los_Angeles)
+        );
+        assert_eq!(
+            resolve("/mozilla.org/20050126_1/Europe/Berlin"),
+            Some(Tz::Europe__Berlin)
+        );
+        assert_eq!(
+            resolve("/freeassociation.sourceforge.net/Tzfile/America/Argentina/Buenos_Aires"),
+            Some(Tz::America__Argentina__Buenos_Aires)
+        );
+        assert_eq!(
+            resolve("/softwarestudio.org/Olson_20011030_5/America/Chicago"),
+            Some(Tz::America__Chicago)
+        );
         assert_eq!(resolve("Customized Time Zone"), None);
         assert_eq!(resolve("Nowhere/UTC"), None);
     }

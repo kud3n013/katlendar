@@ -15,7 +15,12 @@ impl App {
             combo(ui, "mp", &mut p.map_provider, &opts);
         });
         // the key is asked for whenever some calendar finds places with Google
-        let google = p.map_provider == MapProvider::Google || self.data.calendars.iter().any(|c| self.data.map_provider_of(c.id) == MapProvider::Google);
+        let google = p.map_provider == MapProvider::Google
+            || self
+                .data
+                .calendars
+                .iter()
+                .any(|c| self.data.map_provider_of(c.id) == MapProvider::Google);
         if google {
             google_key_row(ui, self.data.prefs.plaintext_secrets);
         }
@@ -28,8 +33,15 @@ impl App {
                 crate::maps::osm::set_server(&p.photon_server);
             }
         });
-        if !finding(ui) && !p.photon_server.trim().is_empty() && crate::maps::osm::server_of(&p.photon_server).is_none() {
-            ui.label(RichText::new(tr("That isn't a web address, so komoot's server is used.")).size(theme::size::LABEL).color(theme::danger(ui.visuals().dark_mode)));
+        if !finding(ui)
+            && !p.photon_server.trim().is_empty()
+            && crate::maps::osm::server_of(&p.photon_server).is_none()
+        {
+            ui.label(
+                RichText::new(tr("That isn't a web address, so komoot's server is used."))
+                    .size(theme::size::LABEL)
+                    .color(theme::danger(ui.visuals().dark_mode)),
+            );
         }
     }
 
@@ -40,8 +52,28 @@ impl App {
         let title = tr("Maps for each calendar");
         let what = tr("A calendar can find its places and open them on other maps than the ones above. Calendars of a Google account start out with Google Maps.");
         if finding(ui) {
-            let names: Vec<&str> = self.data.calendars.iter().map(|c| c.name.as_str()).collect();
-            let words = [&["calendar", "map", "google", "openstreetmap", "osm", "apple", "location", "place", "open in", "per calendar"][..], &names].concat();
+            let names: Vec<&str> = self
+                .data
+                .calendars
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect();
+            let words = [
+                &[
+                    "calendar",
+                    "map",
+                    "google",
+                    "openstreetmap",
+                    "osm",
+                    "apple",
+                    "location",
+                    "place",
+                    "open in",
+                    "per calendar",
+                ][..],
+                &names,
+            ]
+            .concat();
             page_result(ui, Page::Maps, title, what, &words);
             return;
         }
@@ -49,22 +81,55 @@ impl App {
         ui.add(egui::Label::new(RichText::new(what).size(theme::size::LABEL).color(muted)).wrap());
         ui.add_space(theme::space::SNUG);
         let follow = tr("As above").to_string();
-        let providers = [(None, follow.clone()), (Some(MapProvider::OpenStreetMap), MapProvider::OpenStreetMap.name().to_string()), (Some(MapProvider::Google), MapProvider::Google.name().to_string())];
-        let opens: Vec<(Option<OpenIn>, String)> = std::iter::once((None, follow)).chain(OpenIn::all().into_iter().map(|o| (Some(o), o.name().to_string()))).collect();
+        let providers = [
+            (None, follow.clone()),
+            (
+                Some(MapProvider::OpenStreetMap),
+                MapProvider::OpenStreetMap.name().to_string(),
+            ),
+            (
+                Some(MapProvider::Google),
+                MapProvider::Google.name().to_string(),
+            ),
+        ];
+        let opens: Vec<(Option<OpenIn>, String)> = std::iter::once((None, follow))
+            .chain(
+                OpenIn::all()
+                    .into_iter()
+                    .map(|o| (Some(o), o.name().to_string())),
+            )
+            .collect();
         // the names of the two columns, over the choices
         let need = 2.0 * pick_need(ui, &providers).max(pick_need(ui, &opens)) + 8.0;
         let half = ((cal_col(ui.available_width(), need).0 - 8.0) / 2.0).floor();
-        column_heads(ui, need, &[(0.0, half, tr("Find with")), (half + 8.0, half, tr("Open in"))], muted);
-        let cals: Vec<(u64, String)> = self.data.calendars.iter().map(|c| (c.id, c.name.clone())).collect();
+        column_heads(
+            ui,
+            need,
+            &[
+                (0.0, half, tr("Find with")),
+                (half + 8.0, half, tr("Open in")),
+            ],
+            muted,
+        );
+        let cals: Vec<(u64, String)> = self
+            .data
+            .calendars
+            .iter()
+            .map(|c| (c.id, c.name.clone()))
+            .collect();
         for (cid, name) in cals {
             let mut m = self.data.cal_map(cid);
             let was = m;
             cal_row(ui, &name, need, |ui| {
-                let cw = ui.data(|d| d.get_temp::<f32>(ids::control_w())).unwrap_or(CONTROL_W);
+                let cw = ui
+                    .data(|d| d.get_temp::<f32>(ids::control_w()))
+                    .unwrap_or(CONTROL_W);
                 let half = ((cw - theme::space::ITEM) / 2.0).floor();
                 ui.spacing_mut().item_spacing.x = theme::space::ITEM;
-                pick(ui, ("cmp", cid), half, &mut m.provider, &providers).on_hover_text(tr("Find places with"));
-                pick(ui, ("coi", cid), half, &mut m.open_in, &opens).on_hover_text(tr("Open places in"));
+                pick(ui, ("cmp", cid), half, &mut m.provider, &providers)
+                    .on_hover_text(tr("Find places with"));
+                pick(ui, ("coi", cid), half, &mut m.open_in, &opens)
+                    .on_hover_text(tr("Open places in"));
             });
             if m != was {
                 self.data.set_cal_map(m);

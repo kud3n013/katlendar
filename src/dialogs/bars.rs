@@ -8,7 +8,9 @@ impl App {
     /// Asked when a deadline is let go in the hours: plan a session of the
     /// task there, or send the deadline back to its day.
     pub(super) fn dlg_due_plan(&mut self, ctx: &egui::Context) {
-        let Some(plan) = self.due_plan.as_ref() else { return };
+        let Some(plan) = self.due_plan.as_ref() else {
+            return;
+        };
         let (tid, start, at) = (plan.task, plan.start, plan.at);
         let Some(t) = self.data.task(tid).cloned() else {
             self.due_plan = None;
@@ -19,21 +21,45 @@ impl App {
         let (mut go, mut back) = (false, false);
         let resp = egui::Modal::new(ids::due_plan()).show(ctx, |ui| {
             ui.set_width(360.0);
-            ui.label(RichText::new(trf("Plan \"{}\" here?", &[&t.title])).size(theme::size::UI).strong());
+            ui.label(
+                RichText::new(trf("Plan \"{}\" here?", &[&t.title]))
+                    .size(theme::size::UI)
+                    .strong(),
+            );
             ui.add_space(theme::space::TIGHT);
-            ui.label(format!("{}, {}", start.format("%A, %b %-d"), p.fmt_time(start.time())));
+            ui.label(format!(
+                "{}, {}",
+                start.format("%A, %b %-d"),
+                p.fmt_time(start.time())
+            ));
             if let Some(due) = t.due {
-                ui.label(RichText::new(trf("Its deadline stays on {}.", &[&due.format("%A, %b %-d")])).color(muted));
+                ui.label(
+                    RichText::new(trf(
+                        "Its deadline stays on {}.",
+                        &[&due.format("%A, %b %-d")],
+                    ))
+                    .color(muted),
+                );
                 if start.date() > due {
                     ui.label(RichText::new(tr("This is after the deadline.")).color(warn));
                 }
             }
             ui.add_space(theme::space::ITEM);
-            crate::controls::button_row(ui, |_| {}, |ui| {
-                use crate::controls::{button, Btn};
-                go = ui.add(button(ui, Btn::Primary, tr("Plan here"))).on_hover_text(tr("Enter")).clicked();
-                back = ui.add(button(ui, Btn::Secondary, tr("Cancel"))).on_hover_text(tr("Esc")).clicked();
-            });
+            crate::controls::button_row(
+                ui,
+                |_| {},
+                |ui| {
+                    use crate::controls::{button, Btn};
+                    go = ui
+                        .add(button(ui, Btn::Primary, tr("Plan here")))
+                        .on_hover_text(tr("Enter"))
+                        .clicked();
+                    back = ui
+                        .add(button(ui, Btn::Secondary, tr("Cancel")))
+                        .on_hover_text(tr("Esc"))
+                        .clicked();
+                },
+            );
             if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 go = true;
             }
@@ -121,7 +147,9 @@ impl App {
     }
 
     pub(super) fn dlg_command(&mut self, ctx: &egui::Context) {
-        let Some(mut q) = self.command_bar.take() else { return };
+        let Some(mut q) = self.command_bar.take() else {
+            return;
+        };
         let mut run: Option<Cmd> = None;
         let mut goto: Option<(u64, NaiveDate)> = None;
         let mut open_task: Option<u64> = None;
@@ -147,39 +175,74 @@ impl App {
                 let ql = q.to_lowercase();
                 let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
                 let mut first = true;
-                egui::ScrollArea::vertical().max_height(380.0).show(ui, |ui| {
-                    if !ql.is_empty() {
-                        for e in self.data.events.iter().filter(|e| e.title.to_lowercase().contains(&ql)).take(6) {
-                            let label = format!("{}  {}   —   {}", icons::CALENDAR, e.title, e.start.format("%a, %b %-d"));
-                            if ui.selectable_label(false, label).clicked() || (enter && first) {
-                                goto = Some((e.id, e.start.date()));
+                egui::ScrollArea::vertical()
+                    .max_height(380.0)
+                    .show(ui, |ui| {
+                        if !ql.is_empty() {
+                            for e in self
+                                .data
+                                .events
+                                .iter()
+                                .filter(|e| e.title.to_lowercase().contains(&ql))
+                                .take(6)
+                            {
+                                let label = format!(
+                                    "{}  {}   —   {}",
+                                    icons::CALENDAR,
+                                    e.title,
+                                    e.start.format("%a, %b %-d")
+                                );
+                                if ui.selectable_label(false, label).clicked() || (enter && first) {
+                                    goto = Some((e.id, e.start.date()));
+                                }
+                                first = false;
                             }
-                            first = false;
-                        }
-                        for t in self.data.tasks.iter().filter(|t| t.title.to_lowercase().contains(&ql)).take(6) {
-                            if ui.selectable_label(false, format!("{}  {}", icons::SQUARE_CHECK, t.title)).clicked() || (enter && first) {
-                                open_task = Some(t.id);
+                            for t in self
+                                .data
+                                .tasks
+                                .iter()
+                                .filter(|t| t.title.to_lowercase().contains(&ql))
+                                .take(6)
+                            {
+                                if ui
+                                    .selectable_label(
+                                        false,
+                                        format!("{}  {}", icons::SQUARE_CHECK, t.title),
+                                    )
+                                    .clicked()
+                                    || (enter && first)
+                                {
+                                    open_task = Some(t.id);
+                                }
+                                first = false;
                             }
-                            first = false;
                         }
-                    }
-                    for (cmd, label, _, _) in COMMANDS.iter().map(|c| (&c.0, tr(c.1), c.2, c.3)).filter(|c| c.1.to_lowercase().contains(&ql)) {
-                        if matches!(cmd, Cmd::CommandBar | Cmd::Search) {
-                            continue;
-                        }
-                        let keys = &self.bind_text(*cmd);
-                        ui.horizontal(|ui| {
-                            let clicked = ui.selectable_label(false, label).clicked();
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.label(RichText::new(keys).color(muted).monospace().size(theme::size::CAPTION));
+                        for (cmd, label, _, _) in COMMANDS
+                            .iter()
+                            .map(|c| (&c.0, tr(c.1), c.2, c.3))
+                            .filter(|c| c.1.to_lowercase().contains(&ql))
+                        {
+                            if matches!(cmd, Cmd::CommandBar | Cmd::Search) {
+                                continue;
+                            }
+                            let keys = &self.bind_text(*cmd);
+                            ui.horizontal(|ui| {
+                                let clicked = ui.selectable_label(false, label).clicked();
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.label(
+                                        RichText::new(keys)
+                                            .color(muted)
+                                            .monospace()
+                                            .size(theme::size::CAPTION),
+                                    );
+                                });
+                                if clicked || (enter && first) {
+                                    run = Some(*cmd);
+                                }
                             });
-                            if clicked || (enter && first) {
-                                run = Some(*cmd);
-                            }
-                        });
-                        first = false;
-                    }
-                });
+                            first = false;
+                        }
+                    });
                 let nothing = run.is_none() && goto.is_none() && open_task.is_none();
                 if r.lost_focus() && !enter && nothing && ui.input(|i| i.pointer.any_click()) {
                     close = true;

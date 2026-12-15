@@ -126,7 +126,19 @@ impl Account {
     /// logo, or a server for one reached by its address.
     /// The service's name, as a synced list's title starts with it.
     pub fn service(&self) -> &'static str {
-        if self.todoist { "Todoist" } else if self.nextcloud { "Nextcloud" } else if self.google { "Google" } else if self.microsoft { "Microsoft" } else if self.proton { "Proton" } else { "CalDAV" }
+        if self.todoist {
+            "Todoist"
+        } else if self.nextcloud {
+            "Nextcloud"
+        } else if self.google {
+            "Google"
+        } else if self.microsoft {
+            "Microsoft"
+        } else if self.proton {
+            "Proton"
+        } else {
+            "CalDAV"
+        }
     }
     pub fn icon(&self) -> &'static str {
         use crate::icons;
@@ -144,7 +156,14 @@ impl Account {
         if self.google || self.microsoft || self.proton || self.todoist {
             return self.username.clone();
         }
-        let host = self.server.split("://").last().unwrap_or("").split('/').next().unwrap_or("");
+        let host = self
+            .server
+            .split("://")
+            .last()
+            .unwrap_or("")
+            .split('/')
+            .next()
+            .unwrap_or("");
         format!("{} @ {}", self.username, host)
     }
 }
@@ -267,11 +286,17 @@ impl Event {
     pub fn detach(&mut self) {
         self.remote = false;
         self.dirty = false;
-        (self.uid, self.recurrence_id, self.href, self.etag, self.raw) = (None, None, None, None, None);
+        (self.uid, self.recurrence_id, self.href, self.etag, self.raw) =
+            (None, None, None, None, None);
     }
     /// The parts a server keeps are the same in both.
     pub fn same_content(&self, o: &Event) -> bool {
-        self.title == o.title && self.start == o.start && self.end == o.end && self.all_day == o.all_day && self.notes == o.notes && self.place == o.place
+        self.title == o.title
+            && self.start == o.start
+            && self.end == o.end
+            && self.all_day == o.all_day
+            && self.notes == o.notes
+            && self.place == o.place
     }
     pub fn minutes(&self) -> i64 {
         (self.end - self.start).num_minutes()

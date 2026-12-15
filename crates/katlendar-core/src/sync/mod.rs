@@ -13,9 +13,9 @@ pub mod todoist;
 
 pub use engine::{account_error, open_account, Job, Report, SyncEngine, Taken, TokenCache};
 
-use crate::strings::{tr, trf};
 use crate::ics::{FeedEvent, FeedTask};
 use crate::model::{Event, RemoteKey, Task};
+use crate::strings::{tr, trf};
 use chrono::NaiveDateTime;
 
 /// Why a sync did not go through.
@@ -39,10 +39,14 @@ impl SyncError {
     pub fn text(&self) -> String {
         match self {
             SyncError::Auth => tr("The server refused the user name or password.").into(),
-            SyncError::Conflict => tr("The event was changed on the server in the meantime.").into(),
+            SyncError::Conflict => {
+                tr("The event was changed on the server in the meantime.").into()
+            }
             SyncError::TokenExpired => tr("The server asked to read everything again.").into(),
             SyncError::Gone => tr("Nothing was found at this address.").into(),
-            SyncError::RateLimited => tr("The server is busy; it will be tried again later.").into(),
+            SyncError::RateLimited => {
+                tr("The server is busy; it will be tried again later.").into()
+            }
             SyncError::Network(e) => trf("Could not reach the server ({}).", &[&e]),
             SyncError::Other(e) => e.clone(),
         }
@@ -112,10 +116,22 @@ pub trait Provider: Send {
     fn list_calendars(&mut self) -> Result<Vec<RemoteCalendar>, SyncError>;
     /// What changed since `state`, or everything without one. Repeating
     /// events are written out around `now`.
-    fn pull(&mut self, cal: &RemoteCalendar, state: Option<&str>, now: NaiveDateTime) -> Result<Delta, SyncError>;
+    fn pull(
+        &mut self,
+        cal: &RemoteCalendar,
+        state: Option<&str>,
+        now: NaiveDateTime,
+    ) -> Result<Delta, SyncError>;
     /// The same for the tasks of a list. Not every service has them.
-    fn pull_tasks(&mut self, _cal: &RemoteCalendar, _state: Option<&str>, _now: NaiveDateTime) -> Result<Delta, SyncError> {
-        Err(SyncError::Other(tr("Tasks are not synced with this kind of account.").into()))
+    fn pull_tasks(
+        &mut self,
+        _cal: &RemoteCalendar,
+        _state: Option<&str>,
+        _now: NaiveDateTime,
+    ) -> Result<Delta, SyncError> {
+        Err(SyncError::Other(
+            tr("Tasks are not synced with this kind of account.").into(),
+        ))
     }
     /// Where the account's calendars were found, to skip the search next time.
     fn home(&self) -> Option<String> {
@@ -138,11 +154,22 @@ pub trait Provider: Send {
     }
     /// Writes an event, unless `guard` says the server moved on. Returns
     /// the new version when the server tells it.
-    fn put(&mut self, _cal: &RemoteCalendar, _href: &str, _ics: &str, _guard: &Guard) -> Result<Option<String>, SyncError> {
+    fn put(
+        &mut self,
+        _cal: &RemoteCalendar,
+        _href: &str,
+        _ics: &str,
+        _guard: &Guard,
+    ) -> Result<Option<String>, SyncError> {
         Err(SyncError::Other(tr("This calendar is read-only.").into()))
     }
     /// Removes an event, unless it changed since `etag`.
-    fn delete(&mut self, _cal: &RemoteCalendar, _href: &str, _etag: Option<&str>) -> Result<(), SyncError> {
+    fn delete(
+        &mut self,
+        _cal: &RemoteCalendar,
+        _href: &str,
+        _etag: Option<&str>,
+    ) -> Result<(), SyncError> {
         Err(SyncError::Other(tr("This calendar is read-only.").into()))
     }
 }
@@ -154,11 +181,28 @@ pub struct IcsFeed {
 
 impl Provider for IcsFeed {
     fn list_calendars(&mut self) -> Result<Vec<RemoteCalendar>, SyncError> {
-        Ok(vec![RemoteCalendar { id: self.url.clone(), name: crate::ics::default_name(&self.url), read_only: true, events: true, ..Default::default() }])
+        Ok(vec![RemoteCalendar {
+            id: self.url.clone(),
+            name: crate::ics::default_name(&self.url),
+            read_only: true,
+            events: true,
+            ..Default::default()
+        }])
     }
-    fn pull(&mut self, _cal: &RemoteCalendar, _state: Option<&str>, now: NaiveDateTime) -> Result<Delta, SyncError> {
+    fn pull(
+        &mut self,
+        _cal: &RemoteCalendar,
+        _state: Option<&str>,
+        now: NaiveDateTime,
+    ) -> Result<Delta, SyncError> {
         let feed = crate::ics::fetch(&self.url, now).map_err(SyncError::Other)?;
-        Ok(Delta { upserts: feed.events, full: true, name: feed.name, window: Some(crate::ics::sync_window(now)), ..Default::default() })
+        Ok(Delta {
+            upserts: feed.events,
+            full: true,
+            name: feed.name,
+            window: Some(crate::ics::sync_window(now)),
+            ..Default::default()
+        })
     }
 }
 
@@ -188,26 +232,54 @@ pub enum PushJob {
 #[derive(Clone, Debug)]
 pub enum PushResult {
     /// `sent` is the event as it was written
-    Saved { sent: Event, uid: String, href: String, etag: Option<String> },
+    Saved {
+        sent: Event,
+        uid: String,
+        href: String,
+        etag: Option<String>,
+    },
     /// the server's copy changed or went in the meantime; it wins
-    Conflict { event: u64 },
-    TaskSaved { sent: Task, uid: String, href: String, etag: Option<String> },
-    TaskConflict { task: u64 },
-    Deleted { href: String },
+    Conflict {
+        event: u64,
+    },
+    TaskSaved {
+        sent: Task,
+        uid: String,
+        href: String,
+        etag: Option<String>,
+    },
+    TaskConflict {
+        task: u64,
+    },
+    Deleted {
+        href: String,
+    },
     /// the event changed on the server before it could be deleted; it stays
-    DeleteConflict { href: String },
+    DeleteConflict {
+        href: String,
+    },
     /// not written; it is tried again on the next sync
-    Failed { error: SyncError },
+    Failed {
+        error: SyncError,
+    },
 }
 
 /// A name for a new event that no other event has.
 pub fn new_uid() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static N: AtomicU64 = AtomicU64::new(0);
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
     // only letters, digits and dashes: it is also the event's address, and
     // servers hand addresses back with other signs rewritten
-    format!("{:x}-{:x}-{:x}-katlendar", nanos, std::process::id(), N.fetch_add(1, Ordering::Relaxed))
+    format!(
+        "{:x}-{:x}-{:x}-katlendar",
+        nanos,
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 fn save(p: &mut dyn Provider, cal: &RemoteCalendar, e: &Event, stamp: NaiveDateTime) -> PushResult {
@@ -222,7 +294,12 @@ fn save(p: &mut dyn Provider, cal: &RemoteCalendar, e: &Event, stamp: NaiveDateT
         f.geo = e.place.as_ref().and_then(|p| p.shared_geo());
     };
     let done = |res: Result<Option<String>, SyncError>, uid: String, href: String| match res {
-        Ok(etag) => PushResult::Saved { sent: e.clone(), uid, href, etag },
+        Ok(etag) => PushResult::Saved {
+            sent: e.clone(),
+            uid,
+            href,
+            etag,
+        },
         Err(SyncError::Conflict | SyncError::Gone) => PushResult::Conflict { event: e.id },
         Err(error) => PushResult::Failed { error },
     };
@@ -235,10 +312,18 @@ fn save(p: &mut dyn Provider, cal: &RemoteCalendar, e: &Event, stamp: NaiveDateT
                 Err(error) => return PushResult::Failed { error },
             };
             let Some((uid, mut f)) = read_event(&raw) else {
-                return PushResult::Failed { error: SyncError::Other(tr("The event on the server could not be read.").into()) };
+                return PushResult::Failed {
+                    error: SyncError::Other(
+                        tr("The event on the server could not be read.").into(),
+                    ),
+                };
             };
             if f.rrule.is_some() {
-                return PushResult::Failed { error: SyncError::Other(tr("Repeating events can't be changed here yet.").into()) };
+                return PushResult::Failed {
+                    error: SyncError::Other(
+                        tr("Repeating events can't be changed here yet.").into(),
+                    ),
+                };
             }
             fill(&mut f);
             let guard = match e.etag.clone().or(server_etag) {
@@ -259,12 +344,33 @@ fn save(p: &mut dyn Provider, cal: &RemoteCalendar, e: &Event, stamp: NaiveDateT
     }
 }
 
-fn save_task(p: &mut dyn Provider, cal: &RemoteCalendar, t: &Task, stamp: NaiveDateTime) -> PushResult {
+fn save_task(
+    p: &mut dyn Provider,
+    cal: &RemoteCalendar,
+    t: &Task,
+    stamp: NaiveDateTime,
+) -> PushResult {
     use crate::ics::{write_todo, TaskFields};
-    let (location, geo) = (crate::model::place_text(&t.place).trim().to_string(), t.place.as_ref().and_then(|p| p.shared_geo()));
-    let f = TaskFields { title: t.title.clone(), notes: t.notes.clone(), location, geo, due: t.due, priority: t.priority, done: t.done };
+    let (location, geo) = (
+        crate::model::place_text(&t.place).trim().to_string(),
+        t.place.as_ref().and_then(|p| p.shared_geo()),
+    );
+    let f = TaskFields {
+        title: t.title.clone(),
+        notes: t.notes.clone(),
+        location,
+        geo,
+        due: t.due,
+        priority: t.priority,
+        done: t.done,
+    };
     let done = |res: Result<Option<String>, SyncError>, uid: String, href: String| match res {
-        Ok(etag) => PushResult::TaskSaved { sent: t.clone(), uid, href, etag },
+        Ok(etag) => PushResult::TaskSaved {
+            sent: t.clone(),
+            uid,
+            href,
+            etag,
+        },
         Err(SyncError::Conflict | SyncError::Gone) => PushResult::TaskConflict { task: t.id },
         Err(error) => PushResult::Failed { error },
     };
@@ -275,24 +381,46 @@ fn save_task(p: &mut dyn Provider, cal: &RemoteCalendar, t: &Task, stamp: NaiveD
                 Err(SyncError::Gone) => return PushResult::TaskConflict { task: t.id },
                 Err(error) => return PushResult::Failed { error },
             };
-            let uid = t.uid.clone().or_else(|| crate::ics::parse_todos(&raw).into_iter().next().map(|x| x.uid)).unwrap_or_default();
+            let uid = t
+                .uid
+                .clone()
+                .or_else(|| {
+                    crate::ics::parse_todos(&raw)
+                        .into_iter()
+                        .next()
+                        .map(|x| x.uid)
+                })
+                .unwrap_or_default();
             let guard = match t.etag.clone().or(server_etag) {
                 Some(e) => Guard::Match(e),
                 None => Guard::Any,
             };
-            done(p.put(cal, href, &write_todo(Some(&raw), &uid, &f, stamp), &guard), uid, href.clone())
+            done(
+                p.put(cal, href, &write_todo(Some(&raw), &uid, &f, stamp), &guard),
+                uid,
+                href.clone(),
+            )
         }
         None => {
             let uid = new_uid();
             let href = format!("{}/{}.ics", cal.id.trim_end_matches('/'), uid);
-            done(p.put(cal, &href, &write_todo(None, &uid, &f, stamp), &Guard::New), uid, href)
+            done(
+                p.put(cal, &href, &write_todo(None, &uid, &f, stamp), &Guard::New),
+                uid,
+                href,
+            )
         }
     }
 }
 
 /// Sends the changes made here to the server, one by one. `stamp` is the
 /// time now, in UTC.
-pub fn push(p: &mut dyn Provider, cal: &RemoteCalendar, jobs: &[PushJob], stamp: NaiveDateTime) -> Vec<PushResult> {
+pub fn push(
+    p: &mut dyn Provider,
+    cal: &RemoteCalendar,
+    jobs: &[PushJob],
+    stamp: NaiveDateTime,
+) -> Vec<PushResult> {
     jobs.iter()
         .map(|job| match job {
             PushJob::Save(e) => match p.save_native(cal, e) {
@@ -329,7 +457,14 @@ pub fn read_request(s: &mut impl std::io::Read) -> (String, String) {
             }
             continue;
         };
-        let len: usize = head.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap_or(0))).unwrap_or(0);
+        let len: usize = head
+            .lines()
+            .find_map(|l| {
+                l.to_lowercase()
+                    .strip_prefix("content-length:")
+                    .map(|v| v.trim().parse().unwrap_or(0))
+            })
+            .unwrap_or(0);
         if body.len() >= len || n == 0 {
             return (head.to_string(), body.to_string());
         }

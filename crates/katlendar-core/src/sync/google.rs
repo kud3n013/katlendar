@@ -18,7 +18,8 @@ pub const API: &str = "https://www.googleapis.com/calendar/v3";
 /// every copy of the program carries it. It is in the Google Cloud
 /// project "katlendar", with the CalDAV API, the Google Calendar API (for
 /// the labels events carry, see [`GoogleDav`]) and the calendar scope.
-pub const CLIENT_ID: &str = "341104243855-o6g1it6l71i09ojc05bp3ae8g881dp9u.apps.googleusercontent.com";
+pub const CLIENT_ID: &str =
+    "341104243855-o6g1it6l71i09ojc05bp3ae8g881dp9u.apps.googleusercontent.com";
 const CLIENT_SECRET: &str = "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";
 
 /// The client ID to sign in with: the person's own when they gave one,
@@ -34,7 +35,11 @@ pub fn client_id(own: &str) -> Option<String> {
 /// is never kept with an account.
 pub fn app(client_id: &str, client_secret: &str, email: &str) -> OAuthApp {
     let client_id = client_id.trim();
-    let client_secret = if client_id == CLIENT_ID && !CLIENT_ID.is_empty() { CLIENT_SECRET } else { client_secret.trim() };
+    let client_secret = if client_id == CLIENT_ID && !CLIENT_ID.is_empty() {
+        CLIENT_SECRET
+    } else {
+        client_secret.trim()
+    };
     OAuthApp {
         auth_url: "https://accounts.google.com/o/oauth2/v2/auth".into(),
         token_url: TOKEN_URL.into(),
@@ -43,7 +48,11 @@ pub fn app(client_id: &str, client_secret: &str, email: &str) -> OAuthApp {
         // Google's CalDAV address takes nothing narrower
         scope: "https://www.googleapis.com/auth/calendar".into(),
         // "offline" and "consent" make Google hand out a refresh token
-        extra: vec![("access_type".into(), "offline".into()), ("prompt".into(), "consent".into()), ("login_hint".into(), email.trim().to_string())],
+        extra: vec![
+            ("access_type".into(), "offline".into()),
+            ("prompt".into(), "consent".into()),
+            ("login_hint".into(), email.trim().to_string()),
+        ],
         localhost_redirect: false,
     }
 }
@@ -54,12 +63,18 @@ pub fn from_client_json(text: &str) -> Option<(String, String)> {
     let v: Value = serde_json::from_str(text.trim()).ok()?;
     let c = v.get("installed").or_else(|| v.get("web")).unwrap_or(&v);
     let id = c["client_id"].as_str()?.trim().to_string();
-    Some((id, c["client_secret"].as_str().unwrap_or("").trim().to_string()))
+    Some((
+        id,
+        c["client_secret"].as_str().unwrap_or("").trim().to_string(),
+    ))
 }
 
 /// Where a Google account's calendars are asked for.
 pub fn server(email: &str) -> String {
-    format!("https://apidata.googleusercontent.com/caldav/v2/{}/user", url_encode(email.trim()))
+    format!(
+        "https://apidata.googleusercontent.com/caldav/v2/{}/user",
+        url_encode(email.trim())
+    )
 }
 
 /// What the keyring holds for a Google account, as one text.
@@ -70,7 +85,10 @@ pub fn pack(refresh_token: &str, client_secret: &str) -> String {
 /// The refresh token and client secret out of the keyring's text.
 pub fn unpack(secret: &str) -> Option<(String, String)> {
     let v: Value = serde_json::from_str(secret).ok()?;
-    Some((v["refresh_token"].as_str()?.to_string(), v["client_secret"].as_str().unwrap_or("").to_string()))
+    Some((
+        v["refresh_token"].as_str()?.to_string(),
+        v["client_secret"].as_str().unwrap_or("").to_string(),
+    ))
 }
 
 /// Tells Google to forget the sign-in, on signing out.
@@ -96,7 +114,11 @@ pub struct GoogleDav {
 
 impl GoogleDav {
     pub fn new(dav: CalDav, token: &str) -> GoogleDav {
-        GoogleDav { dav, api: API.into(), token: token.to_string() }
+        GoogleDav {
+            dav,
+            api: API.into(),
+            token: token.to_string(),
+        }
     }
 
     fn get(&self, url: &str) -> Result<Value, SyncError> {
@@ -105,7 +127,12 @@ impl GoogleDav {
         if !url.starts_with(&self.api) || !(self.api.starts_with("https://") || local) {
             return Err(SyncError::Other("not the API's address".into()));
         }
-        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(30))).http_status_as_error(false).max_redirects(0).build().into();
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(std::time::Duration::from_secs(30)))
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .build()
+            .into();
         let req = ureq::http::Request::builder()
             .method("GET")
             .uri(url)
@@ -113,9 +140,16 @@ impl GoogleDav {
             .header("Authorization", format!("Bearer {}", self.token))
             .body(String::new())
             .map_err(|e| SyncError::Other(e.to_string()))?;
-        let mut resp = agent.run(req).map_err(|e| SyncError::Network(e.to_string()))?;
+        let mut resp = agent
+            .run(req)
+            .map_err(|e| SyncError::Network(e.to_string()))?;
         let status = resp.status().as_u16();
-        let body = resp.body_mut().with_config().limit(64 * 1024 * 1024).read_to_string().unwrap_or_default();
+        let body = resp
+            .body_mut()
+            .with_config()
+            .limit(64 * 1024 * 1024)
+            .read_to_string()
+            .unwrap_or_default();
         let body: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
         match status {
             200..=299 => Ok(body),
@@ -123,20 +157,33 @@ impl GoogleDav {
             404 => Err(SyncError::Gone),
             410 => Err(SyncError::TokenExpired),
             429 | 503 | 504 => Err(SyncError::RateLimited),
-            code => Err(SyncError::Other(format!("{code}: {}", body["error"]["message"].as_str().unwrap_or("")))),
+            code => Err(SyncError::Other(format!(
+                "{code}: {}",
+                body["error"]["message"].as_str().unwrap_or("")
+            ))),
         }
     }
 
     /// The labels of a calendar, and those of its events that changed since
     /// `state`, or all of them without one.
-    pub fn labels(&self, cal: &RemoteCalendar, state: Option<&str>) -> Result<LabelDelta, SyncError> {
+    pub fn labels(
+        &self,
+        cal: &RemoteCalendar,
+        state: Option<&str>,
+    ) -> Result<LabelDelta, SyncError> {
         let id = calendar_id(&cal.id).ok_or(SyncError::Gone)?;
         let base = format!("{}/calendars/{}", self.api, url_encode(&id));
-        let c = self.get(&format!("{base}?eventLabelVersion=1&fields=labelProperties"))?;
+        let c = self.get(&format!(
+            "{base}?eventLabelVersion=1&fields=labelProperties"
+        ))?;
         let labels = labels_of(&c);
         // the same asked each time, as Google wants with a sync token
         let first = format!("{base}/events?eventLabelVersion=1&showDeleted=true&maxResults=2500&fields=items(iCalUID,status,eventLabelId,originalStartTime),nextPageToken,nextSyncToken");
-        let mut out = LabelDelta { labels, full: state.is_none(), ..Default::default() };
+        let mut out = LabelDelta {
+            labels,
+            full: state.is_none(),
+            ..Default::default()
+        };
         let mut page: Option<String> = None;
         for _ in 0..200 {
             let mut url = first.clone();
@@ -200,9 +247,15 @@ fn event_label_of(v: &Value) -> Option<(String, Option<String>)> {
     let rid = if let Some(d) = o["date"].as_str() {
         Some(d.replace('-', ""))
     } else {
-        o["dateTime"].as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|t| t.naive_utc().format("%Y%m%dT%H%M%SZ").to_string())
+        o["dateTime"]
+            .as_str()
+            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+            .map(|t| t.naive_utc().format("%Y%m%dT%H%M%SZ").to_string())
     };
-    let label = v["eventLabelId"].as_str().filter(|s| !s.is_empty() && v["status"].as_str() != Some("cancelled")).map(str::to_string);
+    let label = v["eventLabelId"]
+        .as_str()
+        .filter(|s| !s.is_empty() && v["status"].as_str() != Some("cancelled"))
+        .map(str::to_string);
     Some((label_key(uid, rid.as_deref()), label))
 }
 
@@ -210,7 +263,12 @@ impl Provider for GoogleDav {
     fn list_calendars(&mut self) -> Result<Vec<RemoteCalendar>, SyncError> {
         self.dav.list_calendars()
     }
-    fn pull(&mut self, cal: &RemoteCalendar, state: Option<&str>, now: NaiveDateTime) -> Result<Delta, SyncError> {
+    fn pull(
+        &mut self,
+        cal: &RemoteCalendar,
+        state: Option<&str>,
+        now: NaiveDateTime,
+    ) -> Result<Delta, SyncError> {
         let mut d = self.dav.pull(cal, state, now)?;
         let r = match self.labels(cal, cal.labels_state.as_deref()) {
             Err(SyncError::TokenExpired) => self.labels(cal, None),
@@ -219,13 +277,23 @@ impl Provider for GoogleDav {
         // a debug build says why labels were skipped; a release stays quiet
         #[cfg(debug_assertions)]
         match &r {
-            Ok(l) => eprintln!("google labels, {}: {} labels, {} events", cal.id, l.labels.len(), l.events.len()),
+            Ok(l) => eprintln!(
+                "google labels, {}: {} labels, {} events",
+                cal.id,
+                l.labels.len(),
+                l.events.len()
+            ),
             Err(e) => eprintln!("google labels, {}: skipped: {e:?}", cal.id),
         }
         d.labels = r.ok();
         Ok(d)
     }
-    fn pull_tasks(&mut self, cal: &RemoteCalendar, state: Option<&str>, now: NaiveDateTime) -> Result<Delta, SyncError> {
+    fn pull_tasks(
+        &mut self,
+        cal: &RemoteCalendar,
+        state: Option<&str>,
+        now: NaiveDateTime,
+    ) -> Result<Delta, SyncError> {
         self.dav.pull_tasks(cal, state, now)
     }
     fn home(&self) -> Option<String> {
@@ -243,10 +311,21 @@ impl Provider for GoogleDav {
     fn get(&mut self, href: &str) -> Result<(String, Option<String>), SyncError> {
         Provider::get(&mut self.dav, href)
     }
-    fn put(&mut self, cal: &RemoteCalendar, href: &str, ics: &str, guard: &Guard) -> Result<Option<String>, SyncError> {
+    fn put(
+        &mut self,
+        cal: &RemoteCalendar,
+        href: &str,
+        ics: &str,
+        guard: &Guard,
+    ) -> Result<Option<String>, SyncError> {
         self.dav.put(cal, href, ics, guard)
     }
-    fn delete(&mut self, cal: &RemoteCalendar, href: &str, etag: Option<&str>) -> Result<(), SyncError> {
+    fn delete(
+        &mut self,
+        cal: &RemoteCalendar,
+        href: &str,
+        etag: Option<&str>,
+    ) -> Result<(), SyncError> {
         self.dav.delete(cal, href, etag)
     }
 }
@@ -258,33 +337,59 @@ mod tests {
     #[test]
     fn own_client_wins_over_katlendars() {
         assert_eq!(client_id("  mine  ").as_deref(), Some("mine"));
-        assert_eq!(client_id(" ").as_deref(), (!CLIENT_ID.is_empty()).then_some(CLIENT_ID));
+        assert_eq!(
+            client_id(" ").as_deref(),
+            (!CLIENT_ID.is_empty()).then_some(CLIENT_ID)
+        );
         assert_eq!(app("mine", " s ", "").client_secret.as_deref(), Some("s"));
         if !CLIENT_ID.is_empty() {
-            assert_eq!(app(CLIENT_ID, "", "").client_secret.as_deref(), Some(CLIENT_SECRET));
+            assert_eq!(
+                app(CLIENT_ID, "", "").client_secret.as_deref(),
+                Some(CLIENT_SECRET)
+            );
         }
     }
 
     #[test]
     fn the_downloaded_client_file_fills_both_fields() {
         let file = r#"{"installed":{"client_id":"1-abc.apps.googleusercontent.com","project_id":"k","client_secret":"not-secret","redirect_uris":["http://localhost"]}}"#;
-        assert_eq!(from_client_json(file), Some(("1-abc.apps.googleusercontent.com".into(), "not-secret".into())));
+        assert_eq!(
+            from_client_json(file),
+            Some((
+                "1-abc.apps.googleusercontent.com".into(),
+                "not-secret".into()
+            ))
+        );
         assert_eq!(from_client_json("1-abc.apps.googleusercontent.com"), None);
     }
 
     #[test]
     fn addresses_and_keyring_text() {
-        assert_eq!(server(" sam@example.com "), "https://apidata.googleusercontent.com/caldav/v2/sam%40example.com/user");
+        assert_eq!(
+            server(" sam@example.com "),
+            "https://apidata.googleusercontent.com/caldav/v2/sam%40example.com/user"
+        );
         let a = app(" id.apps.googleusercontent.com ", "", "sam@example.com");
-        assert_eq!((a.client_id.as_str(), a.client_secret), ("id.apps.googleusercontent.com", None));
-        assert!(a.extra.contains(&("access_type".to_string(), "offline".to_string())));
-        assert_eq!(unpack(&pack("r\"t", "s")), Some(("r\"t".to_string(), "s".to_string())));
+        assert_eq!(
+            (a.client_id.as_str(), a.client_secret),
+            ("id.apps.googleusercontent.com", None)
+        );
+        assert!(a
+            .extra
+            .contains(&("access_type".to_string(), "offline".to_string())));
+        assert_eq!(
+            unpack(&pack("r\"t", "s")),
+            Some(("r\"t".to_string(), "s".to_string()))
+        );
         assert_eq!(unpack("a plain app password"), None);
     }
 
     #[test]
     fn a_calendars_id_out_of_its_caldav_address() {
-        assert_eq!(calendar_id("/caldav/v2/sam%40example.com/events/").as_deref(), Some("sam@example.com"));
+        assert_eq!(
+            calendar_id("/caldav/v2/sam%40example.com/events/").as_deref(),
+            Some("sam@example.com")
+        );
         assert_eq!(calendar_id("https://apidata.googleusercontent.com/caldav/v2/a+b%40group.calendar.google.com/events").as_deref(), Some("a+b@group.calendar.google.com"));
         assert_eq!(calendar_id("https://dav.example.org/cal/"), None);
     }
@@ -295,7 +400,10 @@ mod tests {
         assert_eq!(event_label_of(&v), Some(("u1".into(), Some("L1".into()))));
         // one changed occurrence, named as katlendar names it: in UTC
         let v = json!({"iCalUID": "u2", "eventLabelId": "L2", "originalStartTime": {"dateTime": "2026-11-18T10:00:00+01:00"}});
-        assert_eq!(event_label_of(&v), Some(("u2 20261118T090000Z".into(), Some("L2".into()))));
+        assert_eq!(
+            event_label_of(&v),
+            Some(("u2 20261118T090000Z".into(), Some("L2".into())))
+        );
         let v = json!({"iCalUID": "u3", "originalStartTime": {"date": "2026-11-18"}});
         assert_eq!(event_label_of(&v), Some(("u3 20261118".into(), None)));
         // deleted: it carries none any more
@@ -305,17 +413,24 @@ mod tests {
     }
 
     /// A stand-in for Google's API: answers in order, keeps the request lines.
-    fn stand_in(replies: Vec<(&'static str, String)>) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    fn stand_in(
+        replies: Vec<(&'static str, String)>,
+    ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
         use std::io::Write;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://127.0.0.1:{}/calendar/v3", listener.local_addr().unwrap().port());
+        let base = format!(
+            "http://127.0.0.1:{}/calendar/v3",
+            listener.local_addr().unwrap().port()
+        );
         let got = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
         let seen = got.clone();
         std::thread::spawn(move || {
             for (status, reply) in replies {
                 let (mut s, _) = listener.accept().unwrap();
                 let (head, _) = super::super::read_request(&mut s);
-                seen.lock().unwrap().push(head.lines().next().unwrap_or("").to_string());
+                seen.lock()
+                    .unwrap()
+                    .push(head.lines().next().unwrap_or("").to_string());
                 let _ = write!(s, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
             }
         });
@@ -332,18 +447,55 @@ mod tests {
             ("200 OK", cal_json.into()),
             ("200 OK", r#"{"items":[{"iCalUID":"a","status":"cancelled"},{"iCalUID":"b","eventLabelId":"L1"}],"nextSyncToken":"s2"}"#.into()),
         ]);
-        let g = GoogleDav { dav: CalDav::with_bearer("https://dav.example.org", "sam", "t", None), api, token: "t".into() };
-        let cal = RemoteCalendar { id: "/caldav/v2/sam%40example.com/events/".into(), ..Default::default() };
+        let g = GoogleDav {
+            dav: CalDav::with_bearer("https://dav.example.org", "sam", "t", None),
+            api,
+            token: "t".into(),
+        };
+        let cal = RemoteCalendar {
+            id: "/caldav/v2/sam%40example.com/events/".into(),
+            ..Default::default()
+        };
         let d = g.labels(&cal, None).unwrap();
-        assert_eq!(d.labels, vec![EventLabel { id: "L1".into(), name: "Gym".into(), color: [0x9f, 0x7f, 0xa7] }, EventLabel { id: "L2".into(), name: "".into(), color: [0x03, 0x9b, 0xe5] }]);
+        assert_eq!(
+            d.labels,
+            vec![
+                EventLabel {
+                    id: "L1".into(),
+                    name: "Gym".into(),
+                    color: [0x9f, 0x7f, 0xa7]
+                },
+                EventLabel {
+                    id: "L2".into(),
+                    name: "".into(),
+                    color: [0x03, 0x9b, 0xe5]
+                }
+            ]
+        );
         // a full read names only the events that carry one
-        assert_eq!(d.events, vec![("a".to_string(), Some("L1".to_string())), ("c".to_string(), Some("L2".to_string()))]);
+        assert_eq!(
+            d.events,
+            vec![
+                ("a".to_string(), Some("L1".to_string())),
+                ("c".to_string(), Some("L2".to_string()))
+            ]
+        );
         assert_eq!((d.full, d.state.as_deref()), (true, Some("s1")));
         let d = g.labels(&cal, Some("s1")).unwrap();
-        assert_eq!(d.events, vec![("a".to_string(), None), ("b".to_string(), Some("L1".to_string()))]);
+        assert_eq!(
+            d.events,
+            vec![
+                ("a".to_string(), None),
+                ("b".to_string(), Some("L1".to_string()))
+            ]
+        );
         assert_eq!((d.full, d.state.as_deref()), (false, Some("s2")));
         let got = got.lock().unwrap();
-        assert!(got[0].starts_with("GET /calendar/v3/calendars/sam%40example.com?eventLabelVersion=1"), "{}", got[0]);
+        assert!(
+            got[0].starts_with("GET /calendar/v3/calendars/sam%40example.com?eventLabelVersion=1"),
+            "{}",
+            got[0]
+        );
         assert!(got[1].contains("/events?eventLabelVersion=1") && !got[1].contains("pageToken"));
         assert!(got[2].contains("&pageToken=p2"));
         assert!(got[4].contains("&syncToken=s1"));
@@ -351,7 +503,14 @@ mod tests {
 
     #[test]
     fn the_token_goes_only_to_the_api() {
-        let g = GoogleDav { dav: CalDav::with_bearer("https://dav.example.org", "sam", "t", None), api: API.into(), token: "t".into() };
-        assert!(matches!(g.get("https://evil.example.org/calendar/v3/x"), Err(SyncError::Other(_))));
+        let g = GoogleDav {
+            dav: CalDav::with_bearer("https://dav.example.org", "sam", "t", None),
+            api: API.into(),
+            token: "t".into(),
+        };
+        assert!(matches!(
+            g.get("https://evil.example.org/calendar/v3/x"),
+            Err(SyncError::Other(_))
+        ));
     }
 }

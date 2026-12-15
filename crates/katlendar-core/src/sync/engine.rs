@@ -18,43 +18,87 @@ pub type TokenCache = std::sync::Arc<std::sync::Mutex<HashMap<u64, (String, std:
 /// A connection to an account's server. `secret` is what the keyring
 /// holds for it: an app password, or for Google the refresh token, from
 /// which an access token is had when the last one has run out.
-pub fn open_account(a: &Account, secret: &str, tokens: &TokenCache, allow_file: bool) -> Result<Box<dyn Provider>, sync::SyncError> {
+pub fn open_account(
+    a: &Account,
+    secret: &str,
+    tokens: &TokenCache,
+    allow_file: bool,
+) -> Result<Box<dyn Provider>, sync::SyncError> {
     if a.proton {
         let (uid, refresh, key_pass) = sync::proton::unpack(secret).ok_or(sync::SyncError::Auth)?;
-        let access = tokens.lock().ok().and_then(|t| t.get(&a.id).map(|(t, _)| t.clone())).unwrap_or_default();
+        let access = tokens
+            .lock()
+            .ok()
+            .and_then(|t| t.get(&a.id).map(|(t, _)| t.clone()))
+            .unwrap_or_default();
         // Proton hands out a new refresh token with every access token;
         // the newest is the one to keep
-        let (id, cache, kept_uid, kept_pass) = (a.id, tokens.clone(), uid.clone(), key_pass.clone());
+        let (id, cache, kept_uid, kept_pass) =
+            (a.id, tokens.clone(), uid.clone(), key_pass.clone());
         let renewed = move |access: &str, refresh: &str| {
             if let Ok(mut c) = cache.lock() {
                 c.insert(id, (access.to_string(), std::time::Instant::now()));
             }
-            let _ = secrets::set(&secrets::account_key(id), &sync::proton::pack(&kept_uid, refresh, &kept_pass), allow_file);
+            let _ = secrets::set(
+                &secrets::account_key(id),
+                &sync::proton::pack(&kept_uid, refresh, &kept_pass),
+                allow_file,
+            );
         };
-        return Ok(Box::new(sync::proton::Proton::new(&uid, &access, &refresh, &key_pass, Some(Box::new(renewed)))));
+        return Ok(Box::new(sync::proton::Proton::new(
+            &uid,
+            &access,
+            &refresh,
+            &key_pass,
+            Some(Box::new(renewed)),
+        )));
     }
     if a.todoist {
         return Ok(Box::new(sync::todoist::Todoist::new(secret)));
     }
     if !a.google && !a.microsoft {
-        return Ok(Box::new(CalDav::new(&a.server, &a.username, secret, a.home.clone())));
+        return Ok(Box::new(CalDav::new(
+            &a.server,
+            &a.username,
+            secret,
+            a.home.clone(),
+        )));
     }
     let now = std::time::Instant::now();
-    let cached = tokens.lock().ok().and_then(|t| t.get(&a.id).filter(|(_, until)| *until > now).map(|(t, _)| t.clone()));
+    let cached = tokens.lock().ok().and_then(|t| {
+        t.get(&a.id)
+            .filter(|(_, until)| *until > now)
+            .map(|(t, _)| t.clone())
+    });
     let access = match cached {
         Some(t) => t,
         None => {
-            let (refresh, client_secret) = sync::google::unpack(secret).ok_or(sync::SyncError::Auth)?;
+            let (refresh, client_secret) =
+                sync::google::unpack(secret).ok_or(sync::SyncError::Auth)?;
             let client_id = a.client_id.as_deref().unwrap_or("");
-            let app = if a.microsoft { sync::graph::app(client_id, &a.username) } else { sync::google::app(client_id, &client_secret, &a.username) };
+            let app = if a.microsoft {
+                sync::graph::app(client_id, &a.username)
+            } else {
+                sync::google::app(client_id, &client_secret, &a.username)
+            };
             let t = sync::oauth::refresh(&app, &refresh)?;
             if let Ok(mut cache) = tokens.lock() {
-                cache.insert(a.id, (t.access.clone(), now + std::time::Duration::from_secs(t.expires_in.saturating_sub(60))));
+                cache.insert(
+                    a.id,
+                    (
+                        t.access.clone(),
+                        now + std::time::Duration::from_secs(t.expires_in.saturating_sub(60)),
+                    ),
+                );
             }
             // Microsoft hands out a new refresh token each time; the
             // newest is the one to keep
             if let Some(newer) = t.refresh.filter(|r| *r != refresh) {
-                let _ = secrets::set(&secrets::account_key(a.id), &sync::google::pack(&newer, &client_secret), allow_file);
+                let _ = secrets::set(
+                    &secrets::account_key(a.id),
+                    &sync::google::pack(&newer, &client_secret),
+                    allow_file,
+                );
             }
             t.access
         }
@@ -80,13 +124,27 @@ pub fn account_error(a: Option<&Account>, e: &sync::SyncError) -> String {
 /// What a [`Job`] reports as it goes.
 pub enum Report {
     /// a calendar's events were read
-    Pulled { cal: u64, res: Result<sync::Delta, sync::SyncError> },
+    Pulled {
+        cal: u64,
+        res: Result<sync::Delta, sync::SyncError>,
+    },
     /// an account's calendars were listed; `first` on signing in
-    Listed { account: u64, first: bool, home: Option<String>, res: Result<Vec<sync::RemoteCalendar>, sync::SyncError> },
+    Listed {
+        account: u64,
+        first: bool,
+        home: Option<String>,
+        res: Result<Vec<sync::RemoteCalendar>, sync::SyncError>,
+    },
     /// a task list's tasks were read
-    PulledTasks { list: u64, res: Result<sync::Delta, sync::SyncError> },
+    PulledTasks {
+        list: u64,
+        res: Result<sync::Delta, sync::SyncError>,
+    },
     /// changes made here were sent to the server
-    Pushed { cal: u64, results: Vec<sync::PushResult> },
+    Pushed {
+        cal: u64,
+        results: Vec<sync::PushResult>,
+    },
 }
 
 /// Work that talks to a server, made from the data as it was when the job
@@ -113,13 +171,29 @@ pub enum Taken {
     FeedFailed { name: String, error: String },
     /// an account's calendars and task lists were brought in line with the
     /// server's; they are pulled next. `count` is how many the server has.
-    Listed { account: u64, first: bool, count: usize, todoist: bool },
+    Listed {
+        account: u64,
+        first: bool,
+        count: usize,
+        todoist: bool,
+    },
     /// a first sign-in did not go through, and the account was not kept
-    SignInFailed { server: String, user: String, todoist: bool, error: String },
+    SignInFailed {
+        server: String,
+        user: String,
+        todoist: bool,
+        error: String,
+    },
     /// changes sent to a server were taken in. `own` is the calendar a
     /// conflicting event's copy went to; `outbox_changed` says something
     /// new waits to be deleted on the server.
-    Pushed { conflicts: usize, task_conflicts: usize, failed: Option<String>, own: String, outbox_changed: bool },
+    Pushed {
+        conflicts: usize,
+        task_conflicts: usize,
+        failed: Option<String>,
+        own: String,
+        outbox_changed: bool,
+    },
 }
 
 impl Taken {
@@ -158,7 +232,10 @@ pub struct SyncEngine {
 impl SyncEngine {
     /// Reads one subscribed calendar, unless it is being read already.
     pub fn feed(&mut self, data: &Data, cal: u64, now: NaiveDateTime) -> Option<Job> {
-        let url = data.calendar(cal).and_then(|c| c.url.clone()).filter(|u| u != SECRET_URL)?;
+        let url = data
+            .calendar(cal)
+            .and_then(|c| c.url.clone())
+            .filter(|u| u != SECRET_URL)?;
         if !self.syncing.insert(cal) {
             return None;
         }
@@ -205,7 +282,12 @@ impl SyncEngine {
                     }
                 },
             };
-            send(Report::Listed { account, first, home, res });
+            send(Report::Listed {
+                account,
+                first,
+                home,
+                res,
+            });
         })))
     }
 
@@ -214,31 +296,88 @@ impl SyncEngine {
     pub fn pull(&mut self, data: &Data, account: u64, now: NaiveDateTime) -> Option<Job> {
         let a = data.account(account).cloned()?;
         // the last part says whether it is a task list
-        let mut jobs: Vec<(u64, sync::RemoteCalendar, Option<String>, Vec<sync::PushJob>, bool)> = vec![];
-        for c in data.calendars.iter().filter(|c| c.account == Some(account) && c.visible) {
-            let Some(id) = c.remote_id.clone() else { continue };
+        let mut jobs: Vec<(
+            u64,
+            sync::RemoteCalendar,
+            Option<String>,
+            Vec<sync::PushJob>,
+            bool,
+        )> = vec![];
+        for c in data
+            .calendars
+            .iter()
+            .filter(|c| c.account == Some(account) && c.visible)
+        {
+            let Some(id) = c.remote_id.clone() else {
+                continue;
+            };
             if !self.syncing.insert(c.id) {
                 continue;
             }
             // what was changed here goes out first
             let mut out: Vec<sync::PushJob> = vec![];
             if c.is_synced_writable() {
-                out.extend(data.events.iter().filter(|e| e.calendar == c.id && e.dirty).cloned().map(sync::PushJob::Save));
-                out.extend(data.outbox.iter().filter(|d| d.calendar == c.id).map(|d| sync::PushJob::Delete { href: d.href.clone(), etag: d.etag.clone() }));
+                out.extend(
+                    data.events
+                        .iter()
+                        .filter(|e| e.calendar == c.id && e.dirty)
+                        .cloned()
+                        .map(sync::PushJob::Save),
+                );
+                out.extend(data.outbox.iter().filter(|d| d.calendar == c.id).map(|d| {
+                    sync::PushJob::Delete {
+                        href: d.href.clone(),
+                        etag: d.etag.clone(),
+                    }
+                }));
             }
-            jobs.push((c.id, sync::RemoteCalendar { id, ctag: c.ctag.clone(), labels_state: c.labels_state.clone(), ..Default::default() }, c.sync_state.clone(), out, false));
+            jobs.push((
+                c.id,
+                sync::RemoteCalendar {
+                    id,
+                    ctag: c.ctag.clone(),
+                    labels_state: c.labels_state.clone(),
+                    ..Default::default()
+                },
+                c.sync_state.clone(),
+                out,
+                false,
+            ));
         }
         for l in data.lists.iter().filter(|l| l.account == Some(account)) {
-            let Some(id) = l.remote_id.clone() else { continue };
+            let Some(id) = l.remote_id.clone() else {
+                continue;
+            };
             if !self.syncing.insert(l.id) {
                 continue;
             }
             let mut out: Vec<sync::PushJob> = vec![];
             if l.is_synced_writable() {
-                out.extend(data.tasks.iter().filter(|t| t.list == l.id && t.dirty).cloned().map(sync::PushJob::SaveTask));
-                out.extend(data.outbox.iter().filter(|d| d.calendar == l.id).map(|d| sync::PushJob::Delete { href: d.href.clone(), etag: d.etag.clone() }));
+                out.extend(
+                    data.tasks
+                        .iter()
+                        .filter(|t| t.list == l.id && t.dirty)
+                        .cloned()
+                        .map(sync::PushJob::SaveTask),
+                );
+                out.extend(data.outbox.iter().filter(|d| d.calendar == l.id).map(|d| {
+                    sync::PushJob::Delete {
+                        href: d.href.clone(),
+                        etag: d.etag.clone(),
+                    }
+                }));
             }
-            jobs.push((l.id, sync::RemoteCalendar { id, ctag: l.ctag.clone(), ..Default::default() }, l.sync_state.clone(), out, true));
+            jobs.push((
+                l.id,
+                sync::RemoteCalendar {
+                    id,
+                    ctag: l.ctag.clone(),
+                    ..Default::default()
+                },
+                l.sync_state.clone(),
+                out,
+                true,
+            ));
         }
         if jobs.is_empty() {
             return None;
@@ -247,7 +386,8 @@ impl SyncEngine {
         let tokens = self.tokens.clone();
         Some(Job(Box::new(move |send| {
             // the keyring's answer and the sign-in both have to work out
-            let pass = secrets::get(&secrets::account_key(account), allow_file).map_err(sync::SyncError::Other);
+            let pass = secrets::get(&secrets::account_key(account), allow_file)
+                .map_err(sync::SyncError::Other);
             let opened = pass.and_then(|p| open_account(&a, &p, &tokens, allow_file));
             let (mut dav, pass) = match opened {
                 Ok(d) => (Some(d), Ok(())),
@@ -255,9 +395,17 @@ impl SyncEngine {
             };
             for (cal, remote, mut state, out, tasks) in jobs {
                 if let (Some(dav), false) = (&mut dav, out.is_empty()) {
-                    let results = sync::push(dav.as_mut(), &remote, &out, chrono::Utc::now().naive_utc());
+                    let results =
+                        sync::push(dav.as_mut(), &remote, &out, chrono::Utc::now().naive_utc());
                     // after a conflict the server's copy is read afresh
-                    if results.iter().any(|r| matches!(r, sync::PushResult::Conflict { .. } | sync::PushResult::TaskConflict { .. } | sync::PushResult::DeleteConflict { .. })) {
+                    if results.iter().any(|r| {
+                        matches!(
+                            r,
+                            sync::PushResult::Conflict { .. }
+                                | sync::PushResult::TaskConflict { .. }
+                                | sync::PushResult::DeleteConflict { .. }
+                        )
+                    }) {
                         state = None;
                     }
                     send(Report::Pushed { cal, results });
@@ -268,7 +416,11 @@ impl SyncEngine {
                     (None, Err(e)) => Err(e.clone()),
                     (None, Ok(_)) => unreachable!(),
                 };
-                send(if tasks { Report::PulledTasks { list: cal, res } } else { Report::Pulled { cal, res } });
+                send(if tasks {
+                    Report::PulledTasks { list: cal, res }
+                } else {
+                    Report::Pulled { cal, res }
+                });
             }
         })))
     }
@@ -277,8 +429,18 @@ impl SyncEngine {
     /// failure at `time` (seconds on any clock that only goes forward).
     pub fn due(&self, data: &Data, time: f64) -> (Vec<u64>, Vec<u64>) {
         let ready = |id: u64| self.backoff.get(&id).is_none_or(|(_, next)| time >= *next);
-        let feeds = data.calendars.iter().filter(|c| c.url.is_some() && ready(c.id)).map(|c| c.id).collect();
-        let accounts = data.accounts.iter().filter(|a| ready(a.id)).map(|a| a.id).collect();
+        let feeds = data
+            .calendars
+            .iter()
+            .filter(|c| c.url.is_some() && ready(c.id))
+            .map(|c| c.id)
+            .collect();
+        let accounts = data
+            .accounts
+            .iter()
+            .filter(|a| ready(a.id))
+            .map(|a| a.id)
+            .collect();
         (feeds, accounts)
     }
 
@@ -292,20 +454,33 @@ impl SyncEngine {
 
     /// Takes in what a job reported. `now` stamps the last sync; `time` is
     /// the clock `due` reads, for the wait after a failure.
-    pub fn take(&mut self, data: &mut Data, report: Report, now: NaiveDateTime, time: f64) -> Taken {
+    pub fn take(
+        &mut self,
+        data: &mut Data,
+        report: Report,
+        now: NaiveDateTime,
+        time: f64,
+    ) -> Taken {
         let stamp = || Some(now.format("%b %-d, %H:%M").to_string());
         match report {
             Report::Pulled { cal, res } => {
                 self.syncing.remove(&cal);
-                let Some(c) = data.calendar(cal) else { return Taken::Gone };
+                let Some(c) = data.calendar(cal) else {
+                    return Taken::Gone;
+                };
                 let (feed_url, account, name) = (c.url.clone(), c.account, c.name.clone());
                 match res {
                     Ok(delta) => {
                         let count = delta.upserts.len();
                         // a feed that names itself replaces the stand-in name
-                        let own = delta.name.clone().filter(|_| feed_url.as_deref().map(crate::ics::default_name).as_deref() == Some(name.as_str()));
+                        let own = delta.name.clone().filter(|_| {
+                            feed_url.as_deref().map(crate::ics::default_name).as_deref()
+                                == Some(name.as_str())
+                        });
                         data.apply(cal, delta);
-                        let Some(c) = data.calendar_mut(cal) else { return Taken::Gone };
+                        let Some(c) = data.calendar_mut(cal) else {
+                            return Taken::Gone;
+                        };
                         c.last_sync = stamp();
                         c.error = None;
                         if let Some(n) = own {
@@ -313,7 +488,11 @@ impl SyncEngine {
                         }
                         let name = c.name.clone();
                         self.backoff.remove(&cal);
-                        if feed_url.is_some() { Taken::FeedPulled { name, count } } else { Taken::Quiet }
+                        if feed_url.is_some() {
+                            Taken::FeedPulled { name, count }
+                        } else {
+                            Taken::Quiet
+                        }
                     }
                     Err(e) => {
                         let text = e.text();
@@ -325,19 +504,35 @@ impl SyncEngine {
                             a.error = Some(why);
                         }
                         self.back_off(account.unwrap_or(cal), time);
-                        if feed_url.is_some() { Taken::FeedFailed { name, error: text } } else { Taken::Quiet }
+                        if feed_url.is_some() {
+                            Taken::FeedFailed { name, error: text }
+                        } else {
+                            Taken::Quiet
+                        }
                     }
                 }
             }
-            Report::Listed { account, first, home, res } => {
+            Report::Listed {
+                account,
+                first,
+                home,
+                res,
+            } => {
                 self.syncing.remove(&account);
-                let Some(a) = data.account(account) else { return Taken::Gone };
+                let Some(a) = data.account(account) else {
+                    return Taken::Gone;
+                };
                 let todoist = a.todoist;
                 match res {
                     Ok(list) => {
                         data.take_calendar_list(account, home, &list, now);
                         self.backoff.remove(&account);
-                        Taken::Listed { account, first, count: list.len(), todoist }
+                        Taken::Listed {
+                            account,
+                            first,
+                            count: list.len(),
+                            todoist,
+                        }
                     }
                     Err(e) if first => {
                         // nothing is kept: the sign-in form shows what went wrong
@@ -347,7 +542,12 @@ impl SyncEngine {
                             sync::SyncError::Auth if todoist => tr("Todoist refused the API token. Copy it again from Todoist's settings and paste it here.").into(),
                             e => e.text(),
                         };
-                        Taken::SignInFailed { server, user, todoist, error }
+                        Taken::SignInFailed {
+                            server,
+                            user,
+                            todoist,
+                            error,
+                        }
                     }
                     Err(e) => {
                         let why = account_error(Some(a), &e);
@@ -361,7 +561,14 @@ impl SyncEngine {
             }
             Report::PulledTasks { list, res } => {
                 self.syncing.remove(&list);
-                let Some(account) = data.lists.iter().find(|l| l.id == list).and_then(|l| l.account) else { return Taken::Gone };
+                let Some(account) = data
+                    .lists
+                    .iter()
+                    .find(|l| l.id == list)
+                    .and_then(|l| l.account)
+                else {
+                    return Taken::Gone;
+                };
                 match res {
                     Ok(delta) => data.apply_tasks(list, delta),
                     Err(e) => {
@@ -396,7 +603,9 @@ impl SyncEngine {
             }
         }
         for account in accounts {
-            let Some(job) = self.account(data, account, None) else { continue };
+            let Some(job) = self.account(data, account, None) else {
+                continue;
+            };
             let listed = self.run_here(data, job, now);
             let pull = listed.iter().any(|t| matches!(t, Taken::Listed { .. }));
             taken.extend(listed);
@@ -410,19 +619,34 @@ impl SyncEngine {
     fn run_here(&mut self, data: &mut Data, job: Job, now: NaiveDateTime) -> Vec<Taken> {
         let reports = std::cell::RefCell::new(vec![]);
         job.run(&|r| reports.borrow_mut().push(r));
-        reports.into_inner().into_iter().map(|r| self.take(data, r, now, 0.0)).collect()
+        reports
+            .into_inner()
+            .into_iter()
+            .map(|r| self.take(data, r, now, 0.0))
+            .collect()
     }
 }
 
 impl Data {
     /// Whether the tasks kept in a synced calendar are brought in as a list.
     pub fn calendar_tasks_on(&self, cal: u64) -> bool {
-        let Some(c) = self.calendar(cal) else { return false };
-        self.lists.iter().any(|l| l.account == c.account && l.account.is_some() && l.remote_id == c.remote_id)
+        let Some(c) = self.calendar(cal) else {
+            return false;
+        };
+        self.lists
+            .iter()
+            .any(|l| l.account == c.account && l.account.is_some() && l.remote_id == c.remote_id)
     }
 
     /// Adds a task list kept on an account's server.
-    pub fn add_synced_list(&mut self, account: u64, remote_id: String, name: &str, color: Option<[u8; 3]>, read_only: bool) -> u64 {
+    pub fn add_synced_list(
+        &mut self,
+        account: u64,
+        remote_id: String,
+        name: &str,
+        color: Option<[u8; 3]>,
+        read_only: bool,
+    ) -> u64 {
         let n = self.lists.len();
         let id = self.new_id();
         self.lists.push(TaskList {
@@ -440,7 +664,13 @@ impl Data {
 
     /// Brings the account's calendars in line with the server's list: new
     /// ones are added, ones that are gone leave with their events.
-    pub fn take_calendar_list(&mut self, account: u64, home: Option<String>, list: &[sync::RemoteCalendar], now: NaiveDateTime) {
+    pub fn take_calendar_list(
+        &mut self,
+        account: u64,
+        home: Option<String>,
+        list: &[sync::RemoteCalendar],
+        now: NaiveDateTime,
+    ) {
         if let Some(a) = self.account_mut(account) {
             a.home = home;
             a.error = None;
@@ -449,7 +679,10 @@ impl Data {
         let gone: Vec<u64> = self
             .calendars
             .iter()
-            .filter(|c| c.account == Some(account) && !list.iter().any(|r| Some(&r.id) == c.remote_id.as_ref()))
+            .filter(|c| {
+                c.account == Some(account)
+                    && !list.iter().any(|r| Some(&r.id) == c.remote_id.as_ref())
+            })
             .map(|c| c.id)
             .collect();
         for id in gone {
@@ -457,24 +690,46 @@ impl Data {
         }
         // task lists: one for each collection that holds only tasks; one
         // for a calendar that holds both only where the person asked for it
-        let gone: Vec<u64> = self.lists.iter().filter(|l| l.account == Some(account) && !list.iter().any(|r| r.tasks && Some(&r.id) == l.remote_id.as_ref())).map(|l| l.id).collect();
+        let gone: Vec<u64> = self
+            .lists
+            .iter()
+            .filter(|l| {
+                l.account == Some(account)
+                    && !list
+                        .iter()
+                        .any(|r| r.tasks && Some(&r.id) == l.remote_id.as_ref())
+            })
+            .map(|l| l.id)
+            .collect();
         for id in gone {
             self.remove_synced_list(id);
         }
         for r in list.iter().filter(|r| r.tasks) {
-            if let Some(l) = self.lists.iter_mut().find(|l| l.account == Some(account) && l.remote_id.as_ref() == Some(&r.id)) {
+            if let Some(l) = self
+                .lists
+                .iter_mut()
+                .find(|l| l.account == Some(account) && l.remote_id.as_ref() == Some(&r.id))
+            {
                 l.read_only = r.read_only;
                 follow_color(&mut l.color, &mut l.server_color, r.color);
             } else if !r.events {
                 self.add_synced_list(account, r.id.clone(), &r.name, r.color, r.read_only);
             }
             // whether it can hold tasks is kept with the calendar, for settings
-            if let Some(c) = self.calendars.iter_mut().find(|c| c.account == Some(account) && c.remote_id.as_ref() == Some(&r.id)) {
+            if let Some(c) = self
+                .calendars
+                .iter_mut()
+                .find(|c| c.account == Some(account) && c.remote_id.as_ref() == Some(&r.id))
+            {
                 c.holds_tasks = true;
             }
         }
         for r in list.iter().filter(|r| r.events) {
-            if let Some(c) = self.calendars.iter_mut().find(|c| c.account == Some(account) && c.remote_id.as_ref() == Some(&r.id)) {
+            if let Some(c) = self
+                .calendars
+                .iter_mut()
+                .find(|c| c.account == Some(account) && c.remote_id.as_ref() == Some(&r.id))
+            {
                 c.read_only = r.read_only;
                 follow_color(&mut c.color, &mut c.server_color, r.color);
                 continue;
@@ -484,7 +739,9 @@ impl Data {
             self.calendars.push(Calendar {
                 id,
                 name: r.name.clone(),
-                color: r.color.unwrap_or(EVENT_COLORS[(n * 3 + 1) % EVENT_COLORS.len()].0),
+                color: r
+                    .color
+                    .unwrap_or(EVENT_COLORS[(n * 3 + 1) % EVENT_COLORS.len()].0),
                 server_color: r.color,
                 visible: true,
                 account: Some(account),
@@ -503,7 +760,12 @@ impl Data {
         let mut outbox_changed = false;
         for r in results {
             match r {
-                Saved { sent, uid, href, etag } => {
+                Saved {
+                    sent,
+                    uid,
+                    href,
+                    etag,
+                } => {
                     let Some(e) = self.event_mut(sent.id).filter(|e| e.calendar == cal) else {
                         self.forget_on_server(cal, href, etag);
                         outbox_changed = true;
@@ -518,7 +780,9 @@ impl Data {
                     // the server's copy wins and comes in with the pull that
                     // follows; the edit made here is kept beside it
                     let own = self.first_own_calendar();
-                    let Some(e) = self.event_mut(event) else { continue };
+                    let Some(e) = self.event_mut(event) else {
+                        continue;
+                    };
                     e.dirty = false;
                     let mut copy = e.clone();
                     copy.detach();
@@ -527,7 +791,12 @@ impl Data {
                     self.events.push(copy);
                     conflicts += 1;
                 }
-                TaskSaved { sent, uid, href, etag } => {
+                TaskSaved {
+                    sent,
+                    uid,
+                    href,
+                    etag,
+                } => {
                     let Some(t) = self.task_mut(sent.id).filter(|t| t.list == cal) else {
                         self.forget_on_server(cal, href, etag);
                         outbox_changed = true;
@@ -538,7 +807,9 @@ impl Data {
                 }
                 TaskConflict { task } => {
                     // the server's copy wins; the edit made here is kept in the Inbox
-                    let Some(t) = self.task_mut(task) else { continue };
+                    let Some(t) = self.task_mut(task) else {
+                        continue;
+                    };
                     t.dirty = false;
                     let mut copy = t.clone();
                     copy.detach();
@@ -556,23 +827,40 @@ impl Data {
                 Failed { error } => failed = Some(error.text()),
             }
         }
-        let own = self.calendar(self.first_own_calendar()).map(|c| c.name.clone()).unwrap_or_default();
+        let own = self
+            .calendar(self.first_own_calendar())
+            .map(|c| c.name.clone())
+            .unwrap_or_default();
         if let Some(c) = self.calendar_mut(cal) {
             c.error = failed.clone();
         } else if let Some(l) = self.lists.iter_mut().find(|l| l.id == cal) {
             l.error = failed.clone();
         }
-        Taken::Pushed { conflicts, task_conflicts, failed, own, outbox_changed }
+        Taken::Pushed {
+            conflicts,
+            task_conflicts,
+            failed,
+            own,
+            outbox_changed,
+        }
     }
 
     /// Something was written to the server while it was removed or
     /// replaced here: the server's copy has to go too, or it would come
     /// back as a second one.
     pub fn forget_on_server(&mut self, cal: u64, href: String, etag: Option<String>) {
-        match self.outbox.iter_mut().find(|d| d.calendar == cal && d.href == href) {
+        match self
+            .outbox
+            .iter_mut()
+            .find(|d| d.calendar == cal && d.href == href)
+        {
             // already to be deleted, but the write gave it a new version
             Some(d) => d.etag = etag,
-            None => self.outbox.push(PendingDelete { calendar: cal, href, etag }),
+            None => self.outbox.push(PendingDelete {
+                calendar: cal,
+                href,
+                etag,
+            }),
         }
     }
 }

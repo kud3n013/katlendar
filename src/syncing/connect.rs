@@ -1,8 +1,8 @@
 //! Adding and removing calendars and accounts: links, sign-ins and sign-outs.
 
-use crate::strings::tr;
 use super::*;
 use crate::api::{Command, Outcome, Refusal};
+use crate::strings::tr;
 
 impl App {
     /// Starts subscribing to the link typed in preferences.
@@ -11,16 +11,34 @@ impl App {
             Ok(u) => u,
             Err(e) => return self.say(ctx, e, false),
         };
-        if self.data.calendars.iter().any(|c| c.url.as_deref() == Some(url.as_str())) {
-            return self.say(ctx, tr("You are already subscribed to this calendar"), false);
+        if self
+            .data
+            .calendars
+            .iter()
+            .any(|c| c.url.as_deref() == Some(url.as_str()))
+        {
+            return self.say(
+                ctx,
+                tr("You are already subscribed to this calendar"),
+                false,
+            );
         }
         let name = self.sub_name.trim();
-        let n = self.data.calendars.iter().filter(|c| c.url.is_some()).count();
+        let n = self
+            .data
+            .calendars
+            .iter()
+            .filter(|c| c.url.is_some())
+            .count();
         let id = self.data.new_id();
         self.data.calendars.push(Calendar {
             id,
             read_only: true,
-            name: if name.is_empty() { ics::default_name(&url) } else { name.to_string() },
+            name: if name.is_empty() {
+                ics::default_name(&url)
+            } else {
+                name.to_string()
+            },
             color: EVENT_COLORS[(6 + n) % EVENT_COLORS.len()].0,
             visible: true,
             url: Some(url.clone()),
@@ -41,11 +59,23 @@ impl App {
         }
         let allow_file = self.data.prefs.plaintext_secrets;
         for c in &self.data.calendars {
-            let (id, Some(url)) = (c.id, c.url.clone()) else { continue };
+            let (id, Some(url)) = (c.id, c.url.clone()) else {
+                continue;
+            };
             if c.url_secret && url == SECRET_URL {
-                self.in_background(ctx, move |send| send(SyncDone::Link { cal: id, res: secrets::get(&secrets::feed_key(id), allow_file) }));
+                self.in_background(ctx, move |send| {
+                    send(SyncDone::Link {
+                        cal: id,
+                        res: secrets::get(&secrets::feed_key(id), allow_file),
+                    })
+                });
             } else if !c.url_secret && ics::is_proton(&url) {
-                self.in_background(ctx, move |send| send(SyncDone::LinkKept { cal: id, res: secrets::set(&secrets::feed_key(id), &url, allow_file) }));
+                self.in_background(ctx, move |send| {
+                    send(SyncDone::LinkKept {
+                        cal: id,
+                        res: secrets::set(&secrets::feed_key(id), &url, allow_file),
+                    })
+                });
             }
         }
     }
@@ -53,26 +83,49 @@ impl App {
     /// Removes a calendar, as one undo step, and forgets its private link.
     pub fn drop_calendar(&mut self, id: u64) -> Result<Outcome, Refusal> {
         let r = self.act(Command::RemoveCalendar { id });
-        if matches!(r, Ok(Outcome::CalendarRemoved { forget_link: true, .. })) && self.shot.is_none() {
-            crate::worker::spawn("forget-link", move || secrets::delete(&secrets::feed_key(id)));
+        if matches!(
+            r,
+            Ok(Outcome::CalendarRemoved {
+                forget_link: true,
+                ..
+            })
+        ) && self.shot.is_none()
+        {
+            crate::worker::spawn("forget-link", move || {
+                secrets::delete(&secrets::feed_key(id))
+            });
         }
         r
     }
 
     /// Signs in to the server typed in preferences.
     pub fn connect_account(&mut self, ctx: &egui::Context) {
-        let (server, user) = (self.acct_server.trim().to_string(), self.acct_user.trim().to_string());
+        let (server, user) = (
+            self.acct_server.trim().to_string(),
+            self.acct_user.trim().to_string(),
+        );
         if server.is_empty() || user.is_empty() || self.acct_pass.is_empty() {
-            self.acct_error = Some(tr("Fill in the server address, the user name and the app password.").into());
+            self.acct_error =
+                Some(tr("Fill in the server address, the user name and the app password.").into());
             return;
         }
-        if self.data.accounts.iter().any(|a| a.server == server && a.username == user) {
+        if self
+            .data
+            .accounts
+            .iter()
+            .any(|a| a.server == server && a.username == user)
+        {
             self.acct_error = Some(tr("This account is already connected.").into());
             return;
         }
         self.acct_error = None;
         let id = self.data.new_id();
-        self.data.accounts.push(Account { id, server, username: user, ..Default::default() });
+        self.data.accounts.push(Account {
+            id,
+            server,
+            username: user,
+            ..Default::default()
+        });
         // the password leaves the form at once; it is kept only once it worked
         let pass = std::mem::take(&mut self.acct_pass);
         self.sync_account(ctx, id, Some(pass));
@@ -95,7 +148,13 @@ impl App {
         }
         self.acct_error = None;
         let id = self.data.new_id();
-        self.data.accounts.push(Account { id, server: sync::todoist::API.into(), username: "Todoist".into(), todoist: true, ..Default::default() });
+        self.data.accounts.push(Account {
+            id,
+            server: sync::todoist::API.into(),
+            username: "Todoist".into(),
+            todoist: true,
+            ..Default::default()
+        });
         let token = std::mem::take(&mut self.acct_pass).trim().to_string();
         self.sync_account(ctx, id, Some(token));
     }
@@ -112,8 +171,15 @@ impl App {
                 // a Nextcloud app password is taken back at the server too
                 // a Google sign-in likewise
                 // a Proton session is ended there as well
-                if let Some((uid, refresh, _)) = gone.as_ref().filter(|a| a.proton).and_then(|_| secrets::get(&key, allow_file).ok()).and_then(|s| sync::proton::unpack(&s)) {
-                    if let Ok((access, _)) = sync::proton::refresh(sync::proton::API, &uid, &refresh) {
+                if let Some((uid, refresh, _)) = gone
+                    .as_ref()
+                    .filter(|a| a.proton)
+                    .and_then(|_| secrets::get(&key, allow_file).ok())
+                    .and_then(|s| sync::proton::unpack(&s))
+                {
+                    if let Ok((access, _)) =
+                        sync::proton::refresh(sync::proton::API, &uid, &refresh)
+                    {
                         sync::proton::sign_out(sync::proton::API, &uid, &access);
                     }
                 }
@@ -150,7 +216,9 @@ impl App {
             use std::sync::atomic::Ordering;
             let res = sync::nextcloud::start(&server).and_then(|pending| {
                 crate::platform::open_url(&pending.login);
-                send(SyncDone::NextcloudOpened { login: pending.login.clone() });
+                send(SyncDone::NextcloudOpened {
+                    login: pending.login.clone(),
+                });
                 let began = std::time::Instant::now();
                 loop {
                     std::thread::sleep(std::time::Duration::from_secs(2));
@@ -158,7 +226,9 @@ impl App {
                         return Err(sync::SyncError::Other(tr("Sign-in was called off.").into()));
                     }
                     if began.elapsed().as_secs() > NEXTCLOUD_WAIT_S {
-                        return Err(sync::SyncError::Other(tr("Nobody signed in within five minutes. Try again.").into()));
+                        return Err(sync::SyncError::Other(
+                            tr("Nobody signed in within five minutes. Try again.").into(),
+                        ));
                     }
                     if let Some(g) = sync::nextcloud::poll(&pending)? {
                         return Ok(g);
@@ -173,7 +243,11 @@ impl App {
     /// own client or the one the person brought.
     pub fn connect_google(&mut self, ctx: &egui::Context) {
         let email = self.g_email.trim().to_string();
-        let secret = if self.g_client_id.trim().is_empty() { String::new() } else { self.g_secret.trim().to_string() };
+        let secret = if self.g_client_id.trim().is_empty() {
+            String::new()
+        } else {
+            self.g_secret.trim().to_string()
+        };
         let client_id = sync::google::client_id(&self.g_client_id);
         let Some(client_id) = client_id.filter(|_| email.contains('@')) else {
             self.acct_error = Some(if sync::google::CLIENT_ID.is_empty() {
@@ -209,11 +283,14 @@ impl App {
         let email = self.ms_email.trim().to_string();
         let client_id = sync::graph::client_id(&self.ms_client_id);
         let Some(client_id) = client_id.filter(|_| email.contains('@')) else {
-            self.acct_error = Some(if sync::graph::CLIENT_ID.is_empty() {
-                tr("Fill in your Microsoft address and the client ID of your app registration.")
-            } else {
-                tr("Fill in your Microsoft address.")
-            }.into());
+            self.acct_error = Some(
+                if sync::graph::CLIENT_ID.is_empty() {
+                    tr("Fill in your Microsoft address and the client ID of your app registration.")
+                } else {
+                    tr("Fill in your Microsoft address.")
+                }
+                .into(),
+            );
             return;
         };
         if self.shot.is_some() || self.nextcloud_wait.is_some() {
@@ -249,9 +326,21 @@ impl App {
         }
         self.acct_error = None;
         self.pr_busy = true;
-        let (pass, code, second, human) = (self.pr_pass.clone(), self.pr_code.clone(), self.pr_second.clone(), self.pr_human.clone());
+        let (pass, code, second, human) = (
+            self.pr_pass.clone(),
+            self.pr_code.clone(),
+            self.pr_second.clone(),
+            self.pr_human.clone(),
+        );
         self.in_background(ctx, move |send| {
-            let res = sync::proton::sign_in(sync::proton::API, &username, &pass, &code, &second, human.as_deref());
+            let res = sync::proton::sign_in(
+                sync::proton::API,
+                &username,
+                &pass,
+                &code,
+                &second,
+                human.as_deref(),
+            );
             send(SyncDone::ProtonDone { username, res });
         });
     }

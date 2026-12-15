@@ -45,14 +45,21 @@ pub struct BufferOcc {
 impl Prefs {
     /// The buffer set for a calendar, switched on and not empty.
     pub fn buffer_for(&self, cal: u64) -> Option<&CalBuffer> {
-        self.buffers.iter().find(|b| b.calendar == cal && b.enabled && (b.before_min > 0 || b.after_min > 0))
+        self.buffers
+            .iter()
+            .find(|b| b.calendar == cal && b.enabled && (b.before_min > 0 || b.after_min > 0))
     }
     /// The buffer setting of a calendar, made when first asked for.
     pub fn buffer_mut(&mut self, cal: u64) -> &mut CalBuffer {
         if let Some(i) = self.buffers.iter().position(|b| b.calendar == cal) {
             return &mut self.buffers[i];
         }
-        self.buffers.push(CalBuffer { calendar: cal, enabled: false, before_min: 15, after_min: 15 });
+        self.buffers.push(CalBuffer {
+            calendar: cal,
+            enabled: false,
+            before_min: 15,
+            after_min: 15,
+        });
         self.buffers.last_mut().unwrap()
     }
 }
@@ -62,7 +69,10 @@ impl Data {
     pub fn buffer_of(&self, e: &Event) -> (i64, i64) {
         let (b, a) = match e.buffer {
             Some(o) => (o.before_min, o.after_min),
-            None => self.prefs.buffer_for(e.calendar).map_or((0, 0), |c| (c.before_min, c.after_min)),
+            None => self
+                .prefs
+                .buffer_for(e.calendar)
+                .map_or((0, 0), |c| (c.before_min, c.after_min)),
         };
         (b.clamp(0, BUFFER_MAX_MIN), a.clamp(0, BUFFER_MAX_MIN))
     }
@@ -73,15 +83,29 @@ impl Data {
     pub fn buffers_in(&self, a: NaiveDateTime, b: NaiveDateTime) -> Vec<BufferOcc> {
         let mut v = vec![];
         for e in &self.events {
-            if e.all_day || e.skipped || e.task_id.is_some() || !self.calendar(e.calendar).is_some_and(|c| c.visible) {
+            if e.all_day
+                || e.skipped
+                || e.task_id.is_some()
+                || !self.calendar(e.calendar).is_some_and(|c| c.visible)
+            {
                 continue;
             }
             let (before, after) = self.buffer_of(e);
             if before > 0 {
-                v.push(BufferOcc { event: e.id, start: e.start - Duration::minutes(before), end: e.start, before: true });
+                v.push(BufferOcc {
+                    event: e.id,
+                    start: e.start - Duration::minutes(before),
+                    end: e.start,
+                    before: true,
+                });
             }
             if after > 0 {
-                v.push(BufferOcc { event: e.id, start: e.end, end: e.end + Duration::minutes(after), before: false });
+                v.push(BufferOcc {
+                    event: e.id,
+                    start: e.end,
+                    end: e.end + Duration::minutes(after),
+                    before: false,
+                });
             }
         }
         v.retain(|o| o.start < b && o.end > a);
@@ -91,7 +115,11 @@ impl Data {
 
     /// An event with its buffers around it, while it has any and they show.
     fn padded(&self, e: &Event) -> Option<(NaiveDateTime, NaiveDateTime)> {
-        if e.all_day || e.skipped || e.task_id.is_some() || !self.calendar(e.calendar).is_some_and(|c| c.visible) {
+        if e.all_day
+            || e.skipped
+            || e.task_id.is_some()
+            || !self.calendar(e.calendar).is_some_and(|c| c.visible)
+        {
             return None;
         }
         let (b, a) = self.buffer_of(e);
@@ -104,7 +132,13 @@ impl Data {
     fn buffer_walls(&self, id: u64) -> Option<(&Event, Vec<(NaiveDateTime, NaiveDateTime)>)> {
         let e = self.event(id)?;
         let here = self.padded(e)?;
-        let walls = self.events.iter().filter(|o| o.id != id).filter_map(|o| self.padded(o)).filter(|w| !(w.0 < here.1 && w.1 > here.0)).collect();
+        let walls = self
+            .events
+            .iter()
+            .filter(|o| o.id != id)
+            .filter_map(|o| self.padded(o))
+            .filter(|w| !(w.0 < here.1 && w.1 > here.0))
+            .collect();
         Some((e, walls))
     }
 
@@ -112,14 +146,18 @@ impl Data {
     /// its buffers stay clear of other events' buffers, else pushed back out
     /// to the side it came from, its buffer just touching the other's.
     pub fn buffer_clear_start(&self, id: u64, start: NaiveDateTime) -> NaiveDateTime {
-        let Some((e, walls)) = self.buffer_walls(id) else { return start };
+        let Some((e, walls)) = self.buffer_walls(id) else {
+            return start;
+        };
         let (b, a) = self.buffer_of(e);
         let (len, down) = (e.end - e.start, start >= e.start);
         let (b, a) = (Duration::minutes(b), Duration::minutes(a));
         let mut s = start;
         // each push may run it into the next one along, so go until clear
         for _ in 0..=walls.len() {
-            let Some(w) = walls.iter().find(|w| w.0 < s + len + a && w.1 > s - b) else { break };
+            let Some(w) = walls.iter().find(|w| w.0 < s + len + a && w.1 > s - b) else {
+                break;
+            };
             s = if down { w.0 - len - a } else { w.1 + b };
         }
         s
@@ -128,11 +166,17 @@ impl Data {
     /// Where event `id`'s end stops when dragged to `end`: short of the
     /// next buffered event, so their buffers only touch.
     pub fn buffer_clear_end(&self, id: u64, end: NaiveDateTime) -> NaiveDateTime {
-        let Some((e, walls)) = self.buffer_walls(id) else { return end };
+        let Some((e, walls)) = self.buffer_walls(id) else {
+            return end;
+        };
         let (b, a) = self.buffer_of(e);
         let from = e.start - Duration::minutes(b);
         let a = Duration::minutes(a);
-        walls.iter().filter(|w| w.0 >= from && w.0 < end + a).map(|w| w.0 - a).fold(end, |m, t| m.min(t))
+        walls
+            .iter()
+            .filter(|w| w.0 >= from && w.0 < end + a)
+            .map(|w| w.0 - a)
+            .fold(end, |m, t| m.min(t))
     }
 
     /// Buffers touching one day.
@@ -147,11 +191,18 @@ impl Data {
         if !self.prefs.buffers_keep_out {
             return vec![];
         }
-        self.buffers_on(day).into_iter().map(|o| (o.start, o.end)).collect()
+        self.buffers_on(day)
+            .into_iter()
+            .map(|o| (o.start, o.end))
+            .collect()
     }
 
     /// The buffer that keeps a task out of a stretch of time, if one does.
-    pub fn buffer_keeping_out(&self, start: NaiveDateTime, end: NaiveDateTime) -> Option<BufferOcc> {
+    pub fn buffer_keeping_out(
+        &self,
+        start: NaiveDateTime,
+        end: NaiveDateTime,
+    ) -> Option<BufferOcc> {
         if !self.prefs.buffers_keep_out {
             return None;
         }

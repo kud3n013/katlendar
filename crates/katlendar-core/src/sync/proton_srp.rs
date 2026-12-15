@@ -31,16 +31,26 @@ pub fn expand_hash(data: &[u8]) -> Vec<u8> {
 
 /// The bcrypt text for a password and sixteen bytes of salt.
 fn bcrypt_text(password: &[u8], salt: &[u8]) -> Result<String, String> {
-    let salt: [u8; 16] = salt.try_into().map_err(|_| tr("Proton sent a salt of the wrong length.").to_string())?;
+    let salt: [u8; 16] = salt
+        .try_into()
+        .map_err(|_| tr("Proton sent a salt of the wrong length.").to_string())?;
     let parts = bcrypt::hash_with_salt(password, 10, salt).map_err(|e| e.to_string())?;
     Ok(parts.format_for_version(bcrypt::Version::TwoY))
 }
 
 /// The password as the sign-in maths wants it. Only today's accounts
 /// (versions 3 and 4) are understood.
-pub fn hash_password(version: i64, password: &[u8], salt: &[u8], modulus: &[u8]) -> Result<Vec<u8>, String> {
+pub fn hash_password(
+    version: i64,
+    password: &[u8],
+    salt: &[u8],
+    modulus: &[u8],
+) -> Result<Vec<u8>, String> {
     if version < 3 {
-        return Err(tr("This Proton account uses an old sign-in. Sign in once at proton.me, then try again.").into());
+        return Err(tr(
+            "This Proton account uses an old sign-in. Sign in once at proton.me, then try again.",
+        )
+        .into());
     }
     let mut salted = salt.to_vec();
     salted.extend_from_slice(b"proton");
@@ -75,7 +85,12 @@ fn multiplier(n: &BigUint) -> BigUint {
 }
 
 /// Works out the proofs for one sign-in. `secret` is only given by tests.
-pub fn proofs(hashed: &[u8], modulus: &[u8], server_ephemeral: &[u8], secret: Option<BigUint>) -> Result<Proofs, String> {
+pub fn proofs(
+    hashed: &[u8],
+    modulus: &[u8],
+    server_ephemeral: &[u8],
+    secret: Option<BigUint>,
+) -> Result<Proofs, String> {
     let bad = |what: &str| trf("Proton's sign-in numbers are wrong ({}).", &[&what]);
     let one = BigUint::from(1u8);
     let two = BigUint::from(2u8);
@@ -126,7 +141,11 @@ pub fn proofs(hashed: &[u8], modulus: &[u8], server_ephemeral: &[u8], secret: Op
         let mut m2 = big_a.clone();
         m2.extend_from_slice(&client_proof);
         m2.extend_from_slice(&shared);
-        return Ok(Proofs { client_ephemeral: big_a, client_proof, expected_server_proof: expand_hash(&m2) });
+        return Ok(Proofs {
+            client_ephemeral: big_a,
+            client_proof,
+            expected_server_proof: expand_hash(&m2),
+        });
     }
 }
 
@@ -145,7 +164,10 @@ pub mod tests {
     #[test]
     fn bcrypt_matches_protons_values() {
         // from go-srp's hash_test.go: the salt in bcrypt's own alphabet
-        let alphabet = base64::alphabet::Alphabet::new("./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789").unwrap();
+        let alphabet = base64::alphabet::Alphabet::new(
+            "./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+        )
+        .unwrap();
         let engine = base64::engine::GeneralPurpose::new(
             &alphabet,
             base64::engine::GeneralPurposeConfig::new()
@@ -153,9 +175,18 @@ pub mod tests {
                 .with_decode_allow_trailing_bits(true),
         );
         for (salt, want) in [
-            ("PTTsDBs/mlLnSk6VmtFghe", "$2y$10$PTTsDBs/mlLnSk6VmtFgheNSiK/lSwtJsrBLLDK3kZYI7193nInqy"),
-            ("4DZHd6WZX4fEaWKtCfYdde", "$2y$10$4DZHd6WZX4fEaWKtCfYddeZfcryISo9eEMgbA90O.Wnnz1s1VKmKC"),
-            ("/.3KXCwRnsrxURMGxN7.R.", "$2y$10$/.3KXCwRnsrxURMGxN7.R.GLpVq0zyBbI9wgS0wB2U/g2btx1RYoy"),
+            (
+                "PTTsDBs/mlLnSk6VmtFghe",
+                "$2y$10$PTTsDBs/mlLnSk6VmtFgheNSiK/lSwtJsrBLLDK3kZYI7193nInqy",
+            ),
+            (
+                "4DZHd6WZX4fEaWKtCfYdde",
+                "$2y$10$4DZHd6WZX4fEaWKtCfYddeZfcryISo9eEMgbA90O.Wnnz1s1VKmKC",
+            ),
+            (
+                "/.3KXCwRnsrxURMGxN7.R.",
+                "$2y$10$/.3KXCwRnsrxURMGxN7.R.GLpVq0zyBbI9wgS0wB2U/g2btx1RYoy",
+            ),
         ] {
             let raw = engine.decode(salt).unwrap();
             assert_eq!(bcrypt_text(b"test!!!", &raw).unwrap(), want);

@@ -5,7 +5,10 @@ fn search_matches_every_word_in_any_order() {
     let w = search_words("  GRID  time ");
     assert!(search_hit(&w, &["Time grid start", ""]));
     assert!(!search_hit(&w, &["Time format", ""]));
-    assert!(search_hit(&search_words("ctrl+t"), &["Create a new task", "Events and tasks", "Ctrl+T"]));
+    assert!(search_hit(
+        &search_words("ctrl+t"),
+        &["Create a new task", "Events and tasks", "Ctrl+T"]
+    ));
     assert!(search_hit(&search_words(""), &["anything"]));
 }
 
@@ -14,7 +17,10 @@ fn search_matches_every_word_in_any_order() {
 /// Where `labels` start down the page, and where the name field of the
 /// sample's "Work" (a calendar and a list both) starts and ends across it.
 fn rows_of(page: fn(&mut App, &mut egui::Ui), labels: &[&str]) -> (Vec<f32>, [f32; 2]) {
-    use egui_kittest::{kittest::{By, Queryable}, Harness};
+    use egui_kittest::{
+        kittest::{By, Queryable},
+        Harness,
+    };
     let app = App::new(Some(std::path::PathBuf::from("unused.png")));
     let mut h = Harness::builder()
         .with_size(vec2(1100.0, 900.0))
@@ -23,8 +29,20 @@ fn rows_of(page: fn(&mut App, &mut egui::Ui), labels: &[&str]) -> (Vec<f32>, [f3
         .with_accessibility_check(false)
         .build_ui_state(move |ui, app: &mut App| page(app, ui), app);
     h.run_steps(3);
-    let name = h.get(By::new().role(egui::accesskit::Role::TextInput).value("Work")).rect();
-    (labels.iter().map(|l| h.get_by_label(l).rect().min.y).collect(), [name.min.x, name.max.x])
+    let name = h
+        .get(
+            By::new()
+                .role(egui::accesskit::Role::TextInput)
+                .value("Work"),
+        )
+        .rect();
+    (
+        labels
+            .iter()
+            .map(|l| h.get_by_label(l).rect().min.y)
+            .collect(),
+        [name.min.x, name.max.x],
+    )
 }
 
 /// Pages that do the same job for different things are built alike.
@@ -35,17 +53,55 @@ fn rows_of(page: fn(&mut App, &mut egui::Ui), labels: &[&str]) -> (Vec<f32>, [f3
 #[test]
 fn calendars_and_task_lists_pages_line_up() {
     let pages: [(fn(&mut App, &mut egui::Ui), [&str; 3]); 2] = [
-        (App::page_active, ["Active calendars", "Default calendar", "+ Add calendar"]),
-        (App::page_lists, ["Task lists", "Default task list", "+ Add list"]),
+        (
+            App::page_active,
+            ["Active calendars", "Default calendar", "+ Add calendar"],
+        ),
+        (
+            App::page_lists,
+            ["Task lists", "Default task list", "+ Add list"],
+        ),
     ];
-    let (rows, names): (Vec<Vec<f32>>, Vec<[f32; 2]>) = pages.iter().map(|(page, labels)| rows_of(*page, labels)).unzip();
+    let (rows, names): (Vec<Vec<f32>>, Vec<[f32; 2]>) = pages
+        .iter()
+        .map(|(page, labels)| rows_of(*page, labels))
+        .unzip();
     for ((_, labels), ys) in pages.iter().zip(&rows) {
-        assert!(ys.windows(2).all(|w| w[0] < w[1]), "{labels:?} are out of order: {ys:?}");
+        assert!(
+            ys.windows(2).all(|w| w[0] < w[1]),
+            "{labels:?} are out of order: {ys:?}"
+        );
     }
     for (a, b) in rows[0].iter().zip(&rows[1]) {
-        assert!((a - b).abs() < 1.0, "the rows don't line up: {:?} against {:?}", rows[0], rows[1]);
+        assert!(
+            (a - b).abs() < 1.0,
+            "the rows don't line up: {:?} against {:?}",
+            rows[0],
+            rows[1]
+        );
     }
     for (a, b) in names[0].iter().zip(&names[1]) {
-        assert!((a - b).abs() < 1.0, "the name fields don't line up: {:?} against {:?}", names[0], names[1]);
+        assert!(
+            (a - b).abs() < 1.0,
+            "the name fields don't line up: {:?} against {:?}",
+            names[0],
+            names[1]
+        );
+    }
+}
+
+#[test]
+fn mcp_page_has_agent_choice_and_copy_control() {
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    let app = App::new(Some(std::path::PathBuf::from("unused.png")));
+    let mut h = Harness::builder()
+        .with_size(vec2(1100.0, 900.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut App| app.page_mcp(ui), app);
+    h.run_steps(3);
+    for label in ["MCP", "Agent", "Configuration file location", "Copy"] {
+        h.get_by_label(label);
     }
 }

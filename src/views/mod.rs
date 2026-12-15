@@ -1,22 +1,24 @@
 //! What is drawn in the main window: toolbar, task list and calendar views.
 
-use crate::strings::{tr, trf};
-use crate::ids;
-use crate::motion;
-use crate::theme;
 use crate::icons;
+use crate::ids;
 use crate::model::*;
-use crate::{fill_squircle, mix, rgb, stroke_squircle, App, Cmd, CreateEdit, CreateKind, Drag, Palette};
+use crate::motion;
+use crate::strings::{tr, trf};
+use crate::theme;
+use crate::{
+    fill_squircle, mix, rgb, stroke_squircle, App, Cmd, CreateEdit, CreateKind, Drag, Palette,
+};
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, Timelike};
 use eframe::egui::{
-    self, pos2, vec2, Align, Align2, Color32, FontId, Layout, Margin, PointerButton, Pos2, Rect, RichText, Sense,
-    Stroke, StrokeKind,
+    self, pos2, vec2, Align, Align2, Color32, FontId, Layout, Margin, PointerButton, Pos2, Rect,
+    RichText, Sense, Stroke, StrokeKind,
 };
 
-mod time_grid;
-mod month;
 mod agenda;
 mod menu;
+mod month;
+mod time_grid;
 pub use menu::{block_context_menu, context_menu, menu_on, Menu};
 
 /// How much of a skipped block shows through.
@@ -96,7 +98,11 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
     // a finished task goes grey; a skipped event goes grey and see-through
     let g = fade.grey;
     let to_grey = |c: Color32| mix(c, mix(pal.muted, pal.bg, 0.35), g);
-    let grey = Item { color: to_grey(it.color), grad: it.grad.filter(|_| g < 1.0).map(|c| c.map(to_grey)), ..it.clone() };
+    let grey = Item {
+        color: to_grey(it.color),
+        grad: it.grad.filter(|_| g < 1.0).map(|c| c.map(to_grey)),
+        ..it.clone()
+    };
     let it = &grey;
     let mut faded = p.clone();
     if !selected && fade.see_through > 0.0 {
@@ -108,22 +114,50 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
     let fill_of = |c: Color32| -> Color32 {
         if is_task {
             // a gradient's colours need a stronger wash to tell apart
-            let wash = if it.grad.is_some() { 0.26 - 0.12 * g } else { 0.14 };
-            let base = mix(pal.bg, c, if it.draft || it.past { wash * 0.6 } else { wash });
+            let wash = if it.grad.is_some() {
+                0.26 - 0.12 * g
+            } else {
+                0.14
+            };
+            let base = mix(
+                pal.bg,
+                c,
+                if it.draft || it.past {
+                    wash * 0.6
+                } else {
+                    wash
+                },
+            );
             mix(base, c, 0.10 * hover)
         } else if pal.dark {
             // a deeper tint of the colour under `text`, as the all-day chips
-            let base = theme::dark_tint(pal.bg, pal.text, c, theme::DARK_TINT + if selected { 0.1 } else { 0.0 } + 0.1 * hover);
-            if it.draft || it.past { mix(pal.bg, base, 0.55) } else { base }
+            let base = theme::dark_tint(
+                pal.bg,
+                pal.text,
+                c,
+                theme::DARK_TINT + if selected { 0.1 } else { 0.0 } + 0.1 * hover,
+            );
+            if it.draft || it.past {
+                mix(pal.bg, base, 0.55)
+            } else {
+                base
+            }
         } else {
             let base = if selected { c } else { mix(c, light, 0.5) };
-            let base = if it.draft || it.past { mix(pal.bg, base, 0.45) } else { base };
+            let base = if it.draft || it.past {
+                mix(pal.bg, base, 0.45)
+            } else {
+                base
+            };
             mix(base, c, 0.5 * hover)
         }
     };
     let fill = fill_of(it.color);
     let (text, sub) = if is_task {
-        (mix(if it.past { pal.muted } else { pal.text }, pal.muted, g), pal.muted)
+        (
+            mix(if it.past { pal.muted } else { pal.text }, pal.muted, g),
+            pal.muted,
+        )
     } else if pal.dark {
         (pal.text, theme::dark_sub(pal.text, fill))
     } else {
@@ -148,22 +182,42 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
     } else {
         mix(it.color, Color32::BLACK, 0.35)
     };
-    stroke_squircle(p, r.shrink(0.5), theme::radius::BLOCK, Stroke::new(if selected { 1.5 } else { 1.0 }, edge));
+    stroke_squircle(
+        p,
+        r.shrink(0.5),
+        theme::radius::BLOCK,
+        Stroke::new(if selected { 1.5 } else { 1.0 }, edge),
+    );
     let mut x = r.left() + 6.0;
     let tall = r.height() >= 36.0;
     if is_task {
         if r.width() > 14.0 {
-            let bar = Rect::from_min_max(pos2(r.left() + 4.0, r.top() + 4.0), pos2(r.left() + 7.0, r.bottom() - 4.0));
+            let bar = Rect::from_min_max(
+                pos2(r.left() + 4.0, r.top() + 4.0),
+                pos2(r.left() + 7.0, r.bottom() - 4.0),
+            );
             p.rect_filled(bar, 1.5, it.color);
         }
         x = r.left() + 12.0;
     }
     let clip = p.with_clip_rect(r.shrink(2.0).intersect(p.clip_rect()));
-    let title = if it.title.is_empty() { tr("New event") } else { &it.title };
+    let title = if it.title.is_empty() {
+        tr("New event")
+    } else {
+        &it.title
+    };
     let title_font = theme::bold(theme::size::LABEL);
     let mut ty = r.top() + 2.5;
     if tall {
-        text_fit(&clip, pos2(x, r.top() + 3.0), Align2::LEFT_TOP, &it.sub, FontId::proportional(theme::size::SMALL), sub, r.right() - 4.0);
+        text_fit(
+            &clip,
+            pos2(x, r.top() + 3.0),
+            Align2::LEFT_TOP,
+            &it.sub,
+            FontId::proportional(theme::size::SMALL),
+            sub,
+            r.right() - 4.0,
+        );
         ty = r.top() + 18.0;
     }
     let mut tx = x;
@@ -172,25 +226,58 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
         if done {
             clip.rect_filled(c, 3.5, it.color);
             let mid = c.center_bottom() + vec2(-1.0, -3.0);
-            clip.line_segment([c.left_center() + vec2(2.5, 0.5), mid], Stroke::new(1.5, Color32::WHITE));
-            clip.line_segment([mid, c.right_top() + vec2(-2.5, 3.0)], Stroke::new(1.5, Color32::WHITE));
+            clip.line_segment(
+                [c.left_center() + vec2(2.5, 0.5), mid],
+                Stroke::new(1.5, Color32::WHITE),
+            );
+            clip.line_segment(
+                [mid, c.right_top() + vec2(-2.5, 3.0)],
+                Stroke::new(1.5, Color32::WHITE),
+            );
         } else {
-            clip.rect_stroke(c, 3.5, Stroke::new(1.3, mix(pal.muted, pal.text, 0.5)), StrokeKind::Inside);
+            clip.rect_stroke(
+                c,
+                3.5,
+                Stroke::new(1.3, mix(pal.muted, pal.text, 0.5)),
+                StrokeKind::Inside,
+            );
         }
         tx = c.right() + 7.0;
     }
-    let font = if !tall && r.height() < 20.0 { theme::bold(theme::size::CAPTION) } else { title_font };
-    text_fit(&clip, pos2(tx, ty), Align2::LEFT_TOP, title, font, text, r.right() - 4.0);
+    let font = if !tall && r.height() < 20.0 {
+        theme::bold(theme::size::CAPTION)
+    } else {
+        title_font
+    };
+    text_fit(
+        &clip,
+        pos2(tx, ty),
+        Align2::LEFT_TOP,
+        title,
+        font,
+        text,
+        r.right() - 4.0,
+    );
 }
 
 /// Today's marker, the same in every view: `text` in `on_accent` on an
 /// `accent` capsule `h` tall, round when the text is short (a day's number).
 /// Longer text gets half the height as room at each side. Gives back where
 /// it is.
-fn today_marker(p: &egui::Painter, center: Pos2, text: impl Into<String>, font: FontId, h: f32) -> Rect {
+fn today_marker(
+    p: &egui::Painter,
+    center: Pos2,
+    text: impl Into<String>,
+    font: FontId,
+    h: f32,
+) -> Rect {
     let g = p.layout_no_wrap(text.into(), font, theme::ON_ACCENT);
     let tw = g.size().x;
-    let w = if tw + 2.0 * theme::space::HAIR <= h { h } else { tw + h };
+    let w = if tw + 2.0 * theme::space::HAIR <= h {
+        h
+    } else {
+        tw + h
+    };
     let r = Rect::from_center_size(center, vec2(w, h));
     p.rect_filled(r, h / 2.0, theme::ACCENT);
     p.galley(r.center() - g.size() / 2.0, g, theme::ON_ACCENT);
@@ -211,7 +298,15 @@ fn chip_fill(pal: &Palette, color: Color32, strength: f32) -> Color32 {
 /// A block drawn as on the calendar, for a preview: a task's when `task`.
 /// Text on one line that ends in "…" where it would pass `right`, rather
 /// than being cut off by the block's edge.
-pub(crate) fn text_fit(p: &egui::Painter, pos: Pos2, align: Align2, text: impl Into<String>, font: FontId, color: Color32, right: f32) {
+pub(crate) fn text_fit(
+    p: &egui::Painter,
+    pos: Pos2,
+    align: Align2,
+    text: impl Into<String>,
+    font: FontId,
+    color: Color32,
+    right: f32,
+) {
     let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, color);
     job.wrap = egui::text::TextWrapping::truncate_at_width((right - pos.x).max(0.0));
     let g = p.layout_job(job);
@@ -219,12 +314,31 @@ pub(crate) fn text_fit(p: &egui::Painter, pos: Pos2, align: Align2, text: impl I
     p.galley(at, g, color);
 }
 
-pub(crate) fn sample_block(p: &egui::Painter, pal: &Palette, rect: Rect, title: &str, sub: &str, paint: BlockPaint, task: bool) {
+pub(crate) fn sample_block(
+    p: &egui::Painter,
+    pal: &Palette,
+    rect: Rect,
+    title: &str,
+    sub: &str,
+    paint: BlockPaint,
+    task: bool,
+) {
     let (color, grad) = match paint {
         BlockPaint::Solid(c) => (rgb(c), None),
         BlockPaint::Gradient(g) => (rgb(g[0]), Some(g.map(rgb))),
     };
-    let it = Item { id: 0, rect, title: title.into(), sub: sub.into(), color, grad, task: task.then_some((0, false)), draft: false, past: false, skipped: false };
+    let it = Item {
+        id: 0,
+        rect,
+        title: title.into(),
+        sub: sub.into(),
+        color,
+        grad,
+        task: task.then_some((0, false)),
+        draft: false,
+        past: false,
+        skipped: false,
+    };
     draw_item(p, pal, &it, false, 0.0, Fade::default());
 }
 
@@ -243,7 +357,11 @@ fn fade_to(ctx: &egui::Context, key: impl std::hash::Hash + std::fmt::Debug, on:
 
 /// Where the tick box of a task session sits inside its block.
 fn check_rect(r: Rect) -> Rect {
-    let ty = if r.height() >= 36.0 { r.top() + 18.0 } else { r.top() + 2.5 };
+    let ty = if r.height() >= 36.0 {
+        r.top() + 18.0
+    } else {
+        r.top() + 2.5
+    };
     Rect::from_min_size(pos2(r.left() + 12.0, ty + 1.5), vec2(12.0, 12.0))
 }
 

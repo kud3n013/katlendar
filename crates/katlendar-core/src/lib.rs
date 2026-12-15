@@ -4,10 +4,12 @@
 //! is here; a command line or MCP server can use it the same way. Nothing in
 //! this crate may depend on egui; `docs/architecture.md` says where code goes.
 
+pub mod agent;
 pub mod api;
 pub mod edits;
 pub mod icons;
 pub mod ics;
+pub mod ipc;
 pub mod model;
 pub mod platform;
 pub mod secrets;

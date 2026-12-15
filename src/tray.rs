@@ -61,7 +61,11 @@ impl Tray {
     /// window's event loop runs.
     pub fn start() -> Option<Tray> {
         let (tx, rx) = channel();
-        let shared = Arc::new(Shared { tx: Mutex::new(tx), ctx: Mutex::new(None), alive: AtomicBool::new(true) });
+        let shared = Arc::new(Shared {
+            tx: Mutex::new(tx),
+            ctx: Mutex::new(None),
+            alive: AtomicBool::new(true),
+        });
         match platform_start(shared.clone()) {
             Ok(inner) => Some(Tray {
                 shared,
@@ -105,8 +109,18 @@ impl Tray {
 
 /// The app icon at `size` pixels square, as RGBA.
 fn icon_rgba(size: u32) -> Option<image::RgbaImage> {
-    let img = image::load_from_memory_with_format(include_bytes!("../assets/icon.png"), image::ImageFormat::Png).ok()?.into_rgba8();
-    Some(image::imageops::resize(&img, size, size, image::imageops::FilterType::Lanczos3))
+    let img = image::load_from_memory_with_format(
+        include_bytes!("../assets/icon.png"),
+        image::ImageFormat::Png,
+    )
+    .ok()?
+    .into_rgba8();
+    Some(image::imageops::resize(
+        &img,
+        size,
+        size,
+        image::imageops::FilterType::Lanczos3,
+    ))
 }
 
 /// The menu's entries, in order; `None` is a separator.
@@ -160,7 +174,10 @@ impl ksni::Tray for Sni {
         self.icons.clone()
     }
     fn tool_tip(&self) -> ksni::ToolTip {
-        ksni::ToolTip { title: "Katlendar".into(), ..Default::default() }
+        ksni::ToolTip {
+            title: "Katlendar".into(),
+            ..Default::default()
+        }
     }
     fn activate(&mut self, _x: i32, _y: i32) {
         self.send(Msg::Toggle);
@@ -200,8 +217,15 @@ fn platform_start(shared: Arc<Shared>) -> Result<ksni::blocking::Handle<Sni>, St
         .into_iter()
         .filter_map(|s| {
             let img = icon_rgba(s)?;
-            let data = img.pixels().flat_map(|p| [p[3], p[0], p[1], p[2]]).collect();
-            Some(ksni::Icon { width: s as i32, height: s as i32, data })
+            let data = img
+                .pixels()
+                .flat_map(|p| [p[3], p[0], p[1], p[2]])
+                .collect();
+            Some(ksni::Icon {
+                width: s as i32,
+                height: s as i32,
+                data,
+            })
         })
         .collect();
     Sni { shared, icons }.spawn().map_err(|e| e.to_string())
@@ -218,7 +242,9 @@ fn platform_start(shared: Arc<Shared>) -> Result<tray_icon::TrayIcon, String> {
     let mut ids = vec![];
     for item in menu_items() {
         match item {
-            None => menu.append(&PredefinedMenuItem::separator()).map_err(|e| e.to_string())?,
+            None => menu
+                .append(&PredefinedMenuItem::separator())
+                .map_err(|e| e.to_string())?,
             Some((msg, label)) => {
                 let it = MenuItem::new(label, true, None);
                 ids.push((it.id().clone(), msg));
@@ -238,7 +264,12 @@ fn platform_start(shared: Arc<Shared>) -> Result<tray_icon::TrayIcon, String> {
         .map_err(|e| e.to_string())?;
     let s = shared.clone();
     TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
-        if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+        if let TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            ..
+        } = e
+        {
             s.send(Msg::Toggle, None);
         }
     }));
@@ -294,14 +325,25 @@ impl crate::App {
                 Msg::Open => self.show_window(ctx),
                 Msg::NewEvent | Msg::NewTask => {
                     self.show_window(ctx);
-                    self.run(ctx, if msg == Msg::NewEvent { crate::Cmd::NewEvent } else { crate::Cmd::NewTask });
+                    self.run(
+                        ctx,
+                        if msg == Msg::NewEvent {
+                            crate::Cmd::NewEvent
+                        } else {
+                            crate::Cmd::NewTask
+                        },
+                    );
                 }
                 Msg::Quit => self.quit(ctx),
                 Msg::Lost if self.hidden => self.show_window(ctx),
                 Msg::Lost => {}
             }
         }
-        if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && self.data.prefs.close_to_tray && self.tray_alive() {
+        if ctx.input(|i| i.viewport().close_requested())
+            && !self.quitting
+            && self.data.prefs.close_to_tray
+            && self.tray_alive()
+        {
             self.hide_window(ctx);
         }
     }

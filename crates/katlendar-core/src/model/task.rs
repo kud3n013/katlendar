@@ -92,23 +92,38 @@ pub const INBOX_COLOR: [u8; 3] = [0x35, 0x85, 0xe1];
 impl Data {
     /// A list's colour: list 0, or one that is gone, is the Inbox.
     pub fn color_of_list(&self, id: u64) -> [u8; 3] {
-        self.lists.iter().find(|l| l.id == id).map_or_else(|| self.prefs.inbox_color.unwrap_or(INBOX_COLOR), |l| l.color)
+        self.lists.iter().find(|l| l.id == id).map_or_else(
+            || self.prefs.inbox_color.unwrap_or(INBOX_COLOR),
+            |l| l.color,
+        )
     }
     /// A list's name, colour and icon as kept; list 0 is the Inbox, whose
     /// name is empty until it is renamed. A list with no icon picked shows
     /// its own default.
     pub fn list_look(&self, id: u64) -> (String, [u8; 3], String) {
         match self.lists.iter().find(|l| l.id == id) {
-            Some(l) if l.icon.is_empty() => (l.name.clone(), l.color, self.list_icon(id).to_string()),
+            Some(l) if l.icon.is_empty() => {
+                (l.name.clone(), l.color, self.list_icon(id).to_string())
+            }
             Some(l) => (l.name.clone(), l.color, l.icon.clone()),
-            None => (self.prefs.inbox_name.clone(), self.prefs.inbox_color.unwrap_or(INBOX_COLOR), self.prefs.inbox_icon.clone()),
+            None => (
+                self.prefs.inbox_name.clone(),
+                self.prefs.inbox_color.unwrap_or(INBOX_COLOR),
+                self.prefs.inbox_icon.clone(),
+            ),
         }
     }
     /// A list's name as it is shown: a synced list's starts with its
     /// service, as in "Todoist - Inbox".
     pub fn list_title(&self, id: u64) -> String {
-        let Some(l) = self.lists.iter().find(|l| l.id == id) else { return self.prefs.inbox_name() };
-        let name = if l.name.trim().is_empty() { crate::strings::tr("Untitled list").to_string() } else { l.name.clone() };
+        let Some(l) = self.lists.iter().find(|l| l.id == id) else {
+            return self.prefs.inbox_name();
+        };
+        let name = if l.name.trim().is_empty() {
+            crate::strings::tr("Untitled list").to_string()
+        } else {
+            l.name.clone()
+        };
         match l.account.and_then(|a| self.account(a)) {
             Some(a) => format!("{} - {name}", a.service()),
             None => name,
@@ -117,8 +132,15 @@ impl Data {
     /// The icon a list shows when none was picked: its service's logo for
     /// a synced list, else none, which is the ring.
     pub fn list_icon(&self, id: u64) -> &'static str {
-        let account = self.lists.iter().find(|l| l.id == id).and_then(|l| l.account);
-        account.and_then(|a| self.account(a)).map(|a| a.icon()).unwrap_or("")
+        let account = self
+            .lists
+            .iter()
+            .find(|l| l.id == id)
+            .and_then(|l| l.account);
+        account
+            .and_then(|a| self.account(a))
+            .map(|a| a.icon())
+            .unwrap_or("")
     }
     pub fn set_list_look(&mut self, id: u64, look: (String, [u8; 3], String)) {
         let default = self.list_icon(id);
@@ -138,12 +160,20 @@ impl Data {
     /// order by hand keep that order, and the rest go by priority, each
     /// before the first one of a lower priority.
     pub fn deadlines_on(&self, day: NaiveDate) -> Vec<u64> {
-        let mut open: Vec<&Task> = self.tasks.iter().filter(|t| !t.done && t.due == Some(day)).collect();
+        let mut open: Vec<&Task> = self
+            .tasks
+            .iter()
+            .filter(|t| !t.done && t.due == Some(day))
+            .collect();
         open.sort_by_key(|t| (t.rank(), t.title.to_lowercase(), t.id));
-        let (mut placed, rest): (Vec<&Task>, Vec<&Task>) = open.into_iter().partition(|t| t.hand_place(day).is_some());
+        let (mut placed, rest): (Vec<&Task>, Vec<&Task>) =
+            open.into_iter().partition(|t| t.hand_place(day).is_some());
         placed.sort_by_key(|t| t.hand_place(day));
         for t in rest {
-            let at = placed.iter().position(|o| o.rank() > t.rank()).unwrap_or(placed.len());
+            let at = placed
+                .iter()
+                .position(|o| o.rank() > t.rank())
+                .unwrap_or(placed.len());
             placed.insert(at, t);
         }
         placed.into_iter().map(|t| t.id).collect()
@@ -186,7 +216,11 @@ impl TaskList {
 impl Task {
     /// Its priority as a sort key: highest first, none last.
     pub fn rank(&self) -> u8 {
-        if self.priority == 0 { 10 } else { self.priority }
+        if self.priority == 0 {
+            10
+        } else {
+            self.priority
+        }
     }
     /// Where it was put by hand among the deadlines of `day`.
     fn hand_place(&self, day: NaiveDate) -> Option<u32> {
@@ -217,6 +251,13 @@ impl Task {
     }
     /// The parts a server keeps are the same in both.
     pub fn same_content(&self, o: &Task) -> bool {
-        self.title == o.title && self.notes == o.notes && self.place == o.place && self.due == o.due && self.priority == o.priority && self.done == o.done && self.tags == o.tags && self.duration_min == o.duration_min
+        self.title == o.title
+            && self.notes == o.notes
+            && self.place == o.place
+            && self.due == o.due
+            && self.priority == o.priority
+            && self.done == o.done
+            && self.tags == o.tags
+            && self.duration_min == o.duration_min
     }
 }

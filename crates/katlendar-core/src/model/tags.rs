@@ -22,7 +22,11 @@ impl Data {
             let i = match out.iter().position(|u| u.name.eq_ignore_ascii_case(name)) {
                 Some(i) => i,
                 None => {
-                    out.push(TagUse { name: name.to_string(), tasks: 0, frames: 0 });
+                    out.push(TagUse {
+                        name: name.to_string(),
+                        tasks: 0,
+                        frames: 0,
+                    });
                     out.len() - 1
                 }
             };
@@ -95,7 +99,9 @@ impl Data {
         fix(&mut self.prefs.frame_first_tags);
         // a picked colour goes with its tag to the new name, unless that
         // one has its own; a removed tag's is forgotten
-        let picked = to.and_then(|t| self.tag_picked(t)).or_else(|| from.iter().find_map(|f| self.tag_picked(f)));
+        let picked = to
+            .and_then(|t| self.tag_picked(t))
+            .or_else(|| from.iter().find_map(|f| self.tag_picked(f)));
         for f in from {
             self.set_tag_color(f, None);
         }
@@ -108,5 +114,8 @@ impl Data {
 
 /// Each tag once, whatever its case.
 fn dedup(tags: &[String]) -> impl Iterator<Item = &String> {
-    tags.iter().enumerate().filter(move |(i, g)| !tags[..*i].iter().any(|o| o.eq_ignore_ascii_case(g))).map(|(_, g)| g)
+    tags.iter()
+        .enumerate()
+        .filter(move |(i, g)| !tags[..*i].iter().any(|o| o.eq_ignore_ascii_case(g)))
+        .map(|(_, g)| g)
 }

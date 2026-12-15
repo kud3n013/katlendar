@@ -2,8 +2,8 @@
 //! person signs in on the server's own page, and the server hands this
 //! program an app password of its own. The main password is never seen.
 
-use crate::strings::{tr, trf};
 use super::SyncError;
+use crate::strings::{tr, trf};
 use serde_json::Value;
 
 /// A sign-in that has been started and waits for the browser.
@@ -32,11 +32,20 @@ impl Granted {
 
 fn base(server: &str) -> Result<String, SyncError> {
     let s = server.trim().trim_end_matches('/');
-    let s = if s.contains("://") { s.to_string() } else { format!("https://{s}") };
+    let s = if s.contains("://") {
+        s.to_string()
+    } else {
+        format!("https://{s}")
+    };
     // the app password comes back over this connection
-    let local = ["http://localhost", "http://127.0.0.1", "http://[::1]"].iter().any(|p| s.starts_with(p));
+    let local = ["http://localhost", "http://127.0.0.1", "http://[::1]"]
+        .iter()
+        .any(|p| s.starts_with(p));
     if !s.starts_with("https://") && !local {
-        return Err(SyncError::Other(tr("The server address must start with https://, so the password stays private.").into()));
+        return Err(SyncError::Other(
+            tr("The server address must start with https://, so the password stays private.")
+                .into(),
+        ));
     }
     Ok(s.trim_end_matches("/remote.php/dav").to_string())
 }
@@ -77,11 +86,27 @@ fn parse_granted(body: &str) -> Option<Granted> {
 pub fn start(server: &str) -> Result<Pending, SyncError> {
     let base = base(server)?;
     let (status, body) = post(&format!("{base}/index.php/login/v2"), &[])?;
-    let pending = parse_start(&body).filter(|_| status == 200).ok_or_else(|| SyncError::Other(tr("This does not look like a Nextcloud server.").into()))?;
+    let pending = parse_start(&body)
+        .filter(|_| status == 200)
+        .ok_or_else(|| {
+            SyncError::Other(tr("This does not look like a Nextcloud server.").into())
+        })?;
     // the page to open and the place to ask must be on the server typed
-    let host = |u: &str| u.split("://").nth(1).unwrap_or("").split('/').next().unwrap_or("").to_lowercase();
-    if host(&pending.endpoint) != host(&base) || !(pending.login.starts_with("https://") || pending.login.starts_with("http://")) {
-        return Err(SyncError::Other(tr("The server sent a sign-in address that is not its own.").into()));
+    let host = |u: &str| {
+        u.split("://")
+            .nth(1)
+            .unwrap_or("")
+            .split('/')
+            .next()
+            .unwrap_or("")
+            .to_lowercase()
+    };
+    if host(&pending.endpoint) != host(&base)
+        || !(pending.login.starts_with("https://") || pending.login.starts_with("http://"))
+    {
+        return Err(SyncError::Other(
+            tr("The server sent a sign-in address that is not its own.").into(),
+        ));
     }
     Ok(pending)
 }
@@ -90,9 +115,14 @@ pub fn start(server: &str) -> Result<Pending, SyncError> {
 pub fn poll(p: &Pending) -> Result<Option<Granted>, SyncError> {
     let (status, body) = post(&p.endpoint, &[("token", &p.token)])?;
     match status {
-        200 => parse_granted(&body).map(Some).ok_or_else(|| SyncError::Other(tr("The server's answer could not be read.").into())),
+        200 => parse_granted(&body)
+            .map(Some)
+            .ok_or_else(|| SyncError::Other(tr("The server's answer could not be read.").into())),
         404 => Ok(None),
-        code => Err(SyncError::Other(trf("The server answered with error {}.", &[&code]))),
+        code => Err(SyncError::Other(trf(
+            "The server answered with error {}.",
+            &[&code],
+        ))),
     }
 }
 
@@ -112,12 +142,17 @@ mod tests {
     /// The server must grant the sign-in on the second ask.
     #[test]
     fn against_a_server() {
-        let Ok(server) = std::env::var("KATLENDAR_TEST_NEXTCLOUD") else { return };
+        let Ok(server) = std::env::var("KATLENDAR_TEST_NEXTCLOUD") else {
+            return;
+        };
         let p = start(&server).expect("start");
         assert!(p.login.contains("/login/v2/flow/"));
         assert_eq!(poll(&p).expect("first ask"), None, "not signed in yet");
         let g = poll(&p).expect("second ask").expect("granted");
-        assert_eq!((g.username.as_str(), g.app_password.as_str()), ("sam", "app-pass"));
+        assert_eq!(
+            (g.username.as_str(), g.app_password.as_str()),
+            ("sam", "app-pass")
+        );
         assert!(start(&format!("{server}/nothing-here")).is_err());
     }
 
@@ -125,12 +160,25 @@ mod tests {
     fn reads_the_servers_answers() {
         // the shapes given in Nextcloud's developer manual for Login Flow v2
         let p = parse_start(r#"{"poll":{"token":"abc","endpoint":"https://cloud.example.com/login/v2/poll"},"login":"https://cloud.example.com/login/v2/flow/xyz"}"#).unwrap();
-        assert_eq!((p.login.as_str(), p.endpoint.as_str(), p.token.as_str()), ("https://cloud.example.com/login/v2/flow/xyz", "https://cloud.example.com/login/v2/poll", "abc"));
-        let g = parse_granted(r#"{"server":"https://cloud.example.com","loginName":"sam","appPassword":"x-y-z"}"#).unwrap();
+        assert_eq!(
+            (p.login.as_str(), p.endpoint.as_str(), p.token.as_str()),
+            (
+                "https://cloud.example.com/login/v2/flow/xyz",
+                "https://cloud.example.com/login/v2/poll",
+                "abc"
+            )
+        );
+        let g = parse_granted(
+            r#"{"server":"https://cloud.example.com","loginName":"sam","appPassword":"x-y-z"}"#,
+        )
+        .unwrap();
         assert_eq!(g.caldav(), "https://cloud.example.com/remote.php/dav");
         assert_eq!(g.username, "sam");
         assert!(parse_start("<html>").is_none() && parse_granted("{}").is_none());
-        assert_eq!(base("cloud.example.com/remote.php/dav/").unwrap(), "https://cloud.example.com");
+        assert_eq!(
+            base("cloud.example.com/remote.php/dav/").unwrap(),
+            "https://cloud.example.com"
+        );
         assert!(base("http://cloud.example.com").is_err());
         assert!(base("http://localhost:8080").is_ok());
     }

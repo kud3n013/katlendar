@@ -5,28 +5,34 @@
 
 // the core: data, rules, planner and sync, with no egui; re-exported so
 // `crate::model::Task` and the like read the same as before the split
-pub use katlendar_core::{api, edits, icons, ics, model, platform, secrets, store, strings, sync, tz, worker};
-pub use katlendar_core::{later, tr, trf, trn};
+pub use katlendar_core::{
+    api, edits, icons, ics, model, platform, secrets, store, strings, sync, tz, worker,
+};
+pub use katlendar_core::{ipc, later, tr, trf, trn};
 mod ids;
 mod maps;
 mod testaid;
 mod theme;
 mod tray;
 pub use theme::{mix, rgb, Palette};
-mod motion;
-mod panel;
-mod settings;
-mod update;
 mod dialogs;
-mod repeat_ui;
+mod feedback;
 mod fonts;
 mod guide;
-mod feedback;
+mod motion;
+mod panel;
+mod repeat_ui;
+mod settings;
+mod update;
 mod views;
 
 /// Window class (Wayland app_id). A debug build gets its own, so the window manager can tell
 /// it from the installed app (Hyprland sends `katlendar` to the agenda overlay).
-pub const APP_ID: &str = if cfg!(debug_assertions) { "katlendar-debug" } else { "katlendar" };
+pub const APP_ID: &str = if cfg!(debug_assertions) {
+    "katlendar-debug"
+} else {
+    "katlendar"
+};
 
 mod app;
 mod commands;
@@ -54,19 +60,38 @@ fn app_icon() -> Option<egui::IconData> {
     .ok()?
     .into_rgba8();
     let (width, height) = img.dimensions();
-    Some(egui::IconData { rgba: img.into_raw(), width, height })
+    Some(egui::IconData {
+        rgba: img.into_raw(),
+        width,
+        height,
+    })
 }
 
 /// A small window saying another copy is open, in place of the app.
 fn already_open() {
-    let vb = egui::ViewportBuilder::default().with_title("Katlendar").with_app_id(APP_ID).with_inner_size([440.0, 150.0]).with_resizable(false);
-    let options = eframe::NativeOptions { viewport: vb, ..Default::default() };
+    let vb = egui::ViewportBuilder::default()
+        .with_title("Katlendar")
+        .with_app_id(APP_ID)
+        .with_inner_size([440.0, 150.0])
+        .with_resizable(false);
+    let options = eframe::NativeOptions {
+        viewport: vb,
+        ..Default::default()
+    };
     let _ = eframe::run_ui_native("Katlendar", options, |ui, _| {
         egui::CentralPanel::default().show(ui, |ui| {
             ui.add_space(theme::space::SNUG);
-            ui.label(egui::RichText::new(strings::tr("Katlendar is already open")).font(theme::bold(theme::size::TITLE)));
+            ui.label(
+                egui::RichText::new(strings::tr("Katlendar is already open"))
+                    .font(theme::bold(theme::size::TITLE)),
+            );
             ui.add_space(theme::space::TIGHT);
-            ui.add(egui::Label::new(strings::tr("Use the window that is open. Two copies would overwrite each other's changes.")).wrap());
+            ui.add(
+                egui::Label::new(strings::tr(
+                    "Use the window that is open. Two copies would overwrite each other's changes.",
+                ))
+                .wrap(),
+            );
             ui.add_space(theme::space::INSET);
             if ui.button(strings::tr("OK")).clicked() {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -96,9 +121,18 @@ fn main() {
                 let res = ics::normalize_url(&link).and_then(|u| ics::fetch(&u, App::now()));
                 match res {
                     Ok(f) => {
-                        println!("{}: {} events", f.name.unwrap_or_else(|| "calendar".into()), f.events.len());
+                        println!(
+                            "{}: {} events",
+                            f.name.unwrap_or_else(|| "calendar".into()),
+                            f.events.len()
+                        );
                         for e in f.events.iter().filter(|e| e.start >= App::now()).take(5) {
-                            println!("  {}  {}{}", e.start.format("%Y-%m-%d %H:%M"), e.title, if e.all_day { "  (all day)" } else { "" });
+                            println!(
+                                "  {}  {}{}",
+                                e.start.format("%Y-%m-%d %H:%M"),
+                                e.title,
+                                if e.all_day { "  (all day)" } else { "" }
+                            );
                         }
                         return;
                     }
@@ -122,12 +156,22 @@ fn main() {
                     eprintln!("{}", e.text());
                     std::process::exit(1);
                 });
-                println!("{} calendars at {}", cals.len(), dav.home.clone().unwrap_or_default());
+                println!(
+                    "{} calendars at {}",
+                    cals.len(),
+                    dav.home.clone().unwrap_or_default()
+                );
                 for c in &cals {
                     match dav.pull(c, None, App::now()) {
                         Ok(d) => {
                             let tokens = d.state.as_deref().is_some_and(|s| !s.ends_with('|'));
-                            println!("  {}: {} events{}{}", c.name, d.upserts.len(), if c.read_only { ", read-only" } else { "" }, if tokens { "" } else { ", no sync tokens" });
+                            println!(
+                                "  {}: {} events{}{}",
+                                c.name,
+                                d.upserts.len(),
+                                if c.read_only { ", read-only" } else { "" },
+                                if tokens { "" } else { ", no sync tokens" }
+                            );
                         }
                         Err(e) => println!("  {}: {}", c.name, e.text()),
                     }
@@ -137,7 +181,12 @@ fn main() {
             // test aid: ask whether a newer release is out
             "--check-update" => {
                 match update::newest(update::current()) {
-                    Ok(Some(r)) => println!("{} is out (this is {}): {}", r.version, update::current(), r.url),
+                    Ok(Some(r)) => println!(
+                        "{} is out (this is {}): {}",
+                        r.version,
+                        update::current(),
+                        r.url
+                    ),
                     Ok(None) => println!("{} is the newest", update::current()),
                     Err(e) => {
                         eprintln!("{e}");
@@ -174,7 +223,11 @@ fn main() {
     };
     // Linux puts its tray icon up before the window: the window may come and
     // go while the app runs (see `tray::CLOSES_TO_HIDE`)
-    let mut tray = if shot.is_none() && tray::CLOSES_TO_HIDE { tray::Tray::start() } else { None };
+    let mut tray = if shot.is_none() && tray::CLOSES_TO_HIDE {
+        tray::Tray::start()
+    } else {
+        None
+    };
     let back: Rc<RefCell<Option<App>>> = Rc::new(RefCell::new(None));
     let mut app: Option<App> = None;
     loop {
@@ -194,7 +247,10 @@ fn main() {
                     app.tray = tray_in;
                 }
                 app.fresh_window = true;
-                Ok(Box::new(Shell { app: Some(app), back: slot }))
+                Ok(Box::new(Shell {
+                    app: Some(app),
+                    back: slot,
+                }))
             }),
         );
         if let Err(e) = res {
@@ -204,12 +260,16 @@ fn main() {
             }
             return;
         }
-        let Some(mut a) = back.borrow_mut().take() else { return };
+        let Some(mut a) = back.borrow_mut().take() else {
+            return;
+        };
         // the window closed to hide: wait for the tray to ask for it again
         if !tray::CLOSES_TO_HIDE || !a.hidden || a.quitting {
             return;
         }
-        let Some((msg, token)) = a.tray.as_ref().and_then(|t| t.recv()) else { return };
+        let Some((msg, token)) = a.tray.as_ref().and_then(|t| t.recv()) else {
+            return;
+        };
         match msg {
             tray::Msg::Quit => return,
             tray::Msg::NewEvent => a.after_open = Some(Cmd::NewEvent),
@@ -245,7 +305,10 @@ fn window_options(shot: bool, size: Option<egui::Vec2>) -> eframe::NativeOptions
             vb = vb.with_window_level(egui::WindowLevel::AlwaysOnBottom);
         }
     }
-    eframe::NativeOptions { viewport: vb, ..Default::default() }
+    eframe::NativeOptions {
+        viewport: vb,
+        ..Default::default()
+    }
 }
 
 /// Holds the app while a window shows it, and hands it back when the window
@@ -280,4 +343,3 @@ impl Drop for Shell {
         *self.back.borrow_mut() = self.app.take();
     }
 }
-

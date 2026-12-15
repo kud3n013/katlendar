@@ -147,8 +147,17 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         shortcut_query: set("SHORTCUT_QUERY"),
         sub_kind: set("SUB_KIND").and_then(|v| v.parse().ok()),
         sub_url: set("SUB_URL"),
-        show_create: set("SHOW_CREATE").map(|v| if v == "frame" { Create::Frame } else { Create::Block }),
-        create_at: set("CREATE_AT").and_then(|h| h.parse::<u32>().ok()).filter(|h| *h < 23).unwrap_or(10),
+        show_create: set("SHOW_CREATE").map(|v| {
+            if v == "frame" {
+                Create::Frame
+            } else {
+                Create::Block
+            }
+        }),
+        create_at: set("CREATE_AT")
+            .and_then(|h| h.parse::<u32>().ok())
+            .filter(|h| *h < 23)
+            .unwrap_or(10),
         show_frame: on("SHOW_FRAME"),
         show_edit: set("SHOW_EDIT").and_then(|v| v.parse().ok()),
         show_newtask: set("SHOW_NEWTASK"),
@@ -166,11 +175,16 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         geo: set("GEO").and_then(|v| crate::model::parse_geo_uri(&format!("geo:{v}"))),
         pick: set("PICK"),
         maps_google: set("MAPS").is_some_and(|v| v.eq_ignore_ascii_case("google")),
-        morph: set("MORPH").and_then(|v| v.trim().parse::<f32>().ok()).map(|t| t.clamp(0.0, 1.0)),
+        morph: set("MORPH")
+            .and_then(|v| v.trim().parse::<f32>().ok())
+            .map(|t| t.clamp(0.0, 1.0)),
         drag: set("DRAG").and_then(|v| {
             let (title, at) = v.rsplit_once('@')?;
             let (x, y) = at.split_once(',')?;
-            Some((title.to_string(), egui::pos2(x.trim().parse().ok()?, y.trim().parse().ok()?)))
+            Some((
+                title.to_string(),
+                egui::pos2(x.trim().parse().ok()?, y.trim().parse().ok()?),
+            ))
         }),
     }
 }
@@ -204,7 +218,10 @@ mod tests {
         assert_eq!(a.window, Some(egui::vec2(760.0, 480.0)));
         assert_eq!(a.drag, Some(("Write a".into(), egui::pos2(12.0, 34.0))));
         assert_eq!(a.show_create, Some(Create::Frame));
-        assert_eq!(a.create_at, 10, "an hour too late for a block falls back to ten");
+        assert_eq!(
+            a.create_at, 10,
+            "an hour too late for a block falls back to ten"
+        );
         assert!(a.now.is_some());
     }
 }

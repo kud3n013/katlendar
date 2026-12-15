@@ -21,6 +21,7 @@ num-bigint = "0.5.1"
 base64 = "0.23.1"
 getrandom = "0.4.3"
 rand = "0.8"
+interprocess = "2.4.11"
 
 # Each desktop's own keyring: Secret Service (KWallet, GNOME Keyring) on
 # Linux, Credential Manager on Windows, the Keychain on macOS.
@@ -32,3 +33,7 @@ windows-native-keyring-store = "1.1.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 apple-native-keyring-store = { version = "1.0.2", features = ["keychain"] }
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.59"
+features = ["Win32_Storage_FileSystem"]

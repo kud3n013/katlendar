@@ -24,7 +24,13 @@ pub enum QuickPreset {
 }
 
 impl QuickPreset {
-    pub const ALL: [QuickPreset; 5] = [QuickPreset::Katlendar, QuickPreset::Todoist, QuickPreset::TickTick, QuickPreset::Things, QuickPreset::Custom];
+    pub const ALL: [QuickPreset; 5] = [
+        QuickPreset::Katlendar,
+        QuickPreset::Todoist,
+        QuickPreset::TickTick,
+        QuickPreset::Things,
+        QuickPreset::Custom,
+    ];
     pub fn label(&self) -> &'static str {
         match self {
             QuickPreset::Katlendar => tr("Katlendar (like Morgen)"),
@@ -36,13 +42,15 @@ impl QuickPreset {
     }
     /// The marks this preset uses; `Custom` has none of its own.
     pub fn tokens(&self) -> Option<Tokens> {
-        let t = |tag: &str, list: &str, priority: &str, date: &str, time: &str, duration: &str| Tokens {
-            tag: tag.into(),
-            list: list.into(),
-            priority: priority.into(),
-            date: date.into(),
-            time: time.into(),
-            duration: duration.into(),
+        let t = |tag: &str, list: &str, priority: &str, date: &str, time: &str, duration: &str| {
+            Tokens {
+                tag: tag.into(),
+                list: list.into(),
+                priority: priority.into(),
+                date: date.into(),
+                time: time.into(),
+                duration: duration.into(),
+            }
         };
         match self {
             QuickPreset::Katlendar => Some(t("#", ">", "!", ".", "@ at", "for ~")),
@@ -87,7 +95,14 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [Kind::Tag, Kind::List, Kind::Priority, Kind::Date, Kind::Time, Kind::Duration];
+    pub const ALL: [Kind; 6] = [
+        Kind::Tag,
+        Kind::List,
+        Kind::Priority,
+        Kind::Date,
+        Kind::Time,
+        Kind::Duration,
+    ];
     pub fn label(&self) -> &'static str {
         match self {
             Kind::Tag => tr("Tag"),
@@ -135,13 +150,23 @@ impl Tokens {
     /// How a kind is written with its first mark, e.g. "#work" or "at 5pm";
     /// empty when it has no mark.
     pub fn sample(&self, k: Kind) -> String {
-        let Some(m) = self.get(k).split_whitespace().next() else { return String::new() };
+        let Some(m) = self.get(k).split_whitespace().next() else {
+            return String::new();
+        };
         let ex = k.example(m);
-        if is_word_mark(m) { format!("{m} {ex}") } else { format!("{m}{ex}") }
+        if is_word_mark(m) {
+            format!("{m} {ex}")
+        } else {
+            format!("{m}{ex}")
+        }
     }
     /// The hint for the quick task field.
     pub fn hint(&self) -> String {
-        let parts: Vec<String> = [Kind::Tag, Kind::Priority, Kind::List].iter().map(|k| self.sample(*k)).filter(|s| !s.is_empty()).collect();
+        let parts: Vec<String> = [Kind::Tag, Kind::Priority, Kind::List]
+            .iter()
+            .map(|k| self.sample(*k))
+            .filter(|s| !s.is_empty())
+            .collect();
         trf("New task   tomorrow 5pm  30m  {}", &[&parts.join("  ")])
     }
 }
@@ -163,7 +188,13 @@ pub struct QuickSyntax {
 
 impl Default for QuickSyntax {
     fn default() -> Self {
-        QuickSyntax { preset: QuickPreset::Katlendar, custom: Tokens::default(), natural: true, day_first: true, abbrevs: vec![] }
+        QuickSyntax {
+            preset: QuickPreset::Katlendar,
+            custom: Tokens::default(),
+            natural: true,
+            day_first: true,
+            abbrevs: vec![],
+        }
     }
 }
 
@@ -200,7 +231,11 @@ impl Quick {
             None => now.date(),
         };
         let at = day.and_time(t);
-        Some(if self.time_next_day { at + Duration::days(1) } else { at })
+        Some(if self.time_next_day {
+            at + Duration::days(1)
+        } else {
+            at
+        })
     }
 
     /// The parts picked out, as short labels to show under the field.
@@ -208,8 +243,16 @@ impl Quick {
         let mut v = vec![];
         match self.start(now) {
             Some(s) => {
-                let t = if hour12 { s.format("%-I:%M %p").to_string() } else { s.format("%H:%M").to_string() };
-                v.push(format!("{} {}  {t}", crate::icons::CALENDAR, day_label(s.date(), now.date())));
+                let t = if hour12 {
+                    s.format("%-I:%M %p").to_string()
+                } else {
+                    s.format("%H:%M").to_string()
+                };
+                v.push(format!(
+                    "{} {}  {t}",
+                    crate::icons::CALENDAR,
+                    day_label(s.date(), now.date())
+                ));
             }
             None => {
                 if let Some(d) = self.due {
@@ -263,10 +306,22 @@ fn words(text: &str, abbrevs: &[(String, String)]) -> Vec<Word> {
     for (i, part) in text.split('"').enumerate() {
         let literal = i % 2 == 1;
         for w in part.split_whitespace() {
-            let found = if literal { None } else { abbrevs.iter().find(|(k, _)| !k.trim().is_empty() && k.trim().eq_ignore_ascii_case(w)) };
+            let found = if literal {
+                None
+            } else {
+                abbrevs
+                    .iter()
+                    .find(|(k, _)| !k.trim().is_empty() && k.trim().eq_ignore_ascii_case(w))
+            };
             match found {
-                Some((_, long)) => out.extend(long.split_whitespace().map(|x| Word { text: x.to_string(), literal: false })),
-                None => out.push(Word { text: w.to_string(), literal }),
+                Some((_, long)) => out.extend(long.split_whitespace().map(|x| Word {
+                    text: x.to_string(),
+                    literal: false,
+                })),
+                None => out.push(Word {
+                    text: w.to_string(),
+                    literal,
+                }),
             }
         }
     }
@@ -276,7 +331,10 @@ fn words(text: &str, abbrevs: &[(String, String)]) -> Vec<Word> {
 pub fn parse_quick(text: &str, today: NaiveDate, syntax: &QuickSyntax) -> Quick {
     let tok = syntax.tokens();
     let ws = words(text, &syntax.abbrevs);
-    let low: Vec<String> = ws.iter().map(|w| w.text.to_lowercase().trim_end_matches(',').to_string()).collect();
+    let low: Vec<String> = ws
+        .iter()
+        .map(|w| w.text.to_lowercase().trim_end_matches(',').to_string())
+        .collect();
     let mut q = Quick::default();
     let mut title: Vec<&str> = vec![];
     let mut i = 0;
@@ -287,7 +345,11 @@ pub fn parse_quick(text: &str, today: NaiveDate, syntax: &QuickSyntax) -> Quick 
             continue;
         }
         // the words from here on that may be read together, up to a quoted one
-        let end = ws[i..].iter().position(|w| w.literal).map(|p| i + p).unwrap_or(ws.len());
+        let end = ws[i..]
+            .iter()
+            .position(|w| w.literal)
+            .map(|p| i + p)
+            .unwrap_or(ws.len());
         let rest: Vec<&str> = low[i..end].iter().map(|s| s.as_str()).collect();
         match read_one(&ws[i].text, &rest, &tok, syntax, today, &mut q) {
             Some(n) => i += n,
@@ -306,34 +368,46 @@ pub fn parse_quick(text: &str, today: NaiveDate, syntax: &QuickSyntax) -> Quick 
 fn as_typed(orig: &str, v: &str) -> String {
     let o = orig.trim_end_matches(',');
     let at = o.len().saturating_sub(v.len());
-    if o.is_char_boundary(at) && o[at..].to_lowercase() == v { o[at..].to_string() } else { v.to_string() }
+    if o.is_char_boundary(at) && o[at..].to_lowercase() == v {
+        o[at..].to_string()
+    } else {
+        v.to_string()
+    }
 }
 
 /// Reads one piece of information at the start of `rest` (lower-cased
 /// words; `orig` is the first as typed) into `q`; how many words it took.
-fn read_one(orig: &str, rest: &[&str], tok: &Tokens, syn: &QuickSyntax, today: NaiveDate, q: &mut Quick) -> Option<usize> {
+fn read_one(
+    orig: &str,
+    rest: &[&str],
+    tok: &Tokens,
+    syn: &QuickSyntax,
+    today: NaiveDate,
+    q: &mut Quick,
+) -> Option<usize> {
     let w = rest[0];
     let df = syn.day_first;
     // a marked value: the rest of this word, or for a word mark the next words
-    let marked = |field: &str, read: &mut dyn FnMut(&[&str], bool) -> Option<usize>| -> Option<usize> {
-        for m in field.split_whitespace() {
-            let ml = m.to_lowercase();
-            if is_word_mark(&ml) {
-                if w == ml && rest.len() > 1 {
-                    if let Some(n) = read(&rest[1..], true) {
-                        return Some(n + 1);
+    let marked =
+        |field: &str, read: &mut dyn FnMut(&[&str], bool) -> Option<usize>| -> Option<usize> {
+            for m in field.split_whitespace() {
+                let ml = m.to_lowercase();
+                if is_word_mark(&ml) {
+                    if w == ml && rest.len() > 1 {
+                        if let Some(n) = read(&rest[1..], true) {
+                            return Some(n + 1);
+                        }
+                    }
+                } else if let Some(v) = w.strip_prefix(ml.as_str()) {
+                    let mut vs = vec![v];
+                    vs.extend_from_slice(&rest[1..]);
+                    if let Some(n) = read(&vs, false) {
+                        return Some(n);
                     }
                 }
-            } else if let Some(v) = w.strip_prefix(ml.as_str()) {
-                let mut vs = vec![v];
-                vs.extend_from_slice(&rest[1..]);
-                if let Some(n) = read(&vs, false) {
-                    return Some(n);
-                }
             }
-        }
-        None
-    };
+            None
+        };
     let tag = marked(&tok.tag, &mut |vs, own| {
         (!own && !vs[0].is_empty()).then(|| {
             q.tags.push(as_typed(orig, vs[0]));
@@ -429,7 +503,10 @@ fn priority_word(v: &str, field: &str) -> Option<u8> {
         "4" => Some(0),
         _ => None,
     };
-    if field.split_whitespace().any(|m| m.chars().all(char::is_alphabetic)) {
+    if field
+        .split_whitespace()
+        .any(|m| m.chars().all(char::is_alphabetic))
+    {
         return by_number(v);
     }
     match v {
@@ -456,10 +533,30 @@ fn weekday(w: &str) -> Option<Weekday> {
 }
 
 fn month(w: &str) -> Option<u32> {
-    let short = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-    let full = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+    let short = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ];
+    let full = [
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+    ];
     let w = w.trim_end_matches('.');
-    short.iter().position(|x| *x == w).or_else(|| full.iter().position(|x| *x == w)).or_else(|| (w == "sept").then_some(8)).map(|i| i as u32 + 1)
+    short
+        .iter()
+        .position(|x| *x == w)
+        .or_else(|| full.iter().position(|x| *x == w))
+        .or_else(|| (w == "sept").then_some(8))
+        .map(|i| i as u32 + 1)
 }
 
 /// "12", "12th", "1st" as a day of the month.
@@ -487,22 +584,29 @@ fn small_number(w: &str) -> Option<i64> {
 
 /// The first `wd` on or after `from`.
 fn on_or_after(from: NaiveDate, wd: Weekday) -> NaiveDate {
-    let ahead = (wd.num_days_from_monday() as i64 - from.weekday().num_days_from_monday() as i64).rem_euclid(7);
+    let ahead = (wd.num_days_from_monday() as i64 - from.weekday().num_days_from_monday() as i64)
+        .rem_euclid(7);
     from + Duration::days(ahead)
 }
 
 fn add_months(d: NaiveDate, n: i64) -> NaiveDate {
-    d.checked_add_months(chrono::Months::new(n as u32)).unwrap_or(d + Duration::days(30 * n))
+    d.checked_add_months(chrono::Months::new(n as u32))
+        .unwrap_or(d + Duration::days(30 * n))
 }
 
 /// A day with no year given: this year's, or next year's once it has passed.
 fn upcoming(today: NaiveDate, m: u32, d: u32) -> Option<NaiveDate> {
     let this = NaiveDate::from_ymd_opt(today.year(), m, d)?;
-    if this < today { NaiveDate::from_ymd_opt(today.year() + 1, m, d) } else { Some(this) }
+    if this < today {
+        NaiveDate::from_ymd_opt(today.year() + 1, m, d)
+    } else {
+        Some(this)
+    }
 }
 
 fn year_word(w: Option<&&str>) -> Option<i32> {
-    w.and_then(|w| w.parse::<i32>().ok()).filter(|y| (2000..=2200).contains(y))
+    w.and_then(|w| w.parse::<i32>().ok())
+        .filter(|y| (2000..=2200).contains(y))
 }
 
 /// A date at the start of `ws`, and how many words it took.
@@ -553,7 +657,11 @@ pub fn date_at(ws: &[&str], today: NaiveDate, day_first: bool) -> Option<(NaiveD
     }
     // 12/4 and 12/4/2027
     let nums: Vec<&str> = w0.split('/').collect();
-    if (2..=3).contains(&nums.len()) && nums.iter().all(|n| !n.is_empty() && n.len() <= 4 && n.chars().all(|c| c.is_ascii_digit())) {
+    if (2..=3).contains(&nums.len())
+        && nums
+            .iter()
+            .all(|n| !n.is_empty() && n.len() <= 4 && n.chars().all(|c| c.is_ascii_digit()))
+    {
         let (a, b): (u32, u32) = (nums[0].parse().ok()?, nums[1].parse().ok()?);
         let (d, m) = if day_first { (a, b) } else { (b, a) };
         return match nums.get(2) {
@@ -613,7 +721,10 @@ fn clock(w: &str) -> Option<(u32, u32, Option<bool>)> {
 /// the end of the day ("24", "24:00").
 fn to_time(h: u32, m: u32, pm: Option<bool>) -> Option<(NaiveTime, bool)> {
     match pm {
-        Some(pm) if (1..=12).contains(&h) => Some((NaiveTime::from_hms_opt(h % 12 + if pm { 12 } else { 0 }, m, 0)?, false)),
+        Some(pm) if (1..=12).contains(&h) => Some((
+            NaiveTime::from_hms_opt(h % 12 + if pm { 12 } else { 0 }, m, 0)?,
+            false,
+        )),
         Some(_) => None,
         None if h == 24 && m == 0 => Some((NaiveTime::MIN, true)),
         None => Some((NaiveTime::from_hms_opt(h, m, 0)?, false)),
@@ -716,7 +827,10 @@ fn duration_at(ws: &[&str]) -> Option<(i64, usize)> {
             let i = if ws.get(1) == Some(&"an") { 2 } else { 1 };
             return (ws.get(i) == Some(&"hour")).then_some((30, i + 1));
         }
-        _ => w0.parse().ok().filter(|n: &f64| *n > 0.0 && *n < 10_000.0)?,
+        _ => w0
+            .parse()
+            .ok()
+            .filter(|n: &f64| *n > 0.0 && *n < 10_000.0)?,
     };
     minutes(n, unit(ws.get(1)?)?).map(|m| (m, 2))
 }
@@ -790,14 +904,23 @@ mod tests {
         assert_eq!((q.title.as_str(), q.time), ("gym", t(5, 0)));
         let q = p("sleep @24");
         assert_eq!((q.time, q.time_next_day), (t(0, 0), true));
-        assert_eq!(q.start(now()), Some(d(11, 17).and_hms_opt(0, 0, 0).unwrap()));
+        assert_eq!(
+            q.start(now()),
+            Some(d(11, 17).and_hms_opt(0, 0, 0).unwrap())
+        );
     }
 
     #[test]
     fn a_time_puts_it_on_the_calendar() {
         // 5am has passed at 10:00, so tomorrow
-        assert_eq!(p("gym at 5am").start(now()), Some(d(11, 17).and_hms_opt(5, 0, 0).unwrap()));
-        assert_eq!(p("call fri 5pm").start(now()), Some(d(11, 20).and_hms_opt(17, 0, 0).unwrap()));
+        assert_eq!(
+            p("gym at 5am").start(now()),
+            Some(d(11, 17).and_hms_opt(5, 0, 0).unwrap())
+        );
+        assert_eq!(
+            p("call fri 5pm").start(now()),
+            Some(d(11, 20).and_hms_opt(17, 0, 0).unwrap())
+        );
         // a date alone is only the due date
         let q = p("report fri");
         assert_eq!((q.due, q.start(now())), (Some(d(11, 20)), None));
@@ -805,9 +928,18 @@ mod tests {
 
     #[test]
     fn numeric_dates() {
-        assert_eq!(p("pay rent 12/4").due, Some(NaiveDate::from_ymd_opt(2027, 4, 12).unwrap()));
-        let us = QuickSyntax { day_first: false, ..Default::default() };
-        assert_eq!(parse_quick("pay rent 12/4", today(), &us).due, Some(d(12, 4)));
+        assert_eq!(
+            p("pay rent 12/4").due,
+            Some(NaiveDate::from_ymd_opt(2027, 4, 12).unwrap())
+        );
+        let us = QuickSyntax {
+            day_first: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            parse_quick("pay rent 12/4", today(), &us).due,
+            Some(d(12, 4))
+        );
         assert_eq!(p("x 2026-12-01").due, Some(d(12, 1)));
     }
 
@@ -823,7 +955,10 @@ mod tests {
     #[test]
     fn ranges_repeats_and_durations() {
         let q = p("standup every monday at 9am");
-        assert_eq!((q.title.as_str(), q.repeat, q.time), ("standup", Repeat::Weekly, t(9, 0)));
+        assert_eq!(
+            (q.title.as_str(), q.repeat, q.time),
+            ("standup", Repeat::Weekly, t(9, 0))
+        );
         let q = p("meet 5-6pm");
         assert_eq!((q.time, q.duration_min), (t(17, 0), Some(60)));
         assert_eq!(p("read for 30 min").duration_min, Some(30));
@@ -848,7 +983,10 @@ mod tests {
 
     #[test]
     fn todoist_marks() {
-        let s = QuickSyntax { preset: QuickPreset::Todoist, ..Default::default() };
+        let s = QuickSyntax {
+            preset: QuickPreset::Todoist,
+            ..Default::default()
+        };
         let q = parse_quick("email Ann p1 @work #Office tomorrow", today(), &s);
         assert_eq!(q.title, "email Ann");
         assert_eq!(q.priority, 1);
@@ -859,7 +997,13 @@ mod tests {
 
     #[test]
     fn abbreviations_expand() {
-        let s = QuickSyntax { abbrevs: vec![("eod".into(), "at 17:00".into()), ("w".into(), ">Work".into())], ..Default::default() };
+        let s = QuickSyntax {
+            abbrevs: vec![
+                ("eod".into(), "at 17:00".into()),
+                ("w".into(), ">Work".into()),
+            ],
+            ..Default::default()
+        };
         let q = parse_quick("ship it eod w", today(), &s);
         assert_eq!(q.title, "ship it");
         assert_eq!(q.time, t(17, 0));
@@ -868,9 +1012,15 @@ mod tests {
 
     #[test]
     fn natural_off_needs_marks() {
-        let s = QuickSyntax { natural: false, ..Default::default() };
+        let s = QuickSyntax {
+            natural: false,
+            ..Default::default()
+        };
         let q = parse_quick("call fri 5pm", today(), &s);
-        assert_eq!((q.title.as_str(), q.due, q.time), ("call fri 5pm", None, None));
+        assert_eq!(
+            (q.title.as_str(), q.due, q.time),
+            ("call fri 5pm", None, None)
+        );
         let q = parse_quick("call .fri @5pm", today(), &s);
         assert_eq!((q.due, q.time), (Some(d(11, 20)), t(17, 0)));
     }

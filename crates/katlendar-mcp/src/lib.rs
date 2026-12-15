@@ -1,0 +1,667 @@
+use chrono::{Local, NaiveDate, NaiveDateTime};
+use katlendar_core::{
+    agent::{Client as AgentClient, Error as AgentError},
+    api::{Command, EventRequest, Outcome, Query, Refusal, TaskRequest},
+    ipc::{self, Request as IpcRequest, Response as IpcResponse},
+    store::{OpenError, Store, StoreError},
+};
+use rmcp::{
+    handler::server::{router::tool::ToolRouter, wrapper::Parameters},
+    model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig},
+    tool, tool_handler, tool_router, ErrorData as McpError, ServerHandler,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+pub struct AgendaArgs {
+    /// ISO date, for example 2026-12-12.
+    pub from: String,
+    /// Number of days to include.
+    pub days: u32,
+}
+#[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+pub struct TasksArgs {
+    /// Optional task-list id.
+    pub list: Option<u64>,
+    /// If true, omit completed and archived tasks.
+    pub open: bool,
+}
+#[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+pub struct IdArgs {
+    /// The task or event id.
+    pub id: u64,
+}
+#[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+pub struct ScheduleArgs {
+    /// The task id.
+    pub task: u64,
+    /// Local date and time in YYYY-MM-DD HH:MM format.
+    pub start: String,
+}
+#[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+pub struct DueArgs {
+    /// The task id.
+    pub task: u64,
+    /// ISO date, or null to clear the due date.
+    pub due: Option<String>,
+}
+#[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+pub struct NameArgs {
+    /// Name to add.
+    pub name: String,
+}
+#[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+pub struct PlanArgs {
+    /// Optional task-list id; omit to plan all open tasks.
+    pub list: Option<u64>,
+    /// Optional local time. Defaults to now.
+    pub now: Option<String>,
+}
+#[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+pub struct FreeTimeArgs {
+    /// Local date and time to search from.
+    pub from: String,
+    /// Required contiguous minutes.
+    pub minutes: i64,
+    /// Optional task id so frame rules apply.
+    pub task: Option<u64>,
+}
+#[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+pub struct CreateTaskArgs {
+    /// Task title.
+    pub title: String,
+    /// Optional notes.
+    pub notes: Option<String>,
+    /// ISO due date.
+    pub due: Option<String>,
+    /// ISO date before which the task must not be scheduled. This is a planning constraint, not a due date.
+    pub earliest: Option<String>,
+    /// Estimated duration in minutes; required when start is supplied and used by the planner when omitted.
+    pub duration: Option<i64>,
+    /// Priority from 0 (none), 1-3 (high), 4-5 (medium), through 6-9 (low).
+    pub priority: Option<u8>,
+    /// Optional task-list id; 0 is the Inbox.
+    pub list: Option<u64>,
+    /// Tags to attach; each tag must be non-empty and contain no whitespace.
+    pub tags: Option<Vec<String>>,
+    /// Optional first block start, in local YYYY-MM-DD HH:MM format. The current core API creates tasks with a first block, so omitted start uses now.
+    pub start: Option<String>,
+}
+#[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+pub struct CreateEventArgs {
+    /// Event title.
+    pub title: String,
+    /// Optional notes.
+    pub notes: Option<String>,
+    /// Local start in YYYY-MM-DD HH:MM format.
+    pub start: String,
+    /// Optional local end; defaults to start plus 30 minutes.
+    pub end: Option<String>,
+    /// Whether this is an all-day event.
+    pub all_day: Option<bool>,
+    /// Optional calendar id; omit to use the configured default calendar.
+    pub calendar: Option<u64>,
+}
+#[derive(Debug, Serialize)]
+struct CreatedIds {
+    event_id: Option<u64>,
+    task_id: Option<u64>,
+}
+#[derive(Debug, Serialize)]
+struct MutationResult<T> {
+    ok: bool,
+    route: &'static str,
+    result: Option<T>,
+    refusal: Option<Refusal>,
+    created: Option<CreatedIds>,
+}
+
+#[derive(Clone)]
+pub struct KatlendarMcp {
+    tool_router: ToolRouter<Self>,
+}
+impl KatlendarMcp {
+    pub fn new() -> Self {
+        Self {
+            tool_router: Self::tool_router(),
+        }
+    }
+    fn store_error(error: OpenError) -> McpError {
+        let message = match error {
+            OpenError::AlreadyOpen => {
+                "Katlendar is already open; IPC should be used while the window holds the lock"
+            }
+            OpenError::NoData => {
+                "Katlendar has no data yet; open it once before using the MCP server"
+            }
+            OpenError::LockUnavailable => "Katlendar's data lock could not be acquired",
+        };
+        McpError::internal_error(message, None)
+    }
+    fn open() -> Result<Store, McpError> {
+        Store::open().map_err(Self::store_error)
+    }
+    fn result<T: Serialize>(value: &T) -> Result<CallToolResult, McpError> {
+        let text = serde_json::to_string(value)
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
+    }
+    fn parse_date(value: &str) -> Result<NaiveDate, McpError> {
+        NaiveDate::parse_from_str(value, "%Y-%m-%d")
+            .map_err(|e| McpError::invalid_params(format!("invalid date: {e}"), None))
+    }
+    fn parse_datetime(value: &str) -> Result<NaiveDateTime, McpError> {
+        NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M")
+            .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M"))
+            .map_err(|e| McpError::invalid_params(format!("invalid date/time: {e}"), None))
+    }
+    fn mutation(
+        command: Command,
+        now: NaiveDateTime,
+        preview: bool,
+    ) -> Result<CallToolResult, McpError> {
+        let request = if preview {
+            IpcRequest::Preview {
+                command: command.clone(),
+                now,
+            }
+        } else {
+            IpcRequest::Run {
+                command: command.clone(),
+                now,
+            }
+        };
+        if let Ok(response) = ipc::request(&request) {
+            let result = match response {
+                IpcResponse::Run { result } | IpcResponse::Preview { result } => result,
+                IpcResponse::Error { message } => {
+                    return Err(McpError::internal_error(message, None))
+                }
+                IpcResponse::Ask { .. } => {
+                    return Err(McpError::internal_error("unexpected IPC response", None))
+                }
+            };
+            return Self::result(&MutationResult {
+                ok: result.is_ok(),
+                route: "gui",
+                result: result.clone().ok(),
+                refusal: result.err(),
+                created: None,
+            });
+        }
+        let mut store = Self::open()?;
+        if preview {
+            let result = store.data.clone().run(command, now);
+            Self::result(&MutationResult::<Outcome> {
+                ok: result.is_ok(),
+                route: "store",
+                result: result.clone().ok(),
+                refusal: result.err(),
+                created: None,
+            })
+        } else {
+            match store.run(command, now) {
+                Ok(outcome) => Self::result(&MutationResult {
+                    ok: true,
+                    route: "store",
+                    result: Some(outcome),
+                    refusal: None,
+                    created: None,
+                }),
+                Err(StoreError::Refused(refusal)) => Self::result(&MutationResult::<Outcome> {
+                    ok: false,
+                    route: "store",
+                    result: None,
+                    refusal: Some(refusal),
+                    created: None,
+                }),
+                Err(StoreError::Storage(error)) => Err(McpError::internal_error(
+                    format!("could not save data: {error:?}"),
+                    None,
+                )),
+            }
+        }
+    }
+    fn query(query: Query) -> Result<CallToolResult, McpError> {
+        if let Ok(response) = ipc::request(&IpcRequest::Ask {
+            query: query.clone(),
+        }) {
+            return match response {
+                IpcResponse::Ask { answer } => Self::result(&answer),
+                IpcResponse::Error { message } => Err(McpError::internal_error(message, None)),
+                _ => Err(McpError::internal_error("unexpected IPC response", None)),
+            };
+        }
+        let store = Self::open()?;
+        Self::result(&store.ask(query))
+    }
+
+    fn agent_error(error: AgentError) -> McpError {
+        McpError::internal_error(format!("agent access failed: {error:?}"), None)
+    }
+
+    fn agent_mutation(
+        command: Command,
+        now: NaiveDateTime,
+        created: Option<CreatedIds>,
+    ) -> Result<CallToolResult, McpError> {
+        match AgentClient::new().run(command, now) {
+            Ok(outcome) => {
+                let created = created.or(match &outcome {
+                    Outcome::EventsAdded { event, .. } => Some(CreatedIds {
+                        event_id: Some(*event),
+                        task_id: None,
+                    }),
+                    _ => None,
+                });
+                Self::result(&MutationResult {
+                    ok: true,
+                    route: "agent",
+                    result: Some(outcome),
+                    refusal: None,
+                    created,
+                })
+            }
+            Err(AgentError::Refused(refusal)) => Self::result(&MutationResult::<Outcome> {
+                ok: false,
+                route: "agent",
+                result: None,
+                refusal: Some(refusal),
+                created: None,
+            }),
+            Err(error) => Err(Self::agent_error(error)),
+        }
+    }
+}
+impl Default for KatlendarMcp {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[tool_router]
+impl KatlendarMcp {
+    #[tool(
+        name = "agenda",
+        description = "Read events. Uses the open GUI first, then a locked store fallback. from is an ISO date and days is the inclusive range length."
+    )]
+    pub async fn agenda(
+        &self,
+        Parameters(args): Parameters<AgendaArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::query(Query::Agenda {
+            from: Self::parse_date(&args.from)?,
+            days: args.days,
+        })
+    }
+    #[tool(
+        name = "tasks",
+        description = "Read tasks, optionally for one list. open=true hides completed and archived tasks."
+    )]
+    pub async fn tasks(
+        &self,
+        Parameters(args): Parameters<TasksArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::query(Query::Tasks {
+            list: args.list,
+            open: args.open,
+        })
+    }
+    #[tool(
+        name = "collections",
+        description = "Read calendar and task-list ids, names, and colours before issuing mutations."
+    )]
+    pub async fn collections(&self) -> Result<CallToolResult, McpError> {
+        Self::query(Query::Collections)
+    }
+    #[tool(
+        name = "find_free_time",
+        description = "Find the first contiguous free planner slot at or after from. Task id is optional; when supplied, frame, earliest, and task-calendar rules apply. Read-only."
+    )]
+    pub async fn find_free_time(
+        &self,
+        Parameters(args): Parameters<FreeTimeArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        if args.minutes <= 0 {
+            return Err(McpError::invalid_params("minutes must be positive", None));
+        }
+        Self::query(Query::FreeTime {
+            from: Self::parse_datetime(&args.from)?,
+            minutes: args.minutes,
+            task: args.task,
+        })
+    }
+    #[tool(
+        name = "plan_preview",
+        description = "Preview automatic planning without saving. It simulates the core planner and returns a structured Planned outcome or refusal. Always preview before plan_apply when proposing changes."
+    )]
+    pub async fn plan_preview(
+        &self,
+        Parameters(args): Parameters<PlanArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let now = args
+            .now
+            .as_deref()
+            .map(Self::parse_datetime)
+            .transpose()?
+            .unwrap_or_else(|| Local::now().naive_local());
+        Self::mutation(Command::Plan { list: args.list }, now, true)
+    }
+    #[tool(
+        name = "plan_apply",
+        description = "Apply automatic planning for open tasks, optionally one list. This mutates data and returns the structured outcome; it uses GUI undo/sync IPC first and store fallback second."
+    )]
+    pub async fn plan_apply(
+        &self,
+        Parameters(args): Parameters<PlanArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let now = args
+            .now
+            .as_deref()
+            .map(Self::parse_datetime)
+            .transpose()?
+            .unwrap_or_else(|| Local::now().naive_local());
+        Self::mutation(Command::Plan { list: args.list }, now, false)
+    }
+    #[tool(
+        name = "toggle_task",
+        description = "Toggle completion. Mutating; GUI IPC first, store fallback second. Refusals are returned as structured refusal fields."
+    )]
+    pub async fn toggle_task(
+        &self,
+        Parameters(args): Parameters<IdArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::mutation(
+            Command::ToggleTask { id: args.id },
+            Local::now().naive_local(),
+            false,
+        )
+    }
+    #[tool(
+        name = "delete_task",
+        description = "Delete a task and all its scheduled blocks. Mutating and irreversible; inspect tasks first."
+    )]
+    pub async fn delete_task(
+        &self,
+        Parameters(args): Parameters<IdArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::mutation(
+            Command::DeleteTask { id: args.id },
+            Local::now().naive_local(),
+            false,
+        )
+    }
+    #[tool(
+        name = "delete_event",
+        description = "Delete one event or unschedule one task session. Mutating; locked/read-only events return a structured refusal."
+    )]
+    pub async fn delete_event(
+        &self,
+        Parameters(args): Parameters<IdArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::mutation(
+            Command::DeleteEvent { id: args.id },
+            Local::now().naive_local(),
+            false,
+        )
+    }
+    #[tool(
+        name = "schedule_task",
+        description = "Create a scheduled block for an existing task at a local date/time. Mutating; use find_free_time first when avoiding conflicts."
+    )]
+    pub async fn schedule_task(
+        &self,
+        Parameters(args): Parameters<ScheduleArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::mutation(
+            Command::ScheduleTask {
+                task: args.task,
+                start: Self::parse_datetime(&args.start)?,
+            },
+            Local::now().naive_local(),
+            false,
+        )
+    }
+    #[tool(
+        name = "reschedule_session",
+        description = "Move a task session to the next planner-compatible free slot. Mutating; returns NoFreeTime as a structured refusal."
+    )]
+    pub async fn reschedule_session(
+        &self,
+        Parameters(args): Parameters<IdArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::mutation(
+            Command::RescheduleSession { id: args.id },
+            Local::now().naive_local(),
+            false,
+        )
+    }
+    #[tool(
+        name = "follow_up",
+        description = "Book another session of the same length after a task session. Mutating; returns NoFreeTime as a structured refusal."
+    )]
+    pub async fn follow_up(
+        &self,
+        Parameters(args): Parameters<IdArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::mutation(
+            Command::FollowUp { id: args.id },
+            Local::now().naive_local(),
+            false,
+        )
+    }
+    #[tool(
+        name = "split_session",
+        description = "End a currently running task session and plan its remainder. Mutating; only a session containing now can be split."
+    )]
+    pub async fn split_session(
+        &self,
+        Parameters(args): Parameters<IdArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::mutation(
+            Command::SplitSession { id: args.id },
+            Local::now().naive_local(),
+            false,
+        )
+    }
+    #[tool(
+        name = "set_due",
+        description = "Set or clear a task due date. Mutating; due must be ISO date or null."
+    )]
+    pub async fn set_due(
+        &self,
+        Parameters(args): Parameters<DueArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::mutation(
+            Command::SetDue {
+                task: args.task,
+                due: args.due.as_deref().map(Self::parse_date).transpose()?,
+            },
+            Local::now().naive_local(),
+            false,
+        )
+    }
+    #[tool(
+        name = "create_task",
+        description = "Create a task through the GUI-first agent client, falling back to the direct store only when no GUI endpoint exists. This mutates data and returns structured outcome/refusal fields plus created event_id/task_id. earliest prevents planning before a date; priority uses 0 for none, 1-3 high, 4-5 medium, and 6-9 low; tags attach searchable labels. The current core API creates a first scheduled block; omit start to use now."
+    )]
+    pub async fn create_task(
+        &self,
+        Parameters(args): Parameters<CreateTaskArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        if args.title.trim().is_empty() {
+            return Err(McpError::invalid_params("title must not be empty", None));
+        }
+        if args.duration.is_some_and(|minutes| minutes <= 0) {
+            return Err(McpError::invalid_params("duration must be positive", None));
+        }
+        if args.priority.is_some_and(|priority| priority > 9) {
+            return Err(McpError::invalid_params("priority must be between 0 and 9", None));
+        }
+        if args.tags.as_ref().is_some_and(|tags| {
+            tags.iter()
+                .any(|tag| tag.trim().is_empty() || tag.chars().any(char::is_whitespace))
+        }) {
+            return Err(McpError::invalid_params(
+                "tags must be non-empty and contain no whitespace",
+                None,
+            ));
+        }
+        let now = Local::now().naive_local();
+        let start = args
+            .start
+            .as_deref()
+            .map(Self::parse_datetime)
+            .transpose()?;
+        let due = args.due.as_deref().map(Self::parse_date).transpose()?;
+        let earliest = args.earliest.as_deref().map(Self::parse_date).transpose()?;
+        let request = TaskRequest {
+            title: args.title,
+            notes: args.notes.unwrap_or_default(),
+            due,
+            earliest,
+            priority: args.priority.unwrap_or_default(),
+            tags: args.tags.unwrap_or_default(),
+            list: args.list,
+            duration_min: args.duration,
+            start,
+            end: None,
+        };
+        match AgentClient::new().run(Command::CreateTask { request }, now) {
+            Ok(outcome) => {
+                let created = match &outcome {
+                    Outcome::TaskAdded { task, event } => Some(CreatedIds {
+                        event_id: *event,
+                        task_id: Some(*task),
+                    }),
+                    _ => None,
+                };
+                Self::result(&MutationResult {
+                    ok: true,
+                    route: "agent",
+                    result: Some(outcome),
+                    refusal: None,
+                    created,
+                })
+            }
+            Err(AgentError::Refused(refusal)) => Self::result(&MutationResult::<Outcome> {
+                ok: false,
+                route: "agent",
+                result: None,
+                refusal: Some(refusal),
+                created: None,
+            }),
+            Err(error) => Err(Self::agent_error(error)),
+        }
+    }
+    #[tool(
+        name = "create_event",
+        description = "Create an event through the GUI-first agent client, falling back to the direct store only when no GUI endpoint exists. This mutates data and returns a structured EventsAdded outcome/refusal plus the created event_id."
+    )]
+    pub async fn create_event(
+        &self,
+        Parameters(args): Parameters<CreateEventArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let now = Local::now().naive_local();
+        let start = Self::parse_datetime(&args.start)?;
+        let end = args
+            .end
+            .as_deref()
+            .map(Self::parse_datetime)
+            .transpose()?
+            .unwrap_or(start + chrono::Duration::minutes(30));
+        Self::agent_mutation(
+            Command::CreateEvent {
+                request: EventRequest {
+                    title: args.title,
+                    start,
+                    end,
+                    calendar: args.calendar,
+                    all_day: args.all_day.unwrap_or(false),
+                    notes: args.notes.unwrap_or_default(),
+                },
+            },
+            now,
+            None,
+        )
+    }
+    #[tool(
+        name = "add_calendar",
+        description = "Add a local calendar. Mutating; returns its new id."
+    )]
+    pub async fn add_calendar(
+        &self,
+        Parameters(args): Parameters<NameArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::mutation(
+            Command::AddCalendar { name: args.name },
+            Local::now().naive_local(),
+            false,
+        )
+    }
+    #[tool(
+        name = "add_list",
+        description = "Add a local task list. Mutating; returns its new id."
+    )]
+    pub async fn add_list(
+        &self,
+        Parameters(args): Parameters<NameArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::mutation(
+            Command::AddList { name: args.name },
+            Local::now().naive_local(),
+            false,
+        )
+    }
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for KatlendarMcp {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(
+            rmcp::model::Implementation::new("katlendar-mcp", env!("CARGO_PKG_VERSION")),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rmcp::handler::server::router::tool::ToolRouter;
+    #[test]
+    fn exposes_planning_and_mutation_tools() {
+        let router: ToolRouter<KatlendarMcp> = KatlendarMcp::new().tool_router;
+        let names: Vec<_> = router
+            .list_all()
+            .into_iter()
+            .map(|tool| tool.name.to_string())
+            .collect();
+        for expected in [
+            "agenda",
+            "tasks",
+            "collections",
+            "find_free_time",
+            "plan_preview",
+            "plan_apply",
+            "schedule_task",
+            "reschedule_session",
+            "follow_up",
+            "split_session",
+            "delete_event",
+            "create_task",
+            "create_event",
+        ] {
+            assert!(
+                names.iter().any(|name| name == expected),
+                "missing {expected}"
+            );
+        }
+        assert!(!names.iter().any(|name| name == "execute_command"));
+    }
+    #[test]
+    fn parses_supported_time_formats() {
+        assert!(KatlendarMcp::parse_datetime("2026-12-12 10:30").is_ok());
+        assert!(KatlendarMcp::parse_datetime("2026-12-12T10:30").is_ok());
+        assert!(KatlendarMcp::parse_date("2026-12-12").is_ok());
+    }
+}
