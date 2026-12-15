@@ -31,9 +31,11 @@ fn keyring() -> Result<(), String> {
             #[cfg(windows)]
             let store = windows_native_keyring_store::Store::new().map_err(|e| e.to_string())?;
             #[cfg(target_os = "macos")]
-            let store = apple_native_keyring_store::keychain::Store::new().map_err(|e| e.to_string())?;
+            let store =
+                apple_native_keyring_store::keychain::Store::new().map_err(|e| e.to_string())?;
             #[cfg(not(any(windows, target_os = "macos")))]
-            let store = zbus_secret_service_keyring_store::Store::new().map_err(|e| e.to_string())?;
+            let store =
+                zbus_secret_service_keyring_store::Store::new().map_err(|e| e.to_string())?;
             keyring_core::set_default_store(store);
             Ok(())
         })
@@ -51,7 +53,10 @@ pub fn file_path() -> PathBuf {
 }
 
 fn read_file(path: &Path) -> BTreeMap<String, String> {
-    std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
 }
 
 /// Writes the file so that only its owner can read it.
@@ -75,7 +80,8 @@ fn write_file(path: &Path, all: &BTreeMap<String, String>) -> Result<(), String>
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        f.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| e.to_string())?;
     }
     f.write_all(text.as_bytes()).map_err(|e| e.to_string())
 }
@@ -116,7 +122,11 @@ pub fn get(key: &str, allow_file: bool) -> Result<String, String> {
                     return Ok(s);
                 }
             }
-            Err(if keyring().is_err() { tr(NO_KEYRING).into() } else { trf("The keyring does not have it ({}).", &[&e]) })
+            Err(if keyring().is_err() {
+                tr(NO_KEYRING).into()
+            } else {
+                trf("The keyring does not have it ({}).", &[&e])
+            })
         }
     }
 }
@@ -126,7 +136,10 @@ pub fn get(key: &str, allow_file: bool) -> Result<String, String> {
 fn adopt_old(key: &str) -> Option<String> {
     let old = keyring_core::Entry::new(OLD_SERVICE, key).ok()?;
     let s = old.get_password().ok()?;
-    if entry(key).and_then(|e| e.set_password(&s).map_err(|e| e.to_string())).is_ok() {
+    if entry(key)
+        .and_then(|e| e.set_password(&s).map_err(|e| e.to_string()))
+        .is_ok()
+    {
         let _ = old.delete_credential();
     }
     Some(s)
@@ -171,9 +184,18 @@ mod tests {
         let path = dir.join("secrets.json");
         file_set(&path, &account_key(7), Some("first")).unwrap();
         file_set(&path, &feed_key(9), Some("second")).unwrap();
-        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         let all = read_file(&path);
-        assert_eq!((all.get("account:7").map(String::as_str), all.get("feed:9").map(String::as_str)), (Some("first"), Some("second")));
+        assert_eq!(
+            (
+                all.get("account:7").map(String::as_str),
+                all.get("feed:9").map(String::as_str)
+            ),
+            (Some("first"), Some("second"))
+        );
         file_set(&path, &account_key(7), None).unwrap();
         assert_eq!(read_file(&path).len(), 1);
         file_set(&path, &feed_key(9), None).unwrap();

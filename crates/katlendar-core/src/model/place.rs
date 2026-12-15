@@ -28,12 +28,19 @@ impl Place {
     /// A place with only a text; None when the text is empty.
     pub fn named(text: &str) -> Option<Place> {
         let text = text.trim();
-        (!text.is_empty()).then(|| Place { text: text.to_string(), ..Default::default() })
+        (!text.is_empty()).then(|| Place {
+            text: text.to_string(),
+            ..Default::default()
+        })
     }
     /// A place from what a server sent; None when it sent nothing.
     pub fn of(text: &str, geo: Option<(f64, f64)>) -> Option<Place> {
         let text = text.trim();
-        (!text.is_empty() || geo.is_some()).then(|| Place { text: text.to_string(), geo, ..Default::default() })
+        (!text.is_empty() || geo.is_some()).then(|| Place {
+            text: text.to_string(),
+            geo,
+            ..Default::default()
+        })
     }
 
     /// The spot calendar servers are told: not one that came from Google,
@@ -62,7 +69,13 @@ impl Place {
 /// the place here, with its spot and id, stays.
 pub fn from_server(ours: Option<Place>, theirs: Option<Place>) -> Option<Place> {
     match (&ours, &theirs) {
-        (Some(o), Some(t)) if t.geo.is_none() && o.text.trim() == t.text.trim() && (o.google_id.is_some() || o.geo_from_google.is_some()) => ours,
+        (Some(o), Some(t))
+            if t.geo.is_none()
+                && o.text.trim() == t.text.trim()
+                && (o.google_id.is_some() || o.geo_from_google.is_some()) =>
+        {
+            ours
+        }
         _ => theirs,
     }
 }
@@ -101,16 +114,31 @@ impl super::Data {
     /// Google account, since its people use Google Maps already; else the
     /// app's own.
     pub fn cal_map_start(&self, cal: u64) -> CalMap {
-        let google = self.calendar(cal).and_then(|c| c.account).is_some_and(|a| self.accounts.iter().any(|x| x.id == a && x.google));
+        let google = self
+            .calendar(cal)
+            .and_then(|c| c.account)
+            .is_some_and(|a| self.accounts.iter().any(|x| x.id == a && x.google));
         match google {
-            true => CalMap { calendar: cal, provider: Some(MapProvider::Google), open_in: Some(OpenIn::Google) },
-            false => CalMap { calendar: cal, ..Default::default() },
+            true => CalMap {
+                calendar: cal,
+                provider: Some(MapProvider::Google),
+                open_in: Some(OpenIn::Google),
+            },
+            false => CalMap {
+                calendar: cal,
+                ..Default::default()
+            },
         }
     }
 
     /// The maps a calendar's places use, as set or as it starts out.
     pub fn cal_map(&self, cal: u64) -> CalMap {
-        self.prefs.calendar_maps.iter().find(|m| m.calendar == cal).copied().unwrap_or_else(|| self.cal_map_start(cal))
+        self.prefs
+            .calendar_maps
+            .iter()
+            .find(|m| m.calendar == cal)
+            .copied()
+            .unwrap_or_else(|| self.cal_map_start(cal))
     }
 
     /// Keeps a calendar's maps; one the same as it starts out with need
@@ -126,12 +154,16 @@ impl super::Data {
 
     /// Where the places of calendar `cal` are found and their maps come from.
     pub fn map_provider_of(&self, cal: u64) -> MapProvider {
-        self.cal_map(cal).provider.unwrap_or(self.prefs.map_provider)
+        self.cal_map(cal)
+            .provider
+            .unwrap_or(self.prefs.map_provider)
     }
 
     /// The map "Open in" shows the places of calendar `cal` on.
     pub fn open_in_of(&self, cal: u64) -> OpenIn {
-        self.cal_map(cal).open_in.unwrap_or(self.prefs.open_places_in)
+        self.cal_map(cal)
+            .open_in
+            .unwrap_or(self.prefs.open_places_in)
     }
 }
 
@@ -149,7 +181,10 @@ pub fn set_place_text(p: &mut Option<Place>, text: &str) {
     } else if let Some(old) = p.as_mut().filter(|o| o.text.trim() == text.trim()) {
         old.text = text.to_string();
     } else {
-        *p = Some(Place { text: text.to_string(), ..Default::default() });
+        *p = Some(Place {
+            text: text.to_string(),
+            ..Default::default()
+        });
     }
 }
 
@@ -167,7 +202,11 @@ impl Default for OpenIn {
     /// Apple Maps on a Mac, which has it; OpenStreetMap elsewhere, which
     /// asks for no account.
     fn default() -> Self {
-        if cfg!(target_os = "macos") { OpenIn::Apple } else { OpenIn::OpenStreetMap }
+        if cfg!(target_os = "macos") {
+            OpenIn::Apple
+        } else {
+            OpenIn::OpenStreetMap
+        }
     }
 }
 
@@ -199,18 +238,41 @@ impl OpenIn {
             return None;
         }
         Some(match (self, geo) {
-            (OpenIn::OpenStreetMap, Some((lat, lon))) => format!("https://www.openstreetmap.org/?mlat={lat}&mlon={lon}#map=17/{lat}/{lon}"),
-            (OpenIn::OpenStreetMap, None) => format!("https://www.openstreetmap.org/search?query={}", enc(text)),
+            (OpenIn::OpenStreetMap, Some((lat, lon))) => {
+                format!("https://www.openstreetmap.org/?mlat={lat}&mlon={lon}#map=17/{lat}/{lon}")
+            }
+            (OpenIn::OpenStreetMap, None) => {
+                format!("https://www.openstreetmap.org/search?query={}", enc(text))
+            }
             // Google's own id finds the very place, the spot or not
             (OpenIn::Google, _) if p.google_id.is_some() => {
-                let query = if text.is_empty() { p.geo.map(|(a, b)| format!("{},{}", geo_number(a), geo_number(b))).unwrap_or_default() } else { text.to_string() };
-                format!("https://www.google.com/maps/search/?api=1&query={}&query_place_id={}", enc(&query), enc(p.google_id.as_deref().unwrap_or("")))
+                let query = if text.is_empty() {
+                    p.geo
+                        .map(|(a, b)| format!("{},{}", geo_number(a), geo_number(b)))
+                        .unwrap_or_default()
+                } else {
+                    text.to_string()
+                };
+                format!(
+                    "https://www.google.com/maps/search/?api=1&query={}&query_place_id={}",
+                    enc(&query),
+                    enc(p.google_id.as_deref().unwrap_or(""))
+                )
             }
-            (OpenIn::Google, Some((lat, lon))) => format!("https://www.google.com/maps/search/?api=1&query={lat}%2C{lon}"),
-            (OpenIn::Google, None) => format!("https://www.google.com/maps/search/?api=1&query={}", enc(text)),
+            (OpenIn::Google, Some((lat, lon))) => {
+                format!("https://www.google.com/maps/search/?api=1&query={lat}%2C{lon}")
+            }
+            (OpenIn::Google, None) => format!(
+                "https://www.google.com/maps/search/?api=1&query={}",
+                enc(text)
+            ),
             // the text names the pin
             (OpenIn::Apple, Some((lat, lon))) => {
-                let name = if text.is_empty() { format!("{lat},{lon}") } else { text.to_string() };
+                let name = if text.is_empty() {
+                    format!("{lat},{lon}")
+                } else {
+                    text.to_string()
+                };
                 format!("https://maps.apple.com/?ll={lat},{lon}&q={}", enc(&name))
             }
             (OpenIn::Apple, None) => format!("https://maps.apple.com/?q={}", enc(text)),
@@ -235,7 +297,10 @@ pub fn parse_geo(value: &str) -> Option<(f64, f64)> {
 /// A geo URI (RFC 5870), "geo:lat,lon[,alt][;u=…]".
 pub fn parse_geo_uri(value: &str) -> Option<(f64, f64)> {
     let v = value.trim();
-    let rest = v.get(..4).filter(|p| p.eq_ignore_ascii_case("geo:")).map(|_| &v[4..])?;
+    let rest = v
+        .get(..4)
+        .filter(|p| p.eq_ignore_ascii_case("geo:"))
+        .map(|_| &v[4..])?;
     let coords = rest.split(';').next()?;
     let mut parts = coords.split(',');
     let lat = parts.next()?.trim().parse().ok()?;
@@ -248,7 +313,11 @@ pub fn parse_geo_uri(value: &str) -> Option<(f64, f64)> {
 pub fn geo_number(x: f64) -> String {
     let s = format!("{x:.6}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
-    if s == "-0" { "0".into() } else { s.to_string() }
+    if s == "-0" {
+        "0".into()
+    } else {
+        s.to_string()
+    }
 }
 
 /// Older versions kept the place as a first line "Where: …" in the
@@ -265,7 +334,9 @@ pub fn split_where(notes: &str) -> (Option<Place>, String) {
 /// Two spots that write the same at six decimals.
 pub fn same_geo(a: Option<(f64, f64)>, b: Option<(f64, f64)>) -> bool {
     match (a, b) {
-        (Some((a1, a2)), Some((b1, b2))) => geo_number(a1) == geo_number(b1) && geo_number(a2) == geo_number(b2),
+        (Some((a1, a2)), Some((b1, b2))) => {
+            geo_number(a1) == geo_number(b1) && geo_number(a2) == geo_number(b2)
+        }
         (None, None) => true,
         _ => false,
     }
@@ -277,11 +348,17 @@ mod tests {
 
     #[test]
     fn reads_coordinates() {
-        assert_eq!(parse_geo("37.386013;-122.082932"), Some((37.386013, -122.082932)));
+        assert_eq!(
+            parse_geo("37.386013;-122.082932"),
+            Some((37.386013, -122.082932))
+        );
         assert_eq!(parse_geo(" 1 ; 2 "), Some((1.0, 2.0)));
         assert_eq!(parse_geo("91;0"), None, "out of range");
         assert_eq!(parse_geo("1,2"), None);
-        assert_eq!(parse_geo_uri("geo:48.2010,16.3695,183;u=40"), Some((48.201, 16.3695)));
+        assert_eq!(
+            parse_geo_uri("geo:48.2010,16.3695,183;u=40"),
+            Some((48.201, 16.3695))
+        );
         assert_eq!(parse_geo_uri("GEO:-33.9,151.2"), Some((-33.9, 151.2)));
         assert_eq!(parse_geo_uri("geo:1;2"), None);
         assert_eq!(parse_geo_uri("http://x"), None);
@@ -301,17 +378,38 @@ mod tests {
 
     #[test]
     fn where_lines() {
-        assert_eq!(split_where("Where: Room 4\nBring notes"), (Place::named("Room 4"), "Bring notes".to_string()));
-        assert_eq!(split_where("Where: Room 4"), (Place::named("Room 4"), String::new()));
-        assert_eq!(split_where("Notes\nWhere: later"), (None, "Notes\nWhere: later".to_string()));
+        assert_eq!(
+            split_where("Where: Room 4\nBring notes"),
+            (Place::named("Room 4"), "Bring notes".to_string())
+        );
+        assert_eq!(
+            split_where("Where: Room 4"),
+            (Place::named("Room 4"), String::new())
+        );
+        assert_eq!(
+            split_where("Notes\nWhere: later"),
+            (None, "Notes\nWhere: later".to_string())
+        );
         assert_eq!(split_where(""), (None, String::new()));
     }
 
     #[test]
     fn open_in_links() {
-        let spot = Place { text: "Café Lisboa, Rua 1".into(), geo: Some((38.7, -9.140000)), ..Default::default() };
+        let spot = Place {
+            text: "Café Lisboa, Rua 1".into(),
+            geo: Some((38.7, -9.140000)),
+            ..Default::default()
+        };
         let words = Place::named("Café Lisboa, Rua 1").unwrap();
-        let links = |p: &Place| [OpenIn::OpenStreetMap, OpenIn::Google, OpenIn::Apple, OpenIn::MapApp].map(|o| o.link(p).unwrap());
+        let links = |p: &Place| {
+            [
+                OpenIn::OpenStreetMap,
+                OpenIn::Google,
+                OpenIn::Apple,
+                OpenIn::MapApp,
+            ]
+            .map(|o| o.link(p).unwrap())
+        };
         assert_eq!(
             links(&spot),
             [
@@ -331,30 +429,84 @@ mod tests {
             ]
         );
         // a spot with no name still has a pin; nothing at all has no link
-        assert_eq!(OpenIn::Apple.link(&Place { text: " ".into(), geo: Some((1.0, 2.0)), ..Default::default() }).as_deref(), Some("https://maps.apple.com/?ll=1,2&q=1%2C2"));
+        assert_eq!(
+            OpenIn::Apple
+                .link(&Place {
+                    text: " ".into(),
+                    geo: Some((1.0, 2.0)),
+                    ..Default::default()
+                })
+                .as_deref(),
+            Some("https://maps.apple.com/?ll=1,2&q=1%2C2")
+        );
         assert_eq!(OpenIn::Google.link(&Place::default()), None);
         // what is typed is sent whole: signs can't end the link early
-        assert!(OpenIn::Google.link(&Place::named("A&B #2?x=1").unwrap()).unwrap().ends_with("query=A%26B%20%232%3Fx%3D1"));
+        assert!(OpenIn::Google
+            .link(&Place::named("A&B #2?x=1").unwrap())
+            .unwrap()
+            .ends_with("query=A%26B%20%232%3Fx%3D1"));
     }
 
     #[test]
     fn typing_keeps_the_spot_only_for_the_same_place() {
         let mut p = Place::of("Cafe", Some((1.0, 2.0)));
         set_place_text(&mut p, "Cafe ");
-        assert_eq!(p, Some(Place { text: "Cafe ".into(), geo: Some((1.0, 2.0)), ..Default::default() }));
+        assert_eq!(
+            p,
+            Some(Place {
+                text: "Cafe ".into(),
+                geo: Some((1.0, 2.0)),
+                ..Default::default()
+            })
+        );
         set_place_text(&mut p, "Cafe B");
-        assert_eq!(p, Some(Place { text: "Cafe B".into(), geo: None, ..Default::default() }));
+        assert_eq!(
+            p,
+            Some(Place {
+                text: "Cafe B".into(),
+                geo: None,
+                ..Default::default()
+            })
+        );
         set_place_text(&mut p, "  ");
         assert_eq!(p, None);
-        assert_eq!(Place::of("", Some((1.0, 2.0))), Some(Place { text: String::new(), geo: Some((1.0, 2.0)), ..Default::default() }));
+        assert_eq!(
+            Place::of("", Some((1.0, 2.0))),
+            Some(Place {
+                text: String::new(),
+                geo: Some((1.0, 2.0)),
+                ..Default::default()
+            })
+        );
         assert_eq!(Place::of(" ", None), None);
     }
 
     fn two_calendars() -> crate::model::Data {
         use crate::model::{Account, Calendar};
         let mut d = crate::model::Data::sample(NaiveDate::from_ymd_opt(2026, 11, 18).unwrap());
-        d.accounts = vec![Account { id: 7, google: true, ..Default::default() }, Account { id: 8, ..Default::default() }];
-        d.calendars = vec![Calendar { id: 1, account: Some(7), ..Default::default() }, Calendar { id: 2, account: Some(8), ..Default::default() }];
+        d.accounts = vec![
+            Account {
+                id: 7,
+                google: true,
+                ..Default::default()
+            },
+            Account {
+                id: 8,
+                ..Default::default()
+            },
+        ];
+        d.calendars = vec![
+            Calendar {
+                id: 1,
+                account: Some(7),
+                ..Default::default()
+            },
+            Calendar {
+                id: 2,
+                account: Some(8),
+                ..Default::default()
+            },
+        ];
         d.prefs = Default::default();
         d.prefs.map_provider = MapProvider::OpenStreetMap;
         d.prefs.open_places_in = OpenIn::Apple;
@@ -364,27 +516,58 @@ mod tests {
     #[test]
     fn a_google_calendar_starts_out_on_google_maps() {
         let d = two_calendars();
-        assert_eq!((d.map_provider_of(1), d.open_in_of(1)), (MapProvider::Google, OpenIn::Google));
-        assert_eq!((d.map_provider_of(2), d.open_in_of(2)), (MapProvider::OpenStreetMap, OpenIn::Apple), "others follow the app");
+        assert_eq!(
+            (d.map_provider_of(1), d.open_in_of(1)),
+            (MapProvider::Google, OpenIn::Google)
+        );
+        assert_eq!(
+            (d.map_provider_of(2), d.open_in_of(2)),
+            (MapProvider::OpenStreetMap, OpenIn::Apple),
+            "others follow the app"
+        );
         assert!(d.prefs.calendar_maps.is_empty(), "nothing is kept for that");
     }
 
     #[test]
     fn a_calendars_maps_are_kept_only_when_they_differ() {
         let mut d = two_calendars();
-        d.set_cal_map(CalMap { calendar: 1, provider: None, open_in: Some(OpenIn::Google) });
-        assert_eq!((d.map_provider_of(1), d.open_in_of(1)), (MapProvider::OpenStreetMap, OpenIn::Google), "back to the app's provider");
-        d.set_cal_map(CalMap { calendar: 2, provider: Some(MapProvider::Google), open_in: None });
+        d.set_cal_map(CalMap {
+            calendar: 1,
+            provider: None,
+            open_in: Some(OpenIn::Google),
+        });
+        assert_eq!(
+            (d.map_provider_of(1), d.open_in_of(1)),
+            (MapProvider::OpenStreetMap, OpenIn::Google),
+            "back to the app's provider"
+        );
+        d.set_cal_map(CalMap {
+            calendar: 2,
+            provider: Some(MapProvider::Google),
+            open_in: None,
+        });
         assert_eq!(d.prefs.calendar_maps.len(), 2);
         d.set_cal_map(d.cal_map_start(1));
-        d.set_cal_map(CalMap { calendar: 2, ..Default::default() });
+        d.set_cal_map(CalMap {
+            calendar: 2,
+            ..Default::default()
+        });
         assert!(d.prefs.calendar_maps.is_empty(), "back to how they started");
         d.prefs.open_places_in = OpenIn::OpenStreetMap;
-        assert_eq!(d.open_in_of(2), OpenIn::OpenStreetMap, "a calendar left alone follows a later change");
+        assert_eq!(
+            d.open_in_of(2),
+            OpenIn::OpenStreetMap,
+            "a calendar left alone follows a later change"
+        );
     }
 
     fn google_place(from: NaiveDate) -> Place {
-        Place { text: "Café Lisboa, Rua 1".into(), geo: Some((38.7, -9.14)), google_id: Some("ChIJ1&2".into()), geo_from_google: Some(from) }
+        Place {
+            text: "Café Lisboa, Rua 1".into(),
+            geo: Some((38.7, -9.14)),
+            google_id: Some("ChIJ1&2".into()),
+            geo_from_google: Some(from),
+        }
     }
 
     #[test]
@@ -404,7 +587,11 @@ mod tests {
         assert!(!p.expire(d + chrono::Duration::days(29)));
         assert_eq!(p.geo, Some((38.7, -9.14)));
         assert!(p.expire(d + chrono::Duration::days(30)));
-        assert_eq!((p.geo, p.geo_from_google, p.google_id.as_deref()), (None, None, Some("ChIJ1&2")), "the id stays");
+        assert_eq!(
+            (p.geo, p.geo_from_google, p.google_id.as_deref()),
+            (None, None, Some("ChIJ1&2")),
+            "the id stays"
+        );
         assert!(!p.expire(d + chrono::Duration::days(90)));
         // a spot of one's own is shared and kept
         let mut own = Place::of("Home", Some((1.0, 2.0))).unwrap();
@@ -416,12 +603,27 @@ mod tests {
     fn a_server_sending_the_words_back_keeps_the_google_place() {
         let d = NaiveDate::from_ymd_opt(2026, 11, 1).unwrap();
         let ours = Some(google_place(d));
-        assert_eq!(from_server(ours.clone(), Place::named("Café Lisboa, Rua 1 ")), ours);
+        assert_eq!(
+            from_server(ours.clone(), Place::named("Café Lisboa, Rua 1 ")),
+            ours
+        );
         // changed on the server: theirs wins
-        assert_eq!(from_server(ours.clone(), Place::named("Elsewhere")), Place::named("Elsewhere"));
-        assert_eq!(from_server(ours.clone(), Place::of("Café Lisboa, Rua 1", Some((1.0, 2.0)))), Place::of("Café Lisboa, Rua 1", Some((1.0, 2.0))));
+        assert_eq!(
+            from_server(ours.clone(), Place::named("Elsewhere")),
+            Place::named("Elsewhere")
+        );
+        assert_eq!(
+            from_server(
+                ours.clone(),
+                Place::of("Café Lisboa, Rua 1", Some((1.0, 2.0)))
+            ),
+            Place::of("Café Lisboa, Rua 1", Some((1.0, 2.0)))
+        );
         assert_eq!(from_server(ours, None), None);
         // a place of one's own is the server's
-        assert_eq!(from_server(Place::of("Home", Some((1.0, 2.0))), Place::named("Home")), Place::named("Home"));
+        assert_eq!(
+            from_server(Place::of("Home", Some((1.0, 2.0))), Place::named("Home")),
+            Place::named("Home")
+        );
     }
 }

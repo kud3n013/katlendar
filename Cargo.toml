@@ -8,9 +8,9 @@ repository = "https://github.com/kud3n013/katlendar"
 homepage = "https://katlendar.date"
 
 [workspace]
-members = ["crates/katlendar-core"]
+members = ["crates/katlendar-core", "crates/katlendar-mcp", "crates/katlendar-cli"]
 # a plain `cargo test` or `cargo build` at the root covers the core too
-default-members = [".", "crates/katlendar-core"]
+default-members = [".", "crates/katlendar-core", "crates/katlendar-mcp", "crates/katlendar-cli"]
 
 [dependencies]
 katlendar-core = { path = "crates/katlendar-core" }

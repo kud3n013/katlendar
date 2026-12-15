@@ -75,7 +75,12 @@ pub struct Slide {
 
 impl Default for Slide {
     fn default() -> Self {
-        Self { began: f64::NEG_INFINITY, from: 0.0, fade: false, pages: vec![] }
+        Self {
+            began: f64::NEG_INFINITY,
+            from: 0.0,
+            fade: false,
+            pages: vec![],
+        }
     }
 }
 
@@ -118,7 +123,11 @@ impl Slide {
     /// in from the right). `last` is the page that was on screen, painted
     /// at rest; `width` is how wide the pages are.
     pub fn step(&mut self, now: f64, by: f32, last: Vec<ClippedShape>, width: f32) {
-        let here = if self.sliding(now) { self.offset(now) } else { 0.0 };
+        let here = if self.sliding(now) {
+            self.offset(now)
+        } else {
+            0.0
+        };
         if !self.sliding(now) {
             self.pages.clear();
         }
@@ -129,13 +138,24 @@ impl Slide {
         // pressed many times over, it catches up rather than run far behind
         let from = (here + by).clamp(-3.0 * width, 3.0 * width);
         // keep only the pages that will be in view on the way
-        self.pages.retain(|p| from.max(0.0) + p.1 > -width && from.min(0.0) + p.1 < width);
-        *self = Self { began: now, from, fade: false, pages: std::mem::take(&mut self.pages) };
+        self.pages
+            .retain(|p| from.max(0.0) + p.1 > -width && from.min(0.0) + p.1 < width);
+        *self = Self {
+            began: now,
+            from,
+            fade: false,
+            pages: std::mem::take(&mut self.pages),
+        };
     }
 
     /// Another view: no slide, it fades in.
     pub fn fade(&mut self, now: f64) {
-        *self = Self { began: now, from: 0.0, fade: true, pages: vec![] };
+        *self = Self {
+            began: now,
+            from: 0.0,
+            fade: true,
+            pages: vec![],
+        };
     }
 
     /// Once at rest, the pages slid aside are not needed.

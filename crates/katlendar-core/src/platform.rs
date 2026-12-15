@@ -7,13 +7,17 @@ use std::path::PathBuf;
 /// considered: `$XDG_DATA_HOME`, else ~/.local/share on Linux, %APPDATA% on
 /// Windows and ~/Library/Application Support on macOS.
 pub fn data_base() -> Option<PathBuf> {
-    std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| native_base(".local/share"))
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| native_base(".local/share"))
 }
 
 /// The same for settings: `$XDG_CONFIG_HOME`, else ~/.config on Linux; on
 /// Windows and macOS settings sit beside the data.
 pub fn config_base() -> Option<PathBuf> {
-    std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| native_base(".config"))
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| native_base(".config"))
 }
 
 #[cfg(windows)]

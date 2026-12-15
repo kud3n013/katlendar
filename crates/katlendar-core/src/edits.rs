@@ -15,11 +15,19 @@ pub struct Shadow {
 }
 
 fn writable_calendars(data: &Data) -> HashSet<u64> {
-    data.calendars.iter().filter(|c| c.is_synced_writable()).map(|c| c.id).collect()
+    data.calendars
+        .iter()
+        .filter(|c| c.is_synced_writable())
+        .map(|c| c.id)
+        .collect()
 }
 
 fn writable_lists(data: &Data) -> HashSet<u64> {
-    data.lists.iter().filter(|l| l.is_synced_writable()).map(|l| l.id).collect()
+    data.lists
+        .iter()
+        .filter(|l| l.is_synced_writable())
+        .map(|l| l.id)
+        .collect()
 }
 
 impl Shadow {
@@ -28,8 +36,18 @@ impl Shadow {
         let writable = writable_calendars(data);
         let lists = writable_lists(data);
         Shadow {
-            events: data.events.iter().filter(|e| writable.contains(&e.calendar)).map(|e| (e.id, e.clone())).collect(),
-            tasks: data.tasks.iter().filter(|t| lists.contains(&t.list)).map(|t| (t.id, t.clone())).collect(),
+            events: data
+                .events
+                .iter()
+                .filter(|e| writable.contains(&e.calendar))
+                .map(|e| (e.id, e.clone()))
+                .collect(),
+            tasks: data
+                .tasks
+                .iter()
+                .filter(|t| lists.contains(&t.list))
+                .map(|t| (t.id, t.clone()))
+                .collect(),
         }
     }
 
@@ -51,11 +69,18 @@ impl Shadow {
             if let Some(o) = old.filter(|o| o.calendar != e.calendar) {
                 // moved to another calendar: gone from the old one, new in this
                 if let Some(href) = &o.href {
-                    data.outbox.push(PendingDelete { calendar: o.calendar, href: href.clone(), etag: o.etag.clone() });
+                    data.outbox.push(PendingDelete {
+                        calendar: o.calendar,
+                        href: href.clone(),
+                        etag: o.etag.clone(),
+                    });
                     touched = true;
                 }
                 e.detach();
-            } else if old.is_none() && (e.remote || e.href.is_some()) && writable.contains(&e.calendar) {
+            } else if old.is_none()
+                && (e.remote || e.href.is_some())
+                && writable.contains(&e.calendar)
+            {
                 // a copy of a synced event, or one brought back by undo
                 e.detach();
             }
@@ -72,10 +97,18 @@ impl Shadow {
             if here.contains(id) {
                 continue;
             }
-            if let Some(href) = o.href.clone().filter(|h| !data.outbox.iter().any(|d| &d.href == h)) {
+            if let Some(href) = o
+                .href
+                .clone()
+                .filter(|h| !data.outbox.iter().any(|d| &d.href == h))
+            {
                 // a calendar that went away takes its events without a word to the server
                 if writable.contains(&o.calendar) {
-                    data.outbox.push(PendingDelete { calendar: o.calendar, href, etag: o.etag.clone() });
+                    data.outbox.push(PendingDelete {
+                        calendar: o.calendar,
+                        href,
+                        etag: o.etag.clone(),
+                    });
                     touched = true;
                 }
             }
@@ -100,7 +133,11 @@ impl Shadow {
                 // moved to another list: gone from the old one, new in this.
                 // A list that was removed here keeps its tasks on the server.
                 if let Some(href) = o.href.as_ref().filter(|_| lists.contains(&o.list)) {
-                    data.outbox.push(PendingDelete { calendar: o.list, href: href.clone(), etag: o.etag.clone() });
+                    data.outbox.push(PendingDelete {
+                        calendar: o.list,
+                        href: href.clone(),
+                        etag: o.etag.clone(),
+                    });
                     touched = true;
                 }
                 t.detach();
@@ -121,8 +158,16 @@ impl Shadow {
             if here.contains(id) || !lists.contains(&o.list) {
                 continue;
             }
-            if let Some(href) = o.href.clone().filter(|h| !data.outbox.iter().any(|d| &d.href == h)) {
-                data.outbox.push(PendingDelete { calendar: o.list, href, etag: o.etag.clone() });
+            if let Some(href) = o
+                .href
+                .clone()
+                .filter(|h| !data.outbox.iter().any(|d| &d.href == h))
+            {
+                data.outbox.push(PendingDelete {
+                    calendar: o.list,
+                    href,
+                    etag: o.etag.clone(),
+                });
                 touched = true;
             }
         }

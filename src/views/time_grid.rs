@@ -46,13 +46,20 @@ fn overlap_layout(boxes: &[(f32, f32)], inset: f32) -> Vec<(f32, f32, usize)> {
             let m = ranked.len();
             let step = 1.0 / (m + usize::from(m > 1)) as f32;
             for (k, &i) in ranked.iter().enumerate() {
-                out[i] = (k as f32 * step, if m > 1 { 2.0 * step } else { step }, k + 1);
+                out[i] = (
+                    k as f32 * step,
+                    if m > 1 { 2.0 * step } else { step },
+                    k + 1,
+                );
             }
             continue;
         }
         let mut cols: Vec<Vec<usize>> = vec![];
         for &i in &ranked {
-            let c = cols.iter().position(|col| col.iter().all(|&j| !hits(boxes[i], boxes[j]))).unwrap_or(cols.len());
+            let c = cols
+                .iter()
+                .position(|col| col.iter().all(|&j| !hits(boxes[i], boxes[j])))
+                .unwrap_or(cols.len());
             if c == cols.len() {
                 cols.push(vec![]);
             }
@@ -86,7 +93,8 @@ fn overlap_layout(boxes: &[(f32, f32)], inset: f32) -> Vec<(f32, f32, usize)> {
                 for &x in &cols[a] {
                     for &y in &cols[b] {
                         if hits(boxes[x], boxes[y]) {
-                            left[y] = left[y].max(left[x] + if covers(x, y) { step } else { small });
+                            left[y] =
+                                left[y].max(left[x] + if covers(x, y) { step } else { small });
                         }
                     }
                 }
@@ -118,7 +126,9 @@ impl App {
     fn session_kept_out(&self, id: u64) -> Option<String> {
         let e = self.data.event(id)?;
         let t = self.data.task(e.task_id?)?;
-        self.data.frame_keeping_out(t, e.start, e.end).map(|f| f.name.clone())
+        self.data
+            .frame_keeping_out(t, e.start, e.end)
+            .map(|f| f.name.clone())
     }
 
     /// Moves a task's deadline to `d`, undoably; the same day changes nothing.
@@ -149,7 +159,11 @@ impl App {
         self.data.order_deadlines(day, order);
         self.commit();
         if moved {
-            self.say(ctx, trf("Due date set to {}", &[&day.format("%b %-d")]), true);
+            self.say(
+                ctx,
+                trf("Due date set to {}", &[&day.format("%b %-d")]),
+                true,
+            );
         }
     }
 
@@ -182,15 +196,23 @@ impl App {
             ctx.animate_value_with_time(key.with("x"), r.left() - x0, 0.0);
             ctx.animate_value_with_time(key.with("y"), r.top() - top, 0.0);
             self.due_chips.flight = Some((tid, now + motion::LONG.secs() as f64));
-            self.due_chips.last.insert(tid, (r.translate(-origin), String::new(), false));
+            self.due_chips
+                .last
+                .insert(tid, (r.translate(-origin), String::new(), false));
         }
         let flying = self.due_chips.flight.filter(|f| now < f.1).map(|f| f.0);
-        let fly_layer = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, ids::due_fly()));
+        let fly_layer =
+            ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, ids::due_fly()));
         for (i, list) in due_by_day.iter().enumerate() {
             for (k, tid) in list.iter().enumerate() {
-                let Some(t) = self.data.task(*tid) else { continue };
+                let Some(t) = self.data.task(*tid) else {
+                    continue;
+                };
                 let y = rows_top + k as f32 * CHIP_PITCH;
-                let goal = Rect::from_min_max(pos2(x0 + i as f32 * col_w + 2.0, y), pos2(x0 + (i + 1) as f32 * col_w - 4.0, y + CHIP_H));
+                let goal = Rect::from_min_max(
+                    pos2(x0 + i as f32 * col_w + 2.0, y),
+                    pos2(x0 + (i + 1) as f32 * col_w - 4.0, y + CHIP_H),
+                );
                 let is_gap = gap == Some(*tid);
                 let fresh = !self.due_chips.last.contains_key(tid);
                 let secs = if snap || fresh {
@@ -205,23 +227,57 @@ impl App {
                 let ay = ctx.animate_value_with_time(key.with("y"), goal.top() - top, secs);
                 let r = Rect::from_min_size(pos2(x0 + ax, top + ay), goal.size());
                 // new in view: it fades in where it belongs
-                let born = *self.due_chips.born.entry(*tid).or_insert(if fresh && !snap { now } else { f64::NEG_INFINITY });
-                let alpha = motion::ease_in_out(((now - born) as f32 / motion::LONG.secs().max(0.001)).min(1.0));
+                let born = *self
+                    .due_chips
+                    .born
+                    .entry(*tid)
+                    .or_insert(if fresh && !snap {
+                        now
+                    } else {
+                        f64::NEG_INFINITY
+                    });
+                let alpha = motion::ease_in_out(
+                    ((now - born) as f32 / motion::LONG.secs().max(0.001)).min(1.0),
+                );
                 if alpha < 1.0 {
                     ctx.request_repaint();
                 }
-                let mut p = if flying == Some(*tid) { fly_layer.clone() } else { hp.clone() };
+                let mut p = if flying == Some(*tid) {
+                    fly_layer.clone()
+                } else {
+                    hp.clone()
+                };
                 p.multiply_opacity(alpha);
                 if is_gap {
                     let accent = self.pal.accent;
                     p.rect_filled(r, theme::radius::CHIP, mix(self.pal.bg, accent, 0.12));
-                    p.rect_stroke(r, theme::radius::CHIP, Stroke::new(1.5, accent), StrokeKind::Inside);
+                    p.rect_stroke(
+                        r,
+                        theme::radius::CHIP,
+                        Stroke::new(1.5, accent),
+                        StrokeKind::Inside,
+                    );
                     let c = p.with_clip_rect(r.shrink(2.0).intersect(p.clip_rect()));
-                    c.text(r.left_center() + vec2(5.0, 0.0), Align2::LEFT_CENTER, icons::FLAG, FontId::proportional(theme::size::SMALL), self.pal.muted);
-                    text_fit(&c, r.left_center() + vec2(22.0, 0.0), Align2::LEFT_CENTER, &t.title, theme::bold(theme::size::SMALL), self.pal.muted, r.right() - 4.0);
+                    c.text(
+                        r.left_center() + vec2(5.0, 0.0),
+                        Align2::LEFT_CENTER,
+                        icons::FLAG,
+                        FontId::proportional(theme::size::SMALL),
+                        self.pal.muted,
+                    );
+                    text_fit(
+                        &c,
+                        r.left_center() + vec2(22.0, 0.0),
+                        Align2::LEFT_CENTER,
+                        &t.title,
+                        theme::bold(theme::size::SMALL),
+                        self.pal.muted,
+                        r.right() - 4.0,
+                    );
                 } else {
                     let over = hresp.hover_pos().is_some_and(|q| r.contains(q));
-                    let glow = ctx.animate_bool_with_time(ids::due_glow(*tid), over, motion::HOVER.secs());
+                    let glow =
+                        ctx.animate_bool_with_time(ids::due_glow(*tid), over, motion::HOVER.secs());
                     self.paint_deadline(&p, r, &t.title, glow);
                     out.push((*tid, r));
                 }
@@ -231,16 +287,25 @@ impl App {
         // gone from view: it fades out where it was while the others close up
         if !snap {
             for (tid, (r, title, was_gap)) in &self.due_chips.last {
-                if !shown.contains_key(tid) && !was_gap && !title.is_empty() && self.drag_due != Some(*tid) && self.due_plan.as_ref().is_none_or(|p| p.task != *tid) {
+                if !shown.contains_key(tid)
+                    && !was_gap
+                    && !title.is_empty()
+                    && self.drag_due != Some(*tid)
+                    && self.due_plan.as_ref().is_none_or(|p| p.task != *tid)
+                {
                     self.due_chips.gone.push((*r, title.clone(), now));
                 }
             }
         }
         self.due_chips.born.retain(|tid, _| shown.contains_key(tid));
-        self.due_chips.gone.retain(|g| now - g.2 < motion::NORMAL.secs() as f64);
+        self.due_chips
+            .gone
+            .retain(|g| now - g.2 < motion::NORMAL.secs() as f64);
         for (r, title, since) in self.due_chips.gone.clone() {
             let mut p = hp.clone();
-            p.multiply_opacity(1.0 - ((now - since) as f32 / motion::NORMAL.secs().max(0.001)).min(1.0));
+            p.multiply_opacity(
+                1.0 - ((now - since) as f32 / motion::NORMAL.secs().max(0.001)).min(1.0),
+            );
             self.paint_deadline(&p, r.translate(origin), &title, 0.0);
             ctx.request_repaint();
         }
@@ -250,16 +315,44 @@ impl App {
 
     /// One deadline on the all-day rows: a flag and the task's title.
     fn paint_deadline(&self, p: &egui::Painter, r: Rect, title: &str, glow: f32) {
-        p.rect_filled(r, theme::radius::CHIP, mix(self.pal.bg, self.pal.text, 0.03 + 0.07 * glow));
-        p.rect_stroke(r, theme::radius::CHIP, Stroke::new(theme::stroke::HAIR, mix(self.pal.border, self.pal.text, 0.25)), StrokeKind::Inside);
+        p.rect_filled(
+            r,
+            theme::radius::CHIP,
+            mix(self.pal.bg, self.pal.text, 0.03 + 0.07 * glow),
+        );
+        p.rect_stroke(
+            r,
+            theme::radius::CHIP,
+            Stroke::new(
+                theme::stroke::HAIR,
+                mix(self.pal.border, self.pal.text, 0.25),
+            ),
+            StrokeKind::Inside,
+        );
         let c = p.with_clip_rect(r.shrink(2.0).intersect(p.clip_rect()));
-        c.text(r.left_center() + vec2(5.0, 0.0), Align2::LEFT_CENTER, icons::FLAG, FontId::proportional(theme::size::SMALL), self.pal.text);
-        text_fit(&c, r.left_center() + vec2(22.0, 0.0), Align2::LEFT_CENTER, title, theme::bold(theme::size::SMALL), self.pal.text, r.right() - 4.0);
+        c.text(
+            r.left_center() + vec2(5.0, 0.0),
+            Align2::LEFT_CENTER,
+            icons::FLAG,
+            FontId::proportional(theme::size::SMALL),
+            self.pal.text,
+        );
+        text_fit(
+            &c,
+            r.left_center() + vec2(22.0, 0.0),
+            Align2::LEFT_CENTER,
+            title,
+            theme::bold(theme::size::SMALL),
+            self.pal.text,
+            r.right() - 4.0,
+        );
     }
 
     pub fn ui_drag_ghost(&mut self, ctx: &egui::Context) {
         let Some(id) = self.drag_task else { return };
-        let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) else { return };
+        let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) else {
+            return;
+        };
         let Some(t) = self.data.task(id) else { return };
         // Some(true): the frame under it keeps this task out altogether
         let refused = ctx.data_mut(|d| d.remove_temp::<bool>(ids::drag_misfit()));
@@ -267,16 +360,36 @@ impl App {
         let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, ids::ghost()));
         let h = if misfit { 50.0 } else { 34.0 };
         let r = Rect::from_min_size(pos + vec2(10.0, 8.0), vec2(230.0, h));
-        fill_squircle(&p, r, theme::radius::BLOCK, mix(self.pal.side, self.pal.text, 0.12));
-        stroke_squircle(&p, r.shrink(0.5), theme::radius::BLOCK, Stroke::new(theme::stroke::HAIR, rgb(self.data.list_look(t.list).1)));
+        fill_squircle(
+            &p,
+            r,
+            theme::radius::BLOCK,
+            mix(self.pal.side, self.pal.text, 0.12),
+        );
+        stroke_squircle(
+            &p,
+            r.shrink(0.5),
+            theme::radius::BLOCK,
+            Stroke::new(theme::stroke::HAIR, rgb(self.data.list_look(t.list).1)),
+        );
         let clip = p.with_clip_rect(r.shrink(4.0));
         let title_y = if misfit { r.top() + 17.0 } else { r.center().y };
-        clip.text(pos2(r.left() + 10.0, title_y), Align2::LEFT_CENTER, &t.title, FontId::proportional(theme::size::LABEL), self.pal.text);
+        clip.text(
+            pos2(r.left() + 10.0, title_y),
+            Align2::LEFT_CENTER,
+            &t.title,
+            FontId::proportional(theme::size::LABEL),
+            self.pal.text,
+        );
         if misfit {
             clip.text(
                 pos2(r.left() + 10.0, r.bottom() - 14.0),
                 Align2::LEFT_CENTER,
-                if refused == Some(true) { tr("This frame keeps other tasks out") } else { tr("Not in this frame's filter") },
+                if refused == Some(true) {
+                    tr("This frame keeps other tasks out")
+                } else {
+                    tr("Not in this frame's filter")
+                },
                 FontId::proportional(theme::size::CAPTION),
                 self.pal.muted,
             );
@@ -297,8 +410,13 @@ impl App {
 
         // all-day rows: one row per event across the days it covers
         let range = (days[0], *days.last().unwrap());
-        let mut allday: Vec<Event> =
-            self.data.events.iter().filter(|e| e.all_day && self.data.event_visible(e)).cloned().collect();
+        let mut allday: Vec<Event> = self
+            .data
+            .events
+            .iter()
+            .filter(|e| e.all_day && self.data.event_visible(e))
+            .cloned()
+            .collect();
         let mut draft_id = None;
         if let Some(ed) = &self.editor {
             if ed.is_new && ed.ev.all_day {
@@ -313,7 +431,10 @@ impl App {
         let mut placed: Vec<(Event, usize)> = vec![];
         for e in allday {
             let end = end_of(&e);
-            let row = row_end.iter().position(|re| *re <= e.start.date()).unwrap_or(row_end.len());
+            let row = row_end
+                .iter()
+                .position(|re| *re <= e.start.date())
+                .unwrap_or(row_end.len());
             if row == row_end.len() {
                 row_end.push(end);
             } else {
@@ -335,8 +456,20 @@ impl App {
         let ev_rows = if cap { MAX_ROWS } else { row_end.len() };
         let rows_top = top + 47.0 + ev_rows as f32 * CHIP_PITCH;
         let on = self.data.prefs.due_on_calendar;
-        let mut due_by_day: Vec<Vec<u64>> = days.iter().map(|d| if on { self.data.deadlines_on(*d) } else { vec![] }).collect();
-        let lifted = self.drag_task.filter(|t| self.drag_due == Some(*t)).or(self.due_plan.as_ref().map(|p| p.task));
+        let mut due_by_day: Vec<Vec<u64>> = days
+            .iter()
+            .map(|d| {
+                if on {
+                    self.data.deadlines_on(*d)
+                } else {
+                    vec![]
+                }
+            })
+            .collect();
+        let lifted = self
+            .drag_task
+            .filter(|t| self.drag_due == Some(*t))
+            .or(self.due_plan.as_ref().map(|p| p.task));
         if let Some(tid) = lifted {
             due_by_day.iter_mut().for_each(|v| v.retain(|x| *x != tid));
         }
@@ -344,10 +477,13 @@ impl App {
         if let Some(tid) = self.drag_task.filter(|_| on) {
             let head = self.due_chips.head.unwrap_or(Rect::NOTHING);
             let pos = ctx.input(|i| i.pointer.latest_pos());
-            if let Some(q) = pos.filter(|q| !self.over_flyer(*q) && head.contains(*q) && q.x >= x0 && q.y > top + 44.0) {
+            if let Some(q) = pos.filter(|q| {
+                !self.over_flyer(*q) && head.contains(*q) && q.x >= x0 && q.y > top + 44.0
+            }) {
                 let di = (((q.x - x0) / col_w) as usize).min(n - 1);
                 due_by_day.iter_mut().for_each(|v| v.retain(|x| *x != tid));
-                let k = (((q.y - rows_top) / CHIP_PITCH).floor().max(0.0) as usize).min(due_by_day[di].len());
+                let k = (((q.y - rows_top) / CHIP_PITCH).floor().max(0.0) as usize)
+                    .min(due_by_day[di].len());
                 due_by_day[di].insert(k, tid);
                 slot = Some((di, tid));
             }
@@ -360,11 +496,18 @@ impl App {
         self.due_chips.geom = Some(geom);
         let settle = if snap { 0.0 } else { motion::NORMAL.secs() };
         // the rows grow and shrink smoothly as deadlines come and go
-        let head_h = ctx.animate_value_with_time(ids::due_head(), 44.0 + rows * CHIP_PITCH + 6.0, settle);
+        let head_h =
+            ctx.animate_value_with_time(ids::due_head(), 44.0 + rows * CHIP_PITCH + 6.0, settle);
         let (hrect, hresp) = ui.allocate_exact_size(vec2(full_w, head_h), Sense::click_and_drag());
         self.due_chips.head = Some(hrect);
         let hp = ui.painter_at(hrect);
-        hp.text(pos2(x0 - 8.0, hrect.top() + 50.0), Align2::RIGHT_TOP, "all-day", FontId::proportional(theme::size::CAPTION), self.pal.muted);
+        hp.text(
+            pos2(x0 - 8.0, hrect.top() + 50.0),
+            Align2::RIGHT_TOP,
+            "all-day",
+            FontId::proportional(theme::size::CAPTION),
+            self.pal.muted,
+        );
         hp.text(
             pos2(x0 - 8.0, hrect.top() + 22.0),
             Align2::RIGHT_CENTER,
@@ -375,30 +518,55 @@ impl App {
         for (i, d) in days.iter().enumerate() {
             let cx = x0 + i as f32 * col_w;
             // "Wed 11" centred over its day; today's number is in the today marker
-            let name = if col_w < 70.0 { d.format("%a").to_string()[..1].to_string() } else { d.format("%a").to_string() };
+            let name = if col_w < 70.0 {
+                d.format("%a").to_string()[..1].to_string()
+            } else {
+                d.format("%a").to_string()
+            };
             let num = d.day().to_string();
             let is_today = *d == today;
             let font = FontId::proportional(theme::size::UI);
-            let gn = hp.layout_no_wrap(name, font.clone(), if is_today { self.pal.text } else { self.pal.muted });
+            let gn = hp.layout_no_wrap(
+                name,
+                font.clone(),
+                if is_today {
+                    self.pal.text
+                } else {
+                    self.pal.muted
+                },
+            );
             let gd = hp.layout_no_wrap(num.clone(), font.clone(), self.pal.muted);
             let disc = if is_today { TODAY_DISC } else { gd.size().x };
             let total = gn.size().x + theme::space::SNUG + disc;
             let left = cx + (col_w - total) / 2.0;
             let cy = hrect.top() + 22.0;
-            hp.galley(pos2(left, cy - gn.size().y / 2.0), gn.clone(), self.pal.muted);
+            hp.galley(
+                pos2(left, cy - gn.size().y / 2.0),
+                gn.clone(),
+                self.pal.muted,
+            );
             let dc = pos2(left + gn.size().x + theme::space::SNUG + disc / 2.0, cy);
             if is_today {
                 today_marker(&hp, dc, num, font, TODAY_DISC);
             } else {
                 hp.galley(dc - gd.size() / 2.0, gd, self.pal.muted);
             }
-            hp.line_segment([pos2(cx, hrect.top() + 44.0), pos2(cx, hrect.bottom())], Stroke::new(theme::stroke::HAIR, self.pal.border_minor));
+            hp.line_segment(
+                [pos2(cx, hrect.top() + 44.0), pos2(cx, hrect.bottom())],
+                Stroke::new(theme::stroke::HAIR, self.pal.border_minor),
+            );
         }
         hp.line_segment(
-            [pos2(hrect.left(), hrect.top() + 44.0), pos2(hrect.right(), hrect.top() + 44.0)],
+            [
+                pos2(hrect.left(), hrect.top() + 44.0),
+                pos2(hrect.right(), hrect.top() + 44.0),
+            ],
             Stroke::new(theme::stroke::HAIR, self.pal.border_minor),
         );
-        hp.line_segment([hrect.left_bottom(), hrect.right_bottom()], Stroke::new(theme::stroke::HAIR, self.pal.border));
+        hp.line_segment(
+            [hrect.left_bottom(), hrect.right_bottom()],
+            Stroke::new(theme::stroke::HAIR, self.pal.border),
+        );
         let mut chips: Vec<(u64, Rect)> = vec![];
         for (e, row) in &placed {
             if cap && *row >= MAX_ROWS - 1 {
@@ -407,17 +575,39 @@ impl App {
             let end = end_of(e);
             let first = days.iter().position(|d| *d >= e.start.date() && *d < end);
             let last = days.iter().rposition(|d| *d >= e.start.date() && *d < end);
-            let (Some(a), Some(b)) = (first, last) else { continue };
+            let (Some(a), Some(b)) = (first, last) else {
+                continue;
+            };
             let y = hrect.top() + 47.0 + *row as f32 * CHIP_PITCH;
-            let r = Rect::from_min_max(pos2(x0 + a as f32 * col_w + 2.0, y), pos2(x0 + (b + 1) as f32 * col_w - 4.0, y + CHIP_H));
+            let r = Rect::from_min_max(
+                pos2(x0 + a as f32 * col_w + 2.0, y),
+                pos2(x0 + (b + 1) as f32 * col_w - 4.0, y + CHIP_H),
+            );
             let g = fade_to(ui.ctx(), ("chip", e.id), e.skipped);
             let color = mix(rgb(self.data.event_color(e)), self.pal.muted, g);
             let is_draft = draft_id == Some(e.id);
-            hp.rect_filled(r, theme::radius::CHIP, chip_fill(&self.pal, color, if is_draft { 0.25 } else { 0.55 - 0.3 * g }));
+            hp.rect_filled(
+                r,
+                theme::radius::CHIP,
+                chip_fill(
+                    &self.pal,
+                    color,
+                    if is_draft { 0.25 } else { 0.55 - 0.3 * g },
+                ),
+            );
             if self.selected == Some(e.id) {
-                hp.rect_stroke(r, theme::radius::CHIP, Stroke::new(1.5, self.pal.text), StrokeKind::Inside);
+                hp.rect_stroke(
+                    r,
+                    theme::radius::CHIP,
+                    Stroke::new(1.5, self.pal.text),
+                    StrokeKind::Inside,
+                );
             }
-            let title = if e.title.is_empty() { tr("New event") } else { &e.title };
+            let title = if e.title.is_empty() {
+                tr("New event")
+            } else {
+                &e.title
+            };
             text_fit(
                 &hp.with_clip_rect(r.shrink(2.0)),
                 r.left_center() + vec2(6.0, 0.0),
@@ -435,14 +625,30 @@ impl App {
         let mut more: Vec<(NaiveDate, Rect)> = vec![];
         if cap {
             for (i, d) in days.iter().enumerate() {
-                let hidden = placed.iter().filter(|(e, row)| *row >= MAX_ROWS - 1 && e.start.date() <= *d && end_of(e) > *d).count();
+                let hidden = placed
+                    .iter()
+                    .filter(|(e, row)| {
+                        *row >= MAX_ROWS - 1 && e.start.date() <= *d && end_of(e) > *d
+                    })
+                    .count();
                 if hidden == 0 {
                     continue;
                 }
                 let y = hrect.top() + 47.0 + (MAX_ROWS - 1) as f32 * CHIP_PITCH;
-                let r = Rect::from_min_max(pos2(x0 + i as f32 * col_w + 2.0, y), pos2(x0 + (i + 1) as f32 * col_w - 4.0, y + CHIP_H));
+                let r = Rect::from_min_max(
+                    pos2(x0 + i as f32 * col_w + 2.0, y),
+                    pos2(x0 + (i + 1) as f32 * col_w - 4.0, y + CHIP_H),
+                );
                 let over = hresp.hover_pos().is_some_and(|q| r.contains(q));
-                hp.rect_filled(r, theme::radius::CHIP, if over { self.pal.fill_hover } else { self.pal.fill });
+                hp.rect_filled(
+                    r,
+                    theme::radius::CHIP,
+                    if over {
+                        self.pal.fill_hover
+                    } else {
+                        self.pal.fill
+                    },
+                );
                 text_fit(
                     &hp.with_clip_rect(r.shrink(2.0)),
                     r.left_center() + vec2(6.0, 0.0),
@@ -455,18 +661,32 @@ impl App {
                 more.push((*d, r));
             }
         }
-        let due_chips = self.paint_deadlines(&ctx, &hp, &hresp, &due_by_day, slot.map(|s| s.1), (x0, top, rows_top, col_w), snap, now_s);
+        let due_chips = self.paint_deadlines(
+            &ctx,
+            &hp,
+            &hresp,
+            &due_by_day,
+            slot.map(|s| s.1),
+            (x0, top, rows_top, col_w),
+            snap,
+            now_s,
+        );
         // a deadline is dragged like a task from the list: onto the all-day
         // rows it moves to that day and place, into the hours it plans a
         // session once that is confirmed
         if hresp.drag_started() {
             let from = ctx.input(|i| i.pointer.press_origin());
-            if let Some((tid, _)) = from.and_then(|q| due_chips.iter().find(|(_, r)| r.contains(q))) {
+            if let Some((tid, _)) = from.and_then(|q| due_chips.iter().find(|(_, r)| r.contains(q)))
+            {
                 self.drag_task = Some(*tid);
                 self.drag_due = Some(*tid);
             }
         }
-        if self.drag_task.is_none() && hresp.hover_pos().is_some_and(|q| due_chips.iter().any(|(_, r)| r.contains(q))) {
+        if self.drag_task.is_none()
+            && hresp
+                .hover_pos()
+                .is_some_and(|q| due_chips.iter().any(|(_, r)| r.contains(q)))
+        {
             ctx.set_cursor_icon(egui::CursorIcon::Grab);
         }
         if let (Some((di, tid)), true) = (slot, ctx.input(|i| i.pointer.any_released())) {
@@ -475,10 +695,20 @@ impl App {
             self.drag_due = None;
         } else if let (Some(tid), false) = (self.drag_task, on) {
             // with deadlines kept off the calendar, a day column still takes one
-            if let Some(q) = ctx.input(|i| i.pointer.latest_pos()).filter(|q| !self.over_flyer(*q) && hrect.contains(*q) && q.x >= x0 && q.y > hrect.top() + 44.0) {
+            if let Some(q) = ctx.input(|i| i.pointer.latest_pos()).filter(|q| {
+                !self.over_flyer(*q) && hrect.contains(*q) && q.x >= x0 && q.y > hrect.top() + 44.0
+            }) {
                 let di = (((q.x - x0) / col_w) as usize).min(n - 1);
-                let col = Rect::from_min_max(pos2(x0 + di as f32 * col_w, hrect.top() + 44.0), pos2(x0 + (di + 1) as f32 * col_w, hrect.bottom()));
-                hp.rect_stroke(col.shrink(1.0), 4.0, Stroke::new(theme::stroke::FOCUS, self.pal.accent), StrokeKind::Inside);
+                let col = Rect::from_min_max(
+                    pos2(x0 + di as f32 * col_w, hrect.top() + 44.0),
+                    pos2(x0 + (di + 1) as f32 * col_w, hrect.bottom()),
+                );
+                hp.rect_stroke(
+                    col.shrink(1.0),
+                    4.0,
+                    Stroke::new(theme::stroke::FOCUS, self.pal.accent),
+                    StrokeKind::Inside,
+                );
                 if ctx.input(|i| i.pointer.any_released()) {
                     self.set_due(&ctx, tid, days[di]);
                     self.drag_task = None;
@@ -510,7 +740,9 @@ impl App {
         // all-day blocks get the same right-click menu as timed ones
         if hresp.secondary_clicked() {
             let pos = hresp.interact_pointer_pos();
-            self.ctx_target = pos.and_then(|q| chips.iter().find(|(_, r)| r.contains(q))).map(|(id, _)| *id);
+            self.ctx_target = pos
+                .and_then(|q| chips.iter().find(|(_, r)| r.contains(q)))
+                .map(|(id, _)| *id);
             if self.ctx_target.is_some() {
                 self.selected = self.ctx_target;
             }
@@ -519,7 +751,13 @@ impl App {
             block_context_menu(&hresp, |ui| self.block_menu(ui, id));
         }
 
-        let mut sa = egui::ScrollArea::vertical().id_salt("grid").auto_shrink([false, false]).scroll_source(egui::scroll_area::ScrollSource { drag: egui::scroll_area::DragScroll::Never, ..Default::default() });
+        let mut sa = egui::ScrollArea::vertical()
+            .id_salt("grid")
+            .auto_shrink([false, false])
+            .scroll_source(egui::scroll_area::ScrollSource {
+                drag: egui::scroll_area::DragScroll::Never,
+                ..Default::default()
+            });
         if let Some(o) = self.scroll_to.take() {
             sa = sa.vertical_scroll_offset(o);
         }
@@ -532,8 +770,11 @@ impl App {
                 // the mouse stays under the mouse
                 let now_h = self.data.prefs.hour_height();
                 let (from, at) = self.zoom_goal.map_or((now_h, now_h), |g| (g.0, g.2));
-                let my = ctx.pointer_latest_pos().map_or(0.0, |p| (p.y - self.grid_scroll.1).max(0.0));
-                self.zoom_goal = Some(((from * zoom).clamp(HOUR_H_MIN, HOUR_H_MAX).round(), my, at));
+                let my = ctx
+                    .pointer_latest_pos()
+                    .map_or(0.0, |p| (p.y - self.grid_scroll.1).max(0.0));
+                self.zoom_goal =
+                    Some(((from * zoom).clamp(HOUR_H_MIN, HOUR_H_MAX).round(), my, at));
             }
             self.side_scroll += side;
             if self.side_scroll.abs() > 60.0 {
@@ -552,7 +793,11 @@ impl App {
             // step cannot be seen
             let was = self.data.prefs.hour_height();
             let dt = ctx.input(|i| i.stable_dt).min(0.05);
-            let mut h = if motion::on() { at + (goal - at) * (1.0 - (-dt * motion::ZOOM_RATE).exp()) } else { goal };
+            let mut h = if motion::on() {
+                at + (goal - at) * (1.0 - (-dt * motion::ZOOM_RATE).exp())
+            } else {
+                goal
+            };
             if (goal - h).abs() < 0.02 {
                 h = goal;
                 self.zoom_goal = None;
@@ -563,7 +808,9 @@ impl App {
             self.data.prefs.hour_height_px = Some(h);
             let shown = self.data.prefs.hour_height();
             if shown != was {
-                sa = sa.vertical_scroll_offset(((self.grid_scroll.0 + my) * shown / was - my).max(0.0));
+                sa = sa.vertical_scroll_offset(
+                    ((self.grid_scroll.0 + my) * shown / was - my).max(0.0),
+                );
             }
         }
         let out = sa.show(ui, |ui| {
@@ -581,7 +828,8 @@ impl App {
         let gs = p.grid_start_h * 60;
         let ge = (p.grid_end_h * 60).max(gs + 60);
         let total_h = (ge - gs) as f32 / 60.0 * hh;
-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), total_h), Sense::click_and_drag());
+        let (rect, resp) =
+            ui.allocate_exact_size(vec2(ui.available_width(), total_h), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
         let x0 = rect.left() + GUTTER_W;
         let top = rect.top();
@@ -589,7 +837,10 @@ impl App {
         let today = now.date();
 
         for (i, d) in days.iter().enumerate() {
-            let c = Rect::from_min_max(pos2(x0 + i as f32 * col_w, top), pos2(x0 + (i + 1) as f32 * col_w, rect.bottom()));
+            let c = Rect::from_min_max(
+                pos2(x0 + i as f32 * col_w, top),
+                pos2(x0 + (i + 1) as f32 * col_w, rect.bottom()),
+            );
             if *d == today {
                 painter.rect_filled(c, 0.0, self.pal.today);
             } else if d.weekday().num_days_from_monday() >= 5 {
@@ -605,21 +856,36 @@ impl App {
         while m <= ge {
             let y = y_of(m);
             if m % 60 == 0 {
-                painter.line_segment([pos2(x0, y), pos2(rect.right(), y)], Stroke::new(theme::stroke::HAIR, self.pal.border));
+                painter.line_segment(
+                    [pos2(x0, y), pos2(rect.right(), y)],
+                    Stroke::new(theme::stroke::HAIR, self.pal.border),
+                );
                 let room = (y - view.top()).min(view.bottom() - y) - label_h / 2.0;
                 if m > gs && m < ge && room > 0.0 {
                     let t = chrono::NaiveTime::from_hms_opt((m / 60) as u32 % 24, 0, 0).unwrap();
                     let c = self.pal.muted.gamma_multiply((room / label_h).min(1.0));
-                    painter.text(pos2(x0 - 8.0, y), Align2::RIGHT_CENTER, p.fmt_hour(t), FontId::proportional(theme::size::CAPTION), c);
+                    painter.text(
+                        pos2(x0 - 8.0, y),
+                        Align2::RIGHT_CENTER,
+                        p.fmt_hour(t),
+                        FontId::proportional(theme::size::CAPTION),
+                        c,
+                    );
                 }
             } else if slot_px >= 12.0 {
-                painter.line_segment([pos2(x0, y), pos2(rect.right(), y)], Stroke::new(theme::stroke::HAIR, self.pal.border_minor));
+                painter.line_segment(
+                    [pos2(x0, y), pos2(rect.right(), y)],
+                    Stroke::new(theme::stroke::HAIR, self.pal.border_minor),
+                );
             }
             m += p.slot_min;
         }
         for i in 0..=n {
             let x = x0 + i as f32 * col_w;
-            painter.line_segment([pos2(x, top), pos2(x, rect.bottom())], Stroke::new(theme::stroke::HAIR, self.pal.border));
+            painter.line_segment(
+                [pos2(x, top), pos2(x, rect.bottom())],
+                Stroke::new(theme::stroke::HAIR, self.pal.border),
+            );
         }
 
         // frames: tinted bands under the events; painting only, so clicks
@@ -628,13 +894,29 @@ impl App {
         for (di, day) in days.iter().enumerate() {
             // the frame in the editor is shown as it is being set up
             let edited = self.frame_editor.as_ref().map(|ed| &ed.frame);
-            let mut shown: Vec<&Frame> = self.data.frames_on(*day).iter().filter_map(|o| self.data.frame(o.frame)).filter(|f| edited.is_none_or(|e| e.id != f.id)).collect();
+            let mut shown: Vec<&Frame> = self
+                .data
+                .frames_on(*day)
+                .iter()
+                .filter_map(|o| self.data.frame(o.frame))
+                .filter(|f| edited.is_none_or(|e| e.id != f.id))
+                .collect();
             if let Some(f) = edited {
                 if f.end_min > f.start_min && Data::frame_occurs_on(f, *day) {
                     shown.push(f);
                 }
             }
-            let shown: Vec<(&Frame, bool)> = shown.into_iter().map(|f| (f, false)).chain(self.data.frames_skipped_on(*day).into_iter().filter(|f| edited.is_none_or(|e| e.id != f.id)).map(|f| (f, true))).collect();
+            let shown: Vec<(&Frame, bool)> = shown
+                .into_iter()
+                .map(|f| (f, false))
+                .chain(
+                    self.data
+                        .frames_skipped_on(*day)
+                        .into_iter()
+                        .filter(|f| edited.is_none_or(|e| e.id != f.id))
+                        .map(|f| (f, true)),
+                )
+                .collect();
             for (f, skipped) in shown {
                 let s = (f.start_min.max(gs)).min(ge);
                 let e = (f.end_min.min(ge)).max(gs);
@@ -642,54 +924,119 @@ impl App {
                     continue;
                 }
                 let col_l = x0 + di as f32 * col_w;
-                let r = Rect::from_min_max(pos2(col_l + 2.0, y_of(s)), pos2(col_l + col_w - 2.0, y_of(e)));
+                let r = Rect::from_min_max(
+                    pos2(col_l + 2.0, y_of(s)),
+                    pos2(col_l + col_w - 2.0, y_of(e)),
+                );
                 // a skipped day stays in view, greyed out
                 let g = fade_to(ui.ctx(), ("frame", f.id, *day), skipped);
-                let color = mix(rgb(self.data.frame_color(f)), mix(self.pal.muted, self.pal.bg, 0.45), g);
+                let color = mix(
+                    rgb(self.data.frame_color(f)),
+                    mix(self.pal.muted, self.pal.bg, 0.45),
+                    g,
+                );
                 // see-through, so the grid lines stay visible: lightened on a
                 // dark theme, a plain tint on a light one
-                let wash = if self.pal.dark { mix(color, Color32::WHITE, 0.25).gamma_multiply(0.14) } else { color.gamma_multiply(0.09) };
+                let wash = if self.pal.dark {
+                    mix(color, Color32::WHITE, 0.25).gamma_multiply(0.14)
+                } else {
+                    color.gamma_multiply(0.09)
+                };
                 fill_squircle(&painter, r, theme::radius::BLOCK, wash);
                 // a line of its colour along the top only: a line at the
                 // bottom too would read as the now line or a block's edge
                 if r.height() > 8.0 {
                     let y = r.top() + 1.0;
-                    painter.rect_filled(Rect::from_min_max(pos2(r.left() + 4.0, y), pos2(r.right() - 4.0, y + 2.0)), 1.0, color);
+                    painter.rect_filled(
+                        Rect::from_min_max(pos2(r.left() + 4.0, y), pos2(r.right() - 4.0, y + 2.0)),
+                        1.0,
+                        color,
+                    );
                 }
-                let label = painter.with_clip_rect(r.intersect(painter.clip_rect())).text(
-                    r.left_top() + vec2(6.0, 5.0),
-                    Align2::LEFT_TOP,
-                    if skipped { format!("{} (skipped)", f.name) } else { f.name.clone() },
-                    FontId::proportional(theme::size::CAPTION),
-                    mix(self.pal.muted, mix(self.pal.muted, self.pal.bg, 0.3), g),
-                );
-                frame_boxes.push(FrameBox { id: f.id, day: *day, rect: r, label, color, skipped });
+                let label = painter
+                    .with_clip_rect(r.intersect(painter.clip_rect()))
+                    .text(
+                        r.left_top() + vec2(6.0, 5.0),
+                        Align2::LEFT_TOP,
+                        if skipped {
+                            format!("{} (skipped)", f.name)
+                        } else {
+                            f.name.clone()
+                        },
+                        FontId::proportional(theme::size::CAPTION),
+                        mix(self.pal.muted, mix(self.pal.muted, self.pal.bg, 0.3), g),
+                    );
+                frame_boxes.push(FrameBox {
+                    id: f.id,
+                    day: *day,
+                    rect: r,
+                    label,
+                    color,
+                    skipped,
+                });
             }
             // buffers: the same kind of band, in the colour of their event,
             // with its line on the side away from the event
             let midnight = day.and_hms_opt(0, 0, 0).unwrap();
             for o in self.data.buffers_on(*day) {
-                let Some(ev) = self.data.event(o.event) else { continue };
+                let Some(ev) = self.data.event(o.event) else {
+                    continue;
+                };
                 let s = ((o.start.max(midnight) - midnight).num_minutes().max(gs)).min(ge);
-                let e = ((o.end.min(midnight + Duration::days(1)) - midnight).num_minutes().min(ge)).max(gs);
+                let e = ((o.end.min(midnight + Duration::days(1)) - midnight)
+                    .num_minutes()
+                    .min(ge))
+                .max(gs);
                 if e <= s {
                     continue;
                 }
                 let col_l = x0 + di as f32 * col_w;
-                let r = Rect::from_min_max(pos2(col_l + 2.0, y_of(s)), pos2(col_l + col_w - 2.0, y_of(e)));
+                let r = Rect::from_min_max(
+                    pos2(col_l + 2.0, y_of(s)),
+                    pos2(col_l + col_w - 2.0, y_of(e)),
+                );
                 let color = rgb(self.data.event_color(ev));
-                let wash = if self.pal.dark { mix(color, Color32::WHITE, 0.25).gamma_multiply(0.12) } else { color.gamma_multiply(0.08) };
+                let wash = if self.pal.dark {
+                    mix(color, Color32::WHITE, 0.25).gamma_multiply(0.12)
+                } else {
+                    color.gamma_multiply(0.08)
+                };
                 fill_squircle(&painter, r, theme::radius::BLOCK, wash);
                 if r.height() > 4.0 {
-                    let y = if o.before { r.top() + 1.0 } else { r.bottom() - 3.0 };
-                    painter.rect_filled(Rect::from_min_max(pos2(r.left() + 4.0, y), pos2(r.right() - 4.0, y + 2.0)), 1.0, color.gamma_multiply(0.7));
+                    let y = if o.before {
+                        r.top() + 1.0
+                    } else {
+                        r.bottom() - 3.0
+                    };
+                    painter.rect_filled(
+                        Rect::from_min_max(pos2(r.left() + 4.0, y), pos2(r.right() - 4.0, y + 2.0)),
+                        1.0,
+                        color.gamma_multiply(0.7),
+                    );
                 }
-                let at = if o.before { r.left_top() + vec2(6.0, 5.0) } else { r.left_top() + vec2(6.0, 2.0) };
+                let at = if o.before {
+                    r.left_top() + vec2(6.0, 5.0)
+                } else {
+                    r.left_top() + vec2(6.0, 2.0)
+                };
                 // a frame's name already there keeps its place
-                let crowded = frame_boxes.iter().any(|b| b.day == *day && b.label.expand(2.0).intersects(Rect::from_min_size(at, vec2(r.width() - 12.0, 14.0))));
+                let crowded = frame_boxes.iter().any(|b| {
+                    b.day == *day
+                        && b.label
+                            .expand(2.0)
+                            .intersects(Rect::from_min_size(at, vec2(r.width() - 12.0, 14.0)))
+                });
                 if r.height() >= 18.0 && !crowded {
                     let mins = (o.end - o.start).num_minutes();
-                    painter.with_clip_rect(r.intersect(painter.clip_rect())).text(at, Align2::LEFT_TOP, trf("Buffer {} min", &[&mins]), FontId::proportional(theme::size::CAPTION), self.pal.muted);
+                    painter
+                        .with_clip_rect(r.intersect(painter.clip_rect()))
+                        .text(
+                            at,
+                            Align2::LEFT_TOP,
+                            trf("Buffer {} min", &[&mins]),
+                            FontId::proportional(theme::size::CAPTION),
+                            self.pal.muted,
+                        );
                 }
             }
         }
@@ -699,13 +1046,19 @@ impl App {
         // other days count too: the page slide carries the blocks then, so
         // they must not also glide on their own to where they now belong
         let shape = (hh, col_w, days[0], n);
-        let regrid = ctx.data(|d| d.get_temp::<(f32, f32, NaiveDate, usize)>(grid_id)) != Some(shape);
+        let regrid =
+            ctx.data(|d| d.get_temp::<(f32, f32, NaiveDate, usize)>(grid_id)) != Some(shape);
         ctx.data_mut(|d| d.insert_temp(grid_id, shape));
         let mut items: Vec<Item> = vec![];
         for (di, day) in days.iter().enumerate() {
             let d0 = midnight(*day);
             let d1 = d0 + Duration::days(1);
-            let mut evs: Vec<(Event, bool)> = self.data.timed_on(*day).into_iter().map(|e| (e.clone(), false)).collect();
+            let mut evs: Vec<(Event, bool)> = self
+                .data
+                .timed_on(*day)
+                .into_iter()
+                .map(|e| (e.clone(), false))
+                .collect();
             if let Some(ed) = &self.editor {
                 if ed.is_new && !ed.ev.all_day && ed.ev.start < d1 && ed.ev.end > d0 {
                     evs.push((ed.ev.clone(), true));
@@ -746,7 +1099,10 @@ impl App {
             let live: Vec<usize> = (0..evs.len()).filter(|&k| !evs[k].0.skipped).collect();
             let live_boxes: Vec<(f32, f32)> = live.iter().map(|&k| boxes[k]).collect();
             let mut lay = vec![(0.0f32, 1.0f32, 0usize); evs.len()];
-            for (k, l) in live.iter().zip(overlap_layout(&live_boxes, OVERLAP_INSET / col_w)) {
+            for (k, l) in live
+                .iter()
+                .zip(overlap_layout(&live_boxes, OVERLAP_INSET / col_w))
+            {
                 lay[*k] = l;
             }
             let mut day_items: Vec<(usize, Item)> = vec![];
@@ -754,17 +1110,36 @@ impl App {
                 let (top_y, bottom_y) = boxes[k];
                 let (left, width, layer) = lay[k];
                 let x = x0 + di as f32 * col_w + left * cw;
-                let mut task = e.task_id.and_then(|t| self.data.task(t)).map(|t| (t.id, t.done));
+                let mut task = e
+                    .task_id
+                    .and_then(|t| self.data.task(t))
+                    .map(|t| (t.id, t.done));
                 // a block still being drawn or named looks like what it will be
                 let editing = self.editor.as_ref().is_some_and(|ed| ed.ev.id == e.id);
-                if *draft && !editing && self.create.as_ref().is_none_or(|c| c.kind == CreateKind::Task) {
+                if *draft
+                    && !editing
+                    && self
+                        .create
+                        .as_ref()
+                        .is_none_or(|c| c.kind == CreateKind::Task)
+                {
                     task = Some((0, false));
                 }
                 // a new task's block takes the colour of the list it goes in
-                let new_task = self.editor.as_ref().filter(|ed| *draft && ed.ev.id == e.id).and_then(|ed| ed.task.as_ref());
+                let new_task = self
+                    .editor
+                    .as_ref()
+                    .filter(|ed| *draft && ed.ev.id == e.id)
+                    .and_then(|ed| ed.task.as_ref());
                 let paint = match (new_task, *draft && task.is_some()) {
                     (Some(t), _) => self.data.block_paint(e.color, Some(&t.task), e.calendar),
-                    (None, true) => BlockPaint::Solid(e.color.unwrap_or_else(|| self.data.color_of_list(self.create.as_ref().map_or_else(|| self.data.default_list(), |c| c.task.list)))),
+                    (None, true) => BlockPaint::Solid(e.color.unwrap_or_else(|| {
+                        self.data.color_of_list(
+                            self.create
+                                .as_ref()
+                                .map_or_else(|| self.data.default_list(), |c| c.task.list),
+                        )
+                    })),
                     (None, false) => self.data.event_paint(e),
                 };
                 // the first source's colour, for the side bar and the edge
@@ -777,13 +1152,21 @@ impl App {
                 if !*draft {
                     let dragging = matches!(&self.drag, Some(Drag::Move { id, .. }) | Some(Drag::Resize { id }) if *id == e.id);
                     // a zoom or a new column width moves every block at once, like the frames
-                    let secs = if regrid { 0.0 } else if dragging { motion::FOLLOW.secs() } else { motion::NORMAL.secs() };
+                    let secs = if regrid {
+                        0.0
+                    } else if dragging {
+                        motion::FOLLOW.secs()
+                    } else {
+                        motion::NORMAL.secs()
+                    };
                     let key = ids::block((e.id, (*day - e.start.date()).num_days()));
                     let ax = ctx.animate_value_with_time(key.with("x"), target.left() - x0, secs);
                     let aw = ctx.animate_value_with_time(key.with("w"), target.width(), secs);
                     let at = ctx.animate_value_with_time(key.with("t"), target.top() - top, secs);
-                    let ab = ctx.animate_value_with_time(key.with("b"), target.bottom() - top, secs);
-                    target = Rect::from_min_max(pos2(x0 + ax, top + at), pos2(x0 + ax + aw, top + ab));
+                    let ab =
+                        ctx.animate_value_with_time(key.with("b"), target.bottom() - top, secs);
+                    target =
+                        Rect::from_min_max(pos2(x0 + ax, top + at), pos2(x0 + ax + aw, top + ab));
                 }
                 day_items.push((
                     layer,
@@ -793,12 +1176,21 @@ impl App {
                         // a block without a name says what it is
                         title: if !e.title.is_empty() {
                             e.title.clone()
-                        } else if task.is_some() || self.create.as_ref().is_some_and(|c| c.ev.id == e.id && c.kind == CreateKind::Task) {
+                        } else if task.is_some()
+                            || self
+                                .create
+                                .as_ref()
+                                .is_some_and(|c| c.ev.id == e.id && c.kind == CreateKind::Task)
+                        {
                             tr("New task").into()
                         } else {
                             tr("New event").into()
                         },
-                        sub: format!("{} – {}", p.fmt_time(e.start.time()), p.fmt_time(e.end.time())),
+                        sub: format!(
+                            "{} – {}",
+                            p.fmt_time(e.start.time()),
+                            p.fmt_time(e.end.time())
+                        ),
                         color: rgb(draft_color),
                         grad: paint.gradient().map(|g| g.map(rgb)),
                         task,
@@ -811,13 +1203,35 @@ impl App {
             day_items.sort_by_key(|x| x.0);
             items.extend(day_items.into_iter().map(|x| x.1));
         }
-        let hover_id = resp.hover_pos().and_then(|hp| items.iter().rev().find(|it| !it.draft && it.rect.contains(hp))).map(|it| it.id);
+        let hover_id = resp
+            .hover_pos()
+            .and_then(|hp| {
+                items
+                    .iter()
+                    .rev()
+                    .find(|it| !it.draft && it.rect.contains(hp))
+            })
+            .map(|it| it.id);
         for it in &items {
-            let hovered = !it.draft && self.drag.is_none() && self.drag_task.is_none() && hover_id == Some(it.id);
-            let glow = ctx.animate_bool_with_time(ids::block_glow(it.id), hovered, motion::HOVER.secs());
+            let hovered = !it.draft
+                && self.drag.is_none()
+                && self.drag_task.is_none()
+                && hover_id == Some(it.id);
+            let glow =
+                ctx.animate_bool_with_time(ids::block_glow(it.id), hovered, motion::HOVER.secs());
             let done = matches!(it.task, Some((_, true)));
-            let fade = Fade { grey: fade_to(&ctx, ("block", it.id), done || it.skipped), see_through: fade_to(&ctx, ("skip", it.id), it.skipped) };
-            draw_item(&painter, &self.pal, it, self.selected == Some(it.id) && !it.draft, glow, fade);
+            let fade = Fade {
+                grey: fade_to(&ctx, ("block", it.id), done || it.skipped),
+                see_through: fade_to(&ctx, ("skip", it.id), it.skipped),
+            };
+            draw_item(
+                &painter,
+                &self.pal,
+                it,
+                self.selected == Some(it.id) && !it.draft,
+                glow,
+                fade,
+            );
         }
 
         if let Some(i) = days.iter().position(|d| *d == today) {
@@ -825,7 +1239,10 @@ impl App {
             if m >= gs && m <= ge {
                 let y = y_of(m);
                 let xa = x0 + i as f32 * col_w;
-                painter.line_segment([pos2(xa, y), pos2(xa + col_w, y)], Stroke::new(1.5, self.pal.now));
+                painter.line_segment(
+                    [pos2(xa, y), pos2(xa + col_w, y)],
+                    Stroke::new(1.5, self.pal.now),
+                );
                 painter.circle_filled(pos2(xa, y), 4.0, self.pal.now);
             }
         }
@@ -840,7 +1257,12 @@ impl App {
             let m = gs + ((y - top) / hh * 60.0) as i64;
             midnight(days_v[di]) + Duration::minutes(m.clamp(gs, ge))
         };
-        let hit = |pos: Pos2| items.iter().rev().find(|it| !it.draft && it.rect.contains(pos));
+        let hit = |pos: Pos2| {
+            items
+                .iter()
+                .rev()
+                .find(|it| !it.draft && it.rect.contains(pos))
+        };
         let snap = p.snap_min;
 
         if let Some(hp) = resp.hover_pos() {
@@ -858,7 +1280,12 @@ impl App {
         if resp.drag_started_by(PointerButton::Primary) {
             if let Some(o) = ui.input(|i| i.pointer.press_origin()) {
                 // a skipped event is drawn over, not moved
-                if let Some(it) = hit(o).filter(|it| !self.data.event(it.id).is_some_and(|e| e.skipped || self.data.locked(e).is_some())) {
+                if let Some(it) = hit(o).filter(|it| {
+                    !self
+                        .data
+                        .event(it.id)
+                        .is_some_and(|e| e.skipped || self.data.locked(e).is_some())
+                }) {
                     let id = it.id;
                     let resize = o.y > it.rect.bottom() - 6.0;
                     self.snapshot();
@@ -885,8 +1312,8 @@ impl App {
                             calendar: self.data.default_calendar(),
                             notes: String::new(),
                             task_id: None,
-                        color: None,
-                        ..Default::default()
+                            color: None,
+                            ..Default::default()
                         },
                     });
                 }
@@ -949,10 +1376,19 @@ impl App {
                     ctx.request_repaint();
                 }
                 if matches!(self.drag, Some(Drag::Move { .. })) {
-                    let dir = if pos.x > view.right() - zone { 1 } else if pos.x < x0 + zone { -1 } else { 0 };
+                    let dir = if pos.x > view.right() - zone {
+                        1
+                    } else if pos.x < x0 + zone {
+                        -1
+                    } else {
+                        0
+                    };
                     if dir != 0 {
                         let now_s = ctx.input(|i| i.time);
-                        let since = ctx.data(|d| d.get_temp::<(i64, f64)>(edge_id)).filter(|e| e.0 == dir).map_or(now_s, |e| e.1);
+                        let since = ctx
+                            .data(|d| d.get_temp::<(i64, f64)>(edge_id))
+                            .filter(|e| e.0 == dir)
+                            .map_or(now_s, |e| e.1);
                         if now_s - since > motion::EDGE_HOLD_S {
                             self.step(dir);
                             // and again, a little slower, while it stays there
@@ -983,11 +1419,20 @@ impl App {
                         .filter(|it| it.draft && it.id == 0)
                         .map(|it| it.rect)
                         .reduce(|a, b| a.union(b))
-                        .unwrap_or_else(|| Rect::from_center_size(rect.center(), vec2(120.0, 40.0)));
+                        .unwrap_or_else(|| {
+                            Rect::from_center_size(rect.center(), vec2(120.0, 40.0))
+                        });
                     self.close_block_window();
-                    self.create = Some(CreateEdit::new(draft, CreateKind::Task, anchor, self.data.default_list()));
+                    self.create = Some(CreateEdit::new(
+                        draft,
+                        CreateKind::Task,
+                        anchor,
+                        self.data.default_list(),
+                    ));
                 }
-                Some(Drag::Move { id, .. }) | Some(Drag::Resize { id }) if self.session_kept_out(id).is_some() => {
+                Some(Drag::Move { id, .. }) | Some(Drag::Resize { id })
+                    if self.session_kept_out(id).is_some() =>
+                {
                     // back to where it was: the drag began with a snapshot
                     let name = self.session_kept_out(id).unwrap_or_default();
                     if let Some(d) = self.undo.pop() {
@@ -996,7 +1441,10 @@ impl App {
                     self.warn(&ctx, trf("\"{}\" keeps other tasks out", &[&name]));
                 }
                 Some(Drag::Move { id, .. }) => {
-                    let sched = self.data.event(id).and_then(|e| e.task_id.map(|t| (t, e.start.date())));
+                    let sched = self
+                        .data
+                        .event(id)
+                        .and_then(|e| e.task_id.map(|t| (t, e.start.date())));
                     if let Some((tid, day)) = sched {
                         self.after_task_scheduled(&ctx, tid, day);
                     }
@@ -1012,8 +1460,16 @@ impl App {
         // a double-click would (KATLENDAR_SHOW_EDIT=N; only in picture mode)
         if self.shot.is_some() && self.frames == 30 {
             if let Some(n) = crate::testaid::get().show_edit {
-                let mut real: Vec<_> = items.iter().filter(|it| !it.draft).map(|it| (it.id, it.rect)).collect();
-                real.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()).then(a.1.top().total_cmp(&b.1.top())));
+                let mut real: Vec<_> = items
+                    .iter()
+                    .filter(|it| !it.draft)
+                    .map(|it| (it.id, it.rect))
+                    .collect();
+                real.sort_by(|a, b| {
+                    a.1.left()
+                        .total_cmp(&b.1.left())
+                        .then(a.1.top().total_cmp(&b.1.top()))
+                });
                 if let Some((id, r)) = real.get(n.min(real.len().saturating_sub(1))).copied() {
                     self.edit_event_at(id, Some(r));
                 }
@@ -1023,7 +1479,11 @@ impl App {
             if let Some(pos) = resp.interact_pointer_pos() {
                 if let Some((id, task, r)) = hit_info(pos) {
                     match task {
-                        Some((tid, _)) if check_rect(r.shrink2(vec2(1.0, 0.0))).expand(3.0).contains(pos) => {
+                        Some((tid, _))
+                            if check_rect(r.shrink2(vec2(1.0, 0.0)))
+                                .expand(3.0)
+                                .contains(pos) =>
+                        {
                             self.toggle_task(tid)
                         }
                         _ => self.selected = Some(id),
@@ -1051,7 +1511,10 @@ impl App {
         if resp.double_clicked() {
             if let Some((id, _, r)) = resp.interact_pointer_pos().and_then(hit_info) {
                 self.edit_event_at(id, Some(r));
-            } else if let Some(b) = resp.interact_pointer_pos().and_then(|q| frame_boxes.iter().find(|b| b.label.expand(2.0).contains(q))) {
+            } else if let Some(b) = resp
+                .interact_pointer_pos()
+                .and_then(|q| frame_boxes.iter().find(|b| b.label.expand(2.0).contains(q)))
+            {
                 // the frame's name label opens its editor
                 self.edit_frame(b.id);
             }
@@ -1060,30 +1523,48 @@ impl App {
             let pos = resp.interact_pointer_pos();
             self.ctx_target = pos.and_then(hit_info).map(|x| x.0);
             self.ctx_time = pos.map(|q| snap_dt(pos_to(q), snap, -1));
-            self.ctx_frame = if self.ctx_target.is_none() { pos.and_then(frame_at).map(|b| (b.id, b.day)) } else { None };
+            self.ctx_frame = if self.ctx_target.is_none() {
+                pos.and_then(frame_at).map(|b| (b.id, b.day))
+            } else {
+                None
+            };
             if self.ctx_target.is_some() {
                 self.selected = self.ctx_target;
             }
         }
         let target = self.ctx_target;
         let at = self.ctx_time;
-        let in_frame = self.ctx_frame.and_then(|(id, day)| self.data.frame(id).map(|f| (id, day, f.name.clone(), f.skip.contains(&day))));
+        let in_frame = self.ctx_frame.and_then(|(id, day)| {
+            self.data
+                .frame(id)
+                .map(|f| (id, day, f.name.clone(), f.skip.contains(&day)))
+        });
         // a block's menu stays open for its colour picker; the grid's closes on any click
-        let close = if target.is_some() { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
+        let close = if target.is_some() {
+            egui::PopupCloseBehavior::CloseOnClickOutside
+        } else {
+            egui::PopupCloseBehavior::CloseOnClick
+        };
         menu_on(&resp, close, |ui| {
             if let Some(id) = target {
                 self.block_menu(ui, id);
             } else if let Some(t) = at {
                 let mut m = Menu::start(ui);
-                if self.clipboard.is_some() && m.item(ui, icons::PASTE, tr("Paste here"), false).clicked() {
+                if self.clipboard.is_some()
+                    && m.item(ui, icons::PASTE, tr("Paste here"), false).clicked()
+                {
                     self.paste_at(t, Some(false));
                     ui.close();
                 }
-                if m.item(ui, icons::CALENDAR_PLUS, tr("Create new event"), false).clicked() {
+                if m.item(ui, icons::CALENDAR_PLUS, tr("Create new event"), false)
+                    .clicked()
+                {
                     self.open_new_event(t, NEW_EVENT_MIN, false);
                     ui.close();
                 }
-                if m.item(ui, icons::SQUARE_CHECK, tr("Create new task"), false).clicked() {
+                if m.item(ui, icons::SQUARE_CHECK, tr("Create new task"), false)
+                    .clicked()
+                {
                     self.open_new_task_at(t, self.data.prefs.default_task_min);
                     ui.close();
                 }
@@ -1096,7 +1577,9 @@ impl App {
                         ui.close();
                     }
                     if *skipped {
-                        if m.item(ui, icons::UNDO, tr("Use it this day again"), false).clicked() {
+                        if m.item(ui, icons::UNDO, tr("Use it this day again"), false)
+                            .clicked()
+                        {
                             self.restore_frame_day(*fid, *day);
                             ui.close();
                         }
@@ -1109,9 +1592,18 @@ impl App {
                         self.delete_frame(&ctx, *fid);
                         ui.close();
                     }
-                } else if m.item(ui, icons::CALENDAR_DAYS, tr("New frame here"), false).clicked() {
+                } else if m
+                    .item(ui, icons::CALENDAR_DAYS, tr("New frame here"), false)
+                    .clicked()
+                {
                     let s = (t - midnight(t.date())).num_minutes();
-                    self.open_new_frame(t.date(), s, (s + 60).min(24 * 60), self.data.default_calendar(), String::new());
+                    self.open_new_frame(
+                        t.date(),
+                        s,
+                        (s + 60).min(24 * 60),
+                        self.data.default_calendar(),
+                        String::new(),
+                    );
                     ui.close();
                 }
                 m.end(ui);
@@ -1121,9 +1613,16 @@ impl App {
         // a task dragged from the list
         if let Some(tid) = self.drag_task {
             if let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) {
-                if rect.intersect(ui.clip_rect()).contains(pos) && pos.x >= x0 && !self.over_flyer(pos) {
+                if rect.intersect(ui.clip_rect()).contains(pos)
+                    && pos.x >= x0
+                    && !self.over_flyer(pos)
+                {
                     let start = snap_dt(pos_to(pos), snap, 0);
-                    let mins = self.data.task(tid).and_then(|t| t.duration_min).unwrap_or(p.default_task_min);
+                    let mins = self
+                        .data
+                        .task(tid)
+                        .and_then(|t| t.duration_min)
+                        .unwrap_or(p.default_task_min);
                     let di = days.iter().position(|d| *d == start.date()).unwrap_or(0);
                     let s = (start - midnight(start.date())).num_minutes();
                     let r = Rect::from_min_max(
@@ -1134,43 +1633,86 @@ impl App {
                     // where it first shows, or the grid changes, it is just there
                     let key = ids::task_ghost(tid);
                     let frame = ctx.cumulative_frame_nr();
-                    let seen = ctx.data(|d| d.get_temp::<u64>(key)).is_some_and(|f| f + 1 >= frame);
+                    let seen = ctx
+                        .data(|d| d.get_temp::<u64>(key))
+                        .is_some_and(|f| f + 1 >= frame);
                     ctx.data_mut(|d| d.insert_temp(key, frame));
-                    let secs = if regrid || !seen { 0.0 } else { motion::FOLLOW.secs() };
+                    let secs = if regrid || !seen {
+                        0.0
+                    } else {
+                        motion::FOLLOW.secs()
+                    };
                     let ax = ctx.animate_value_with_time(key.with("x"), r.left() - x0, secs);
                     let at = ctx.animate_value_with_time(key.with("t"), r.top() - rect.top(), secs);
-                    let ab = ctx.animate_value_with_time(key.with("b"), r.bottom() - rect.top(), secs);
-                    let r = Rect::from_min_max(pos2(x0 + ax, rect.top() + at), pos2(x0 + ax + r.width(), rect.top() + ab));
+                    let ab =
+                        ctx.animate_value_with_time(key.with("b"), r.bottom() - rect.top(), secs);
+                    let r = Rect::from_min_max(
+                        pos2(x0 + ax, rect.top() + at),
+                        pos2(x0 + ax + r.width(), rect.top() + ab),
+                    );
                     // over a frame the ghost takes its colour, dimmed when the
                     // frame would not take this task; a frame that keeps
                     // other tasks out refuses the drop
                     let over = frame_at(pos).filter(|b| b.day == start.date() && !b.skipped);
-                    let kept_out = self.data.task(tid).and_then(|t| self.data.frame_keeping_out(t, start, start + Duration::minutes(mins))).map(|f| f.name.clone());
+                    let kept_out = self
+                        .data
+                        .task(tid)
+                        .and_then(|t| {
+                            self.data
+                                .frame_keeping_out(t, start, start + Duration::minutes(mins))
+                        })
+                        .map(|f| f.name.clone());
                     let fits = over.is_none_or(|b| {
                         let f = self.data.frame(b.id);
                         let t = self.data.task(tid);
-                        f.zip(t).is_none_or(|(f, t)| f.matches(t, p.default_task_min))
+                        f.zip(t)
+                            .is_none_or(|(f, t)| f.matches(t, p.default_task_min))
                     });
                     let bg = self.pal.bg;
-                    let own = rgb(self.data.block_color(self.data.task(tid), self.data.default_calendar()));
+                    let own = rgb(self
+                        .data
+                        .block_color(self.data.task(tid), self.data.default_calendar()));
                     let (fill, line, text) = match over {
                         Some(b) if fits => (mix(bg, own, 0.35), b.color, self.pal.text),
-                        Some(b) => (mix(bg, b.color, 0.10), mix(bg, b.color, 0.40), self.pal.muted),
+                        Some(b) => (
+                            mix(bg, b.color, 0.10),
+                            mix(bg, b.color, 0.40),
+                            self.pal.muted,
+                        ),
                         None => (mix(bg, own, 0.25), own, self.pal.text),
                     };
                     fill_squircle(&painter, r, theme::radius::BLOCK, fill);
-                    stroke_squircle(&painter, r.shrink(0.5), theme::radius::BLOCK, Stroke::new(theme::stroke::HAIR, line));
-                    painter.text(r.left_top() + vec2(8.0, 4.0), Align2::LEFT_TOP, p.fmt_time(start.time()), FontId::proportional(theme::size::CAPTION), text);
+                    stroke_squircle(
+                        &painter,
+                        r.shrink(0.5),
+                        theme::radius::BLOCK,
+                        Stroke::new(theme::stroke::HAIR, line),
+                    );
+                    painter.text(
+                        r.left_top() + vec2(8.0, 4.0),
+                        Align2::LEFT_TOP,
+                        p.fmt_time(start.time()),
+                        FontId::proportional(theme::size::CAPTION),
+                        text,
+                    );
                     if !fits || kept_out.is_some() {
                         // shown under the title by ui_drag_ghost, which runs after the grid
                         ctx.data_mut(|d| d.insert_temp(ids::drag_misfit(), kept_out.is_some()));
                     }
                     if ctx.input(|i| i.pointer.any_released()) {
                         match kept_out {
-                            Some(name) => self.warn(&ctx, trf("\"{}\" keeps other tasks out", &[&name])),
+                            Some(name) => {
+                                self.warn(&ctx, trf("\"{}\" keeps other tasks out", &[&name]))
+                            }
                             // a deadline pulled down asks first: the
                             // session would sit beside a deadline that stays
-                            None if self.drag_due == Some(tid) => self.due_plan = Some(DuePlan { task: tid, start, at: r }),
+                            None if self.drag_due == Some(tid) => {
+                                self.due_plan = Some(DuePlan {
+                                    task: tid,
+                                    start,
+                                    at: r,
+                                })
+                            }
                             None => self.schedule_task(&ctx, tid, start),
                         }
                         self.drag_task = None;
@@ -1183,17 +1725,43 @@ impl App {
         if let Some(plan) = &self.due_plan {
             let start = plan.start;
             if let Some(di) = days.iter().position(|d| *d == start.date()) {
-                let mins = self.data.task(plan.task).and_then(|t| t.duration_min).unwrap_or(p.default_task_min);
+                let mins = self
+                    .data
+                    .task(plan.task)
+                    .and_then(|t| t.duration_min)
+                    .unwrap_or(p.default_task_min);
                 let s = (start - midnight(start.date())).num_minutes();
-                let r = Rect::from_min_max(pos2(x0 + di as f32 * col_w, y_of(s)), pos2(x0 + (di + 1) as f32 * col_w - 8.0, y_of(s + mins)));
+                let r = Rect::from_min_max(
+                    pos2(x0 + di as f32 * col_w, y_of(s)),
+                    pos2(x0 + (di + 1) as f32 * col_w - 8.0, y_of(s + mins)),
+                );
                 let bg = self.pal.bg;
-                let own = rgb(self.data.block_color(self.data.task(plan.task), self.data.default_calendar()));
+                let own = rgb(self
+                    .data
+                    .block_color(self.data.task(plan.task), self.data.default_calendar()));
                 fill_squircle(&painter, r, theme::radius::BLOCK, mix(bg, own, 0.25));
-                stroke_squircle(&painter, r.shrink(0.5), theme::radius::BLOCK, Stroke::new(1.5, own));
-                painter.text(r.left_top() + vec2(8.0, 4.0), Align2::LEFT_TOP, p.fmt_time(start.time()), FontId::proportional(theme::size::CAPTION), self.pal.text);
+                stroke_squircle(
+                    &painter,
+                    r.shrink(0.5),
+                    theme::radius::BLOCK,
+                    Stroke::new(1.5, own),
+                );
+                painter.text(
+                    r.left_top() + vec2(8.0, 4.0),
+                    Align2::LEFT_TOP,
+                    p.fmt_time(start.time()),
+                    FontId::proportional(theme::size::CAPTION),
+                    self.pal.text,
+                );
                 if let Some(t) = self.data.task(plan.task) {
                     let c = painter.with_clip_rect(r.shrink(2.0).intersect(painter.clip_rect()));
-                    c.text(r.left_top() + vec2(8.0, 18.0), Align2::LEFT_TOP, &t.title, theme::bold(theme::size::SMALL), self.pal.text);
+                    c.text(
+                        r.left_top() + vec2(8.0, 18.0),
+                        Align2::LEFT_TOP,
+                        &t.title,
+                        theme::bold(theme::size::SMALL),
+                        self.pal.text,
+                    );
                 }
                 if let Some(plan) = self.due_plan.as_mut() {
                     plan.at = r;

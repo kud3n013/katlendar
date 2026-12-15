@@ -6,7 +6,10 @@
 /// Runs `work` on a thread of its own, named `katlendar-<name>`. Nothing comes
 /// back; for work whose result the window needs, see `App::in_background`.
 pub fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
-    if let Err(e) = std::thread::Builder::new().name(format!("katlendar-{name}")).spawn(work) {
+    if let Err(e) = std::thread::Builder::new()
+        .name(format!("katlendar-{name}"))
+        .spawn(work)
+    {
         eprintln!("could not start the {name} thread: {e}");
     }
 }

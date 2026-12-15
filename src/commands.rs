@@ -1,10 +1,10 @@
 //! Everything the user can ask for by key, menu or the command bar, and
 //! the shortcuts bound to it.
 
-use chrono::{Duration, Local, Timelike};
-use eframe::egui::{self, Key};
 use crate::model::*;
 use crate::*;
+use chrono::{Duration, Local, Timelike};
+use eframe::egui::{self, Key};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Cmd {
@@ -44,37 +44,172 @@ pub enum Cmd {
 
 /// (command, label, keys, section), as shown in the shortcut list.
 pub const COMMANDS: &[(Cmd, &str, &str, &str)] = &[
-    (Cmd::Today, later("Move to the current day"), "T", later("Calendar view")),
-    (Cmd::Next, later("Move to the next period"), "Right", later("Calendar view")),
-    (Cmd::Prev, later("Move to the previous period"), "Left", later("Calendar view")),
-    (Cmd::DayFwd, later("Move one day forward"), "Shift+Right", later("Calendar view")),
-    (Cmd::DayBack, later("Move one day back"), "Shift+Left", later("Calendar view")),
+    (
+        Cmd::Today,
+        later("Move to the current day"),
+        "T",
+        later("Calendar view"),
+    ),
+    (
+        Cmd::Next,
+        later("Move to the next period"),
+        "Right",
+        later("Calendar view"),
+    ),
+    (
+        Cmd::Prev,
+        later("Move to the previous period"),
+        "Left",
+        later("Calendar view"),
+    ),
+    (
+        Cmd::DayFwd,
+        later("Move one day forward"),
+        "Shift+Right",
+        later("Calendar view"),
+    ),
+    (
+        Cmd::DayBack,
+        later("Move one day back"),
+        "Shift+Left",
+        later("Calendar view"),
+    ),
     (Cmd::ViewDay, later("Day"), "D", later("Calendar view")),
     (Cmd::ViewWeek, later("Week"), "W", later("Calendar view")),
     (Cmd::ViewMonth, later("Month"), "M", later("Calendar view")),
-    (Cmd::ViewAgenda, later("Agenda"), "A", later("Calendar view")),
-    (Cmd::ViewTwoWeeks, later("2 weeks"), "X", later("Calendar view")),
-    (Cmd::Refresh, later("Refresh your calendars"), "R", later("Calendar view")),
-    (Cmd::NewEvent, later("Create a new event"), "C", later("Events and tasks")),
-    (Cmd::NewTask, later("Create a new task"), "Ctrl+T", later("Events and tasks")),
-    (Cmd::NewFrame, later("Create a new frame"), "B", later("Events and tasks")),
-    (Cmd::Edit, later("Edit an event"), "E", later("Events and tasks")),
-    (Cmd::Delete, later("Delete selected event or task"), "Del / Backspace", later("Events and tasks")),
-    (Cmd::Copy, later("Copy"), "Ctrl+C", later("Events and tasks")),
-    (Cmd::Paste, later("Paste here"), "Right-click", later("Events and tasks")),
-    (Cmd::Plan, later("Plan my tasks"), "", later("Events and tasks")),
-    (Cmd::Reschedule, later("Reschedule session"), "Shift+R", later("Events and tasks")),
-    (Cmd::FollowUp, later("Schedule follow-up"), "Shift+F", later("Events and tasks")),
-    (Cmd::Split, later("Split and reschedule"), "Shift+S", later("Events and tasks")),
+    (
+        Cmd::ViewAgenda,
+        later("Agenda"),
+        "A",
+        later("Calendar view"),
+    ),
+    (
+        Cmd::ViewTwoWeeks,
+        later("2 weeks"),
+        "X",
+        later("Calendar view"),
+    ),
+    (
+        Cmd::Refresh,
+        later("Refresh your calendars"),
+        "R",
+        later("Calendar view"),
+    ),
+    (
+        Cmd::NewEvent,
+        later("Create a new event"),
+        "C",
+        later("Events and tasks"),
+    ),
+    (
+        Cmd::NewTask,
+        later("Create a new task"),
+        "Ctrl+T",
+        later("Events and tasks"),
+    ),
+    (
+        Cmd::NewFrame,
+        later("Create a new frame"),
+        "B",
+        later("Events and tasks"),
+    ),
+    (
+        Cmd::Edit,
+        later("Edit an event"),
+        "E",
+        later("Events and tasks"),
+    ),
+    (
+        Cmd::Delete,
+        later("Delete selected event or task"),
+        "Del / Backspace",
+        later("Events and tasks"),
+    ),
+    (
+        Cmd::Copy,
+        later("Copy"),
+        "Ctrl+C",
+        later("Events and tasks"),
+    ),
+    (
+        Cmd::Paste,
+        later("Paste here"),
+        "Right-click",
+        later("Events and tasks"),
+    ),
+    (
+        Cmd::Plan,
+        later("Plan my tasks"),
+        "",
+        later("Events and tasks"),
+    ),
+    (
+        Cmd::Reschedule,
+        later("Reschedule session"),
+        "Shift+R",
+        later("Events and tasks"),
+    ),
+    (
+        Cmd::FollowUp,
+        later("Schedule follow-up"),
+        "Shift+F",
+        later("Events and tasks"),
+    ),
+    (
+        Cmd::Split,
+        later("Split and reschedule"),
+        "Shift+S",
+        later("Events and tasks"),
+    ),
     (Cmd::Undo, later("Undo"), "Ctrl+Z", later("General")),
-    (Cmd::CommandBar, later("Toggle command bar"), "Ctrl+K", later("General")),
-    (Cmd::Search, later("Open search"), "Ctrl+F", later("General")),
-    (Cmd::ToggleTasks, later("Collapse or expand the task panel"), "Ctrl+S", later("General")),
-    (Cmd::ToggleTheme, later("Toggle dark/light themes"), "\\", later("General")),
-    (Cmd::FinerGrid, later("Increase calendar time resolution"), "]", later("General")),
-    (Cmd::CoarserGrid, later("Reduce calendar time resolution"), "[", later("General")),
-    (Cmd::Prefs, later("Open settings"), "Ctrl+,", later("General")),
-    (Cmd::Shortcuts, later("List available shortcuts"), ".", later("General")),
+    (
+        Cmd::CommandBar,
+        later("Toggle command bar"),
+        "Ctrl+K",
+        later("General"),
+    ),
+    (
+        Cmd::Search,
+        later("Open search"),
+        "Ctrl+F",
+        later("General"),
+    ),
+    (
+        Cmd::ToggleTasks,
+        later("Collapse or expand the task panel"),
+        "Ctrl+S",
+        later("General"),
+    ),
+    (
+        Cmd::ToggleTheme,
+        later("Toggle dark/light themes"),
+        "\\",
+        later("General"),
+    ),
+    (
+        Cmd::FinerGrid,
+        later("Increase calendar time resolution"),
+        "]",
+        later("General"),
+    ),
+    (
+        Cmd::CoarserGrid,
+        later("Reduce calendar time resolution"),
+        "[",
+        later("General"),
+    ),
+    (
+        Cmd::Prefs,
+        later("Open settings"),
+        "Ctrl+,",
+        later("General"),
+    ),
+    (
+        Cmd::Shortcuts,
+        later("List available shortcuts"),
+        ".",
+        later("General"),
+    ),
     (Cmd::Quit, later("Quit"), "Ctrl+Q", later("General")),
 ];
 
@@ -207,7 +342,11 @@ impl App {
         if let Some(s) = self.data.prefs.keybinds.get(cmd.id()) {
             return s.clone();
         }
-        COMMANDS.iter().find(|c| c.0 == cmd).map(|c| c.2.to_string()).unwrap_or_default()
+        COMMANDS
+            .iter()
+            .find(|c| c.0 == cmd)
+            .map(|c| c.2.to_string())
+            .unwrap_or_default()
     }
 
     /// The keys a menu row shows for a command: the first of the person's
@@ -222,7 +361,11 @@ impl App {
             Cmd::Today => {
                 self.anchor = today;
                 let p = &self.data.prefs;
-                self.scroll_to = Some(((opening_scroll_min(Self::now()) - p.grid_start_h * 60) as f32 / 60.0 * p.hour_height()).max(0.0));
+                self.scroll_to = Some(
+                    ((opening_scroll_min(Self::now()) - p.grid_start_h * 60) as f32 / 60.0
+                        * p.hour_height())
+                    .max(0.0),
+                );
             }
             Cmd::Next => self.step(1),
             Cmd::Prev => self.step(-1),
@@ -238,7 +381,10 @@ impl App {
                 let now = Self::now();
                 let viewed = self.anchor.and_hms_opt(0, 0, 0).unwrap();
                 let start = if viewed < now {
-                    (now + Duration::hours(1)).date().and_hms_opt((now + Duration::hours(1)).hour(), 0, 0).unwrap()
+                    (now + Duration::hours(1))
+                        .date()
+                        .and_hms_opt((now + Duration::hours(1)).hour(), 0, 0)
+                        .unwrap()
                 } else {
                     viewed + Duration::hours(NEW_EVENT_NOON_H)
                 };
@@ -249,9 +395,19 @@ impl App {
             Cmd::NewFrame => {
                 // the viewed day, at the next full hour when that is today
                 let now = Self::now();
-                let start_h = if self.anchor == now.date() { (now.hour() as i64 + 1).min(22) } else { 9 };
+                let start_h = if self.anchor == now.date() {
+                    (now.hour() as i64 + 1).min(22)
+                } else {
+                    9
+                };
                 let day = self.anchor;
-                self.open_new_frame(day, start_h * 60, (start_h + 2).min(24) * 60, self.data.default_calendar(), String::new());
+                self.open_new_frame(
+                    day,
+                    start_h * 60,
+                    (start_h + 2).min(24) * 60,
+                    self.data.default_calendar(),
+                    String::new(),
+                );
             }
             Cmd::Edit => {
                 if let Some(id) = self.selected {
@@ -261,7 +417,11 @@ impl App {
             Cmd::Delete => {
                 if let Some(id) = self.selected {
                     // one of a repeat's events: its editor asks which of them to delete
-                    let ask = self.data.event(id).is_some_and(|e| e.task_id.is_none() && self.data.locked(e).is_none()) && self.data.series_others(id) > 0;
+                    let ask = self
+                        .data
+                        .event(id)
+                        .is_some_and(|e| e.task_id.is_none() && self.data.locked(e).is_none())
+                        && self.data.series_others(id) > 0;
                     if ask {
                         self.edit_event(id);
                         if let Some(ed) = self.editor.as_mut() {
@@ -276,7 +436,11 @@ impl App {
                 if let Some(e) = self.selected.and_then(|id| self.data.event(id)) {
                     self.clipboard = Some(e.clone());
                     self.selected = None;
-                    self.say(ctx, tr("Copied. Right-click the calendar and choose Paste here."), false);
+                    self.say(
+                        ctx,
+                        tr("Copied. Right-click the calendar and choose Paste here."),
+                        false,
+                    );
                 }
             }
             Cmd::Paste => {
@@ -324,8 +488,15 @@ impl App {
                 self.commit();
             }
             Cmd::FinerGrid | Cmd::CoarserGrid => {
-                let i = SLOT_CHOICES.iter().position(|&s| s == self.data.prefs.slot_min).unwrap_or(1);
-                let j = if cmd == Cmd::FinerGrid { i.saturating_sub(1) } else { (i + 1).min(SLOT_CHOICES.len() - 1) };
+                let i = SLOT_CHOICES
+                    .iter()
+                    .position(|&s| s == self.data.prefs.slot_min)
+                    .unwrap_or(1);
+                let j = if cmd == Cmd::FinerGrid {
+                    i.saturating_sub(1)
+                } else {
+                    (i + 1).min(SLOT_CHOICES.len() - 1)
+                };
                 self.data.prefs.slot_min = SLOT_CHOICES[j];
                 self.data.prefs.hour_height_px = None;
                 self.commit();
@@ -364,7 +535,10 @@ impl App {
             return;
         }
         let (back, fwd) = ctx.input(|i| {
-            (i.pointer.button_pressed(egui::PointerButton::Extra1), i.pointer.button_pressed(egui::PointerButton::Extra2))
+            (
+                i.pointer.button_pressed(egui::PointerButton::Extra1),
+                i.pointer.button_pressed(egui::PointerButton::Extra2),
+            )
         });
         let dir = match (back, fwd) {
             (true, false) => -1,
@@ -391,7 +565,8 @@ impl App {
         let (cmd_mod, shift) = ctx.input(|i| (i.modifiers.command, i.modifiers.shift));
         let pressed = |k: Key| ctx.input(|i| i.key_pressed(k));
         let hit = |b: &KeyBind| b.ctrl == cmd_mod && b.shift == shift && pressed(b.key);
-        let bound: Vec<(Cmd, Vec<KeyBind>)> = COMMANDS.iter().map(|c| (c.0, self.binds(c.0))).collect();
+        let bound: Vec<(Cmd, Vec<KeyBind>)> =
+            COMMANDS.iter().map(|c| (c.0, self.binds(c.0))).collect();
         let fired = |global: bool| {
             bound.iter().find_map(|(c, bs)| {
                 // Ctrl combos keep working while a window or text field is open
@@ -402,7 +577,10 @@ impl App {
         if let Some(c) = fired(true) {
             // a few commands work from anywhere; the rest would fight with
             // text fields (undo, copy) and wait until nothing is open
-            let anywhere = matches!(c, Cmd::CommandBar | Cmd::Search | Cmd::NewTask | Cmd::Prefs | Cmd::Quit);
+            let anywhere = matches!(
+                c,
+                Cmd::CommandBar | Cmd::Search | Cmd::NewTask | Cmd::Prefs | Cmd::Quit
+            );
             if anywhere || !busy {
                 return self.run(ctx, c);
             }
@@ -424,7 +602,8 @@ impl App {
                 crate::dialogs::ask_discard(ctx, "event_editor");
             } else if inline && self.task_editor.as_ref().is_some_and(|e| e.changed()) {
                 crate::dialogs::ask_discard(ctx, "task_editor");
-            } else if inline && (self.editor.take().is_some() || self.task_editor.take().is_some()) {
+            } else if inline && (self.editor.take().is_some() || self.task_editor.take().is_some())
+            {
             } else if self.show_prefs {
                 self.show_prefs = false;
             } else {
@@ -437,7 +616,12 @@ impl App {
         }
         // egui turns Ctrl+C into a Copy event rather than a key press
         let copy_event = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy)));
-        if copy_event && self.binds(Cmd::Copy).iter().any(|b| b.ctrl && b.key == Key::C) {
+        if copy_event
+            && self
+                .binds(Cmd::Copy)
+                .iter()
+                .any(|b| b.ctrl && b.key == Key::C)
+        {
             return self.run(ctx, Cmd::Copy);
         }
         if let Some(c) = fired(false) {
@@ -473,7 +657,14 @@ mod tests {
 
     #[test]
     fn settings_shortcut_is_ctrl_comma() {
-        assert_eq!(parse_bind("Ctrl+,"), vec![KeyBind { ctrl: true, shift: false, key: Key::Comma }]);
+        assert_eq!(
+            parse_bind("Ctrl+,"),
+            vec![KeyBind {
+                ctrl: true,
+                shift: false,
+                key: Key::Comma
+            }]
+        );
         assert_eq!(parse_bind("Shift+Left")[0].key, Key::ArrowLeft);
     }
 

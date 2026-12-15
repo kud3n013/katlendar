@@ -1,11 +1,11 @@
 //! The app's state: what is open, being edited or dragged, and the
 //! actions on the calendar that the views and commands share.
 
-use chrono::{Datelike, Duration, Local, Months, NaiveDate, NaiveDateTime};
-use eframe::egui;
 use crate::api::{Command, Outcome, Refusal};
 use crate::model::*;
 use crate::*;
+use chrono::{Datelike, Duration, Local, Months, NaiveDate, NaiveDateTime};
+use eframe::egui;
 use std::path::PathBuf;
 
 pub enum Drag {
@@ -69,7 +69,19 @@ pub struct CreateEdit {
 impl CreateEdit {
     /// A new task made here goes to `list` unless another is picked.
     pub fn new(ev: Event, kind: CreateKind, anchor_rect: egui::Rect, list: u64) -> Self {
-        CreateEdit { ev, kind, anchor_rect, focus: true, task: Task { list, ..Default::default() }, due_text: String::new(), repeat: Repeat::None, ends: Ends::Never }
+        CreateEdit {
+            ev,
+            kind,
+            anchor_rect,
+            focus: true,
+            task: Task {
+                list,
+                ..Default::default()
+            },
+            due_text: String::new(),
+            repeat: Repeat::None,
+            ends: Ends::Never,
+        }
     }
 }
 
@@ -173,8 +185,30 @@ impl EventEdit {
         let e = &self.ev;
         let mine = match &self.base {
             Some(b) => !same_json(
-                &(&e.title, &e.notes, &e.place, &e.side_notes, e.start, e.end, e.all_day, e.calendar, e.color, e.buffer),
-                &(&b.title, &b.notes, &b.place, &b.side_notes, b.start, b.end, b.all_day, b.calendar, b.color, b.buffer),
+                &(
+                    &e.title,
+                    &e.notes,
+                    &e.place,
+                    &e.side_notes,
+                    e.start,
+                    e.end,
+                    e.all_day,
+                    e.calendar,
+                    e.color,
+                    e.buffer,
+                ),
+                &(
+                    &b.title,
+                    &b.notes,
+                    &b.place,
+                    &b.side_notes,
+                    b.start,
+                    b.end,
+                    b.all_day,
+                    b.calendar,
+                    b.color,
+                    b.buffer,
+                ),
             ),
             None => !e.title.trim().is_empty() || !e.notes.trim().is_empty() || e.place.is_some(),
         };
@@ -187,7 +221,10 @@ impl FrameEdit {
     /// (none kept) counts as changed once it has a name.
     pub fn changed(&self, stored: Option<&Frame>) -> bool {
         match stored {
-            Some(f) => self.frame != *f || self.until_text.trim() != f.until.map(|d| d.to_string()).unwrap_or_default(),
+            Some(f) => {
+                self.frame != *f
+                    || self.until_text.trim() != f.until.map(|d| d.to_string()).unwrap_or_default()
+            }
             None => !self.frame.name.trim().is_empty(),
         }
     }
@@ -200,11 +237,38 @@ impl TaskEdit {
         let (t, b) = (&self.task, &self.base);
         let date = |d: Option<NaiveDate>| d.map(|d| d.to_string()).unwrap_or_default();
         !same_json(
-            &(&t.title, &t.notes, &t.place, t.done, t.priority, t.duration_min, t.list, &t.repeat, &t.repeat_end, t.flexible, t.color),
-            &(&b.title, &b.notes, &b.place, b.done, b.priority, b.duration_min, b.list, &b.repeat, &b.repeat_end, b.flexible, b.color),
+            &(
+                &t.title,
+                &t.notes,
+                &t.place,
+                t.done,
+                t.priority,
+                t.duration_min,
+                t.list,
+                &t.repeat,
+                &t.repeat_end,
+                t.flexible,
+                t.color,
+            ),
+            &(
+                &b.title,
+                &b.notes,
+                &b.place,
+                b.done,
+                b.priority,
+                b.duration_min,
+                b.list,
+                &b.repeat,
+                &b.repeat_end,
+                b.flexible,
+                b.color,
+            ),
         ) || self.due_text.trim() != date(b.due)
             || self.earliest_text.trim() != date(b.earliest)
-            || self.tags_text.split_whitespace().ne(b.tags.iter().map(String::as_str))
+            || self
+                .tags_text
+                .split_whitespace()
+                .ne(b.tags.iter().map(String::as_str))
     }
 
     /// An editor for a task as it is stored.
@@ -228,7 +292,12 @@ impl TaskEdit {
         } else {
             self.task.due = Some(NaiveDate::parse_from_str(text, "%Y-%m-%d").map_err(|_| ())?);
         }
-        self.task.tags = self.tags_text.split_whitespace().map(|t| t.trim_start_matches('#').to_string()).filter(|t| !t.is_empty()).collect();
+        self.task.tags = self
+            .tags_text
+            .split_whitespace()
+            .map(|t| t.trim_start_matches('#').to_string())
+            .filter(|t| !t.is_empty())
+            .collect();
         self.task.earliest = NaiveDate::parse_from_str(self.earliest_text.trim(), "%Y-%m-%d").ok();
         Ok(())
     }
@@ -387,13 +456,19 @@ pub struct App {
     pub after_open: Option<Cmd>,
     /// the window's size, so it opens again from the tray as it was
     pub window_size: Option<egui::Vec2>,
+    /// The local IPC endpoint, owned by the GUI process while it is running.
+    pub ipc: Option<crate::ipc::Server>,
 }
 
 impl App {
     pub fn new(shot: Option<PathBuf>) -> Self {
         let (sync_tx, sync_rx) = std::sync::mpsc::channel();
         let today = Local::now().date_naive();
-        let data = if shot.is_some() { Data::sample(today) } else { Data::load_or_sample(today) };
+        let data = if shot.is_some() {
+            Data::sample(today)
+        } else {
+            Data::load_or_sample(today)
+        };
         let mut data = data;
         // for screenshots of a map: the sample places at a spot
         if let Some(geo) = testaid::get().geo.filter(|_| shot.is_some()) {
@@ -412,7 +487,14 @@ impl App {
                 error: None,
                 ..Default::default()
             });
-            for (i, (name, color, visible)) in [(tr("Home"), EVENT_COLORS[6].0, true), (tr("Team"), EVENT_COLORS[2].0, true), (tr("Holidays"), EVENT_COLORS[12].0, false)].into_iter().enumerate() {
+            for (i, (name, color, visible)) in [
+                (tr("Home"), EVENT_COLORS[6].0, true),
+                (tr("Team"), EVENT_COLORS[2].0, true),
+                (tr("Holidays"), EVENT_COLORS[12].0, false),
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 data.calendars.push(Calendar {
                     id: 901 + i as u64,
                     name: name.into(),
@@ -427,18 +509,54 @@ impl App {
             }
         }
         if shot.is_some() && testaid::get().demo_account {
-            data.lists.push(TaskList { id: 910, name: tr("Shopping").into(), color: EVENT_COLORS[4].0, account: Some(900), remote_id: Some("https://cloud.example.org/dav/calendars/sam/shopping/".into()), ..Default::default() });
-            data.lists.push(TaskList { id: 911, name: tr("Home").into(), color: EVENT_COLORS[6].0, account: Some(900), remote_id: Some("https://cloud.example.org/dav/calendars/sam/0/".into()), ..Default::default() });
+            data.lists.push(TaskList {
+                id: 910,
+                name: tr("Shopping").into(),
+                color: EVENT_COLORS[4].0,
+                account: Some(900),
+                remote_id: Some("https://cloud.example.org/dav/calendars/sam/shopping/".into()),
+                ..Default::default()
+            });
+            data.lists.push(TaskList {
+                id: 911,
+                name: tr("Home").into(),
+                color: EVENT_COLORS[6].0,
+                account: Some(900),
+                remote_id: Some("https://cloud.example.org/dav/calendars/sam/0/".into()),
+                ..Default::default()
+            });
             // and a Todoist one, whose project shows Todoist's logo
-            data.accounts.push(Account { id: 920, server: crate::sync::todoist::API.into(), username: "Todoist".into(), home: Some(crate::sync::todoist::API.into()), todoist: true, ..Default::default() });
-            data.lists.push(TaskList { id: 921, name: tr("Errands").into(), color: [0xdb, 0x40, 0x35], account: Some(920), remote_id: Some("6Jf8VQXxpwv56VQ7".into()), ..Default::default() });
+            data.accounts.push(Account {
+                id: 920,
+                server: crate::sync::todoist::API.into(),
+                username: "Todoist".into(),
+                home: Some(crate::sync::todoist::API.into()),
+                todoist: true,
+                ..Default::default()
+            });
+            data.lists.push(TaskList {
+                id: 921,
+                name: tr("Errands").into(),
+                color: [0xdb, 0x40, 0x35],
+                account: Some(920),
+                remote_id: Some("6Jf8VQXxpwv56VQ7".into()),
+                ..Default::default()
+            });
         }
         if let (Some(_), Some((color, name))) = (&shot, &testaid::get().label) {
-            if let Some(e) = data.events.iter_mut().find(|e| e.task_id.is_none() && !e.all_day) {
+            if let Some(e) = data
+                .events
+                .iter_mut()
+                .find(|e| e.task_id.is_none() && !e.all_day)
+            {
                 let uid = e.uid.get_or_insert_with(|| "demo-label".into()).clone();
                 let cal = e.calendar;
                 if let Some(c) = data.calendar_mut(cal) {
-                    c.labels.push(crate::model::EventLabel { id: "demo".into(), name: name.clone(), color: *color });
+                    c.labels.push(crate::model::EventLabel {
+                        id: "demo".into(),
+                        name: name.clone(),
+                        color: *color,
+                    });
                     c.event_labels.insert(uid, "demo".into());
                 }
             }
@@ -462,7 +580,21 @@ impl App {
         let collapsed = data.prefs.folded.iter().cloned().collect();
         let scroll = match p.last_scroll_h.filter(|_| resume) {
             Some(h) => h * p.hour_height(),
-            None => (opening_scroll_min(Self::now()) - p.grid_start_h * 60) as f32 / 60.0 * p.hour_height(),
+            None => {
+                (opening_scroll_min(Self::now()) - p.grid_start_h * 60) as f32 / 60.0
+                    * p.hour_height()
+            }
+        };
+        let ipc = if shot.is_none() {
+            match crate::ipc::Server::bind_with_timeout(std::time::Duration::from_millis(10)) {
+                Ok(server) => Some(server),
+                Err(error) => {
+                    eprintln!("could not start Katlendar IPC server: {error:?}");
+                    None
+                }
+            }
+        } else {
+            None
         };
         let mut app = App {
             data,
@@ -562,6 +694,7 @@ impl App {
             fresh_window: true,
             after_open: None,
             window_size: None,
+            ipc,
         };
         // test aids for pictures of the new windows and layouts
         let aid = testaid::get();
@@ -582,7 +715,12 @@ impl App {
             app.data.prefs.font = f.clone();
         }
         if let Some(v) = &aid.show_newtask {
-            let list = app.data.lists.iter().find(|l| l.name.eq_ignore_ascii_case(v)).map_or(0, |l| l.id);
+            let list = app
+                .data
+                .lists
+                .iter()
+                .find(|l| l.name.eq_ignore_ascii_case(v))
+                .map_or(0, |l| l.id);
             app.open_new_task(list);
         }
         if let Some(t) = &aid.quick {
@@ -600,30 +738,70 @@ impl App {
             }
         }
         if aid.buffers {
-            if let Some(c) = app.data.calendars.iter().find(|c| c.name == "Work").map(|c| c.id) {
-                *app.data.prefs.buffer_mut(c) = CalBuffer { calendar: c, enabled: true, before_min: 30, after_min: 15 };
+            if let Some(c) = app
+                .data
+                .calendars
+                .iter()
+                .find(|c| c.name == "Work")
+                .map(|c| c.id)
+            {
+                *app.data.prefs.buffer_mut(c) = CalBuffer {
+                    calendar: c,
+                    enabled: true,
+                    before_min: 30,
+                    after_min: 15,
+                };
             }
             // and the first lunch has its own: half an hour after
-            if let Some(e) = app.data.events.iter_mut().filter(|e| e.title == "Lunch").min_by_key(|e| e.start) {
-                e.buffer = Some(EventBuffer { before_min: 0, after_min: 30 });
+            if let Some(e) = app
+                .data
+                .events
+                .iter_mut()
+                .filter(|e| e.title == "Lunch")
+                .min_by_key(|e| e.start)
+            {
+                e.buffer = Some(EventBuffer {
+                    before_min: 0,
+                    after_min: 30,
+                });
             }
         }
         app.click_new_list = app.shot.is_some() && aid.new_list;
         app.quick_nav = app.shot.is_some() && aid.go_to;
         if let Some(v) = &aid.list_edit {
-            let id = app.data.lists.iter().find(|l| l.name.eq_ignore_ascii_case(v)).map_or(0, |l| l.id);
+            let id = app
+                .data
+                .lists
+                .iter()
+                .find(|l| l.name.eq_ignore_ascii_case(v))
+                .map_or(0, |l| l.id);
             if let Some(l) = app.data.lists.iter_mut().find(|l| l.id == id) {
                 l.icon = icons::LIST_ICONS[1].to_string();
             }
-            app.list_edit = Some(ListEdit { id, at: egui::pos2(400.0, 330.0), fresh: true, snapped: true });
+            app.list_edit = Some(ListEdit {
+                id,
+                at: egui::pos2(400.0, 330.0),
+                fresh: true,
+                snapped: true,
+            });
         }
         if let Some(kind) = aid.show_create {
             let hour = aid.create_at;
             let start = today.and_hms_opt(hour, 0, 0).unwrap();
-            app.open_create(start, 60, egui::Rect::from_min_size(egui::pos2(700.0, 300.0), egui::vec2(150.0, 100.0)));
+            app.open_create(
+                start,
+                60,
+                egui::Rect::from_min_size(egui::pos2(700.0, 300.0), egui::vec2(150.0, 100.0)),
+            );
             if kind == testaid::Create::Frame {
                 if let Some(c) = app.create.take() {
-                    app.open_new_frame(today, hour as i64 * 60, hour as i64 * 60 + 60, c.ev.calendar, String::new());
+                    app.open_new_frame(
+                        today,
+                        hour as i64 * 60,
+                        hour as i64 * 60 + 60,
+                        c.ev.calendar,
+                        String::new(),
+                    );
                     if let Some(fe) = &mut app.frame_editor {
                         fe.from_block = Some((c.ev.clone(), c.anchor_rect));
                     }
@@ -631,10 +809,18 @@ impl App {
             }
         }
         if let Some((title, _)) = app.shot.as_ref().and(aid.drag.as_ref()) {
-            app.drag_task = app.data.tasks.iter().find(|t| t.title.contains(title.as_str())).map(|t| t.id);
+            app.drag_task = app
+                .data
+                .tasks
+                .iter()
+                .find(|t| t.title.contains(title.as_str()))
+                .map(|t| t.id);
         }
         if let Some(v) = app.shot.as_ref().and(aid.update.as_ref()) {
-            app.update = crate::update::Check::Found(crate::update::Release { version: v.clone(), url: crate::update::RELEASES_PAGE.into() });
+            app.update = crate::update::Check::Found(crate::update::Release {
+                version: v.clone(),
+                url: crate::update::RELEASES_PAGE.into(),
+            });
         }
         if app.shot.is_some() && aid.show_frame {
             if let Some(id) = app.data.frames.first().map(|f| f.id) {
@@ -671,7 +857,12 @@ impl App {
         if self.shot.is_some() {
             return;
         }
-        let mut folded: Vec<String> = self.collapsed.iter().filter(|k| !k.starts_with("fly")).cloned().collect();
+        let mut folded: Vec<String> = self
+            .collapsed
+            .iter()
+            .filter(|k| !k.starts_with("fly"))
+            .cloned()
+            .collect();
         folded.sort();
         self.data.prefs.folded = folded;
         let now = self.data.prefs.sidebar_open;
@@ -725,21 +916,33 @@ impl App {
     /// The days shown by the current view.
     pub fn visible_days(&self) -> Vec<NaiveDate> {
         let p = &self.data.prefs;
-        let weekend_ok = |d: &NaiveDate| p.weekends_visible || d.weekday().num_days_from_monday() < 5;
+        let weekend_ok =
+            |d: &NaiveDate| p.weekends_visible || d.weekday().num_days_from_monday() < 5;
         match self.view {
-            View::Days(n) => (0..n as i64).map(|i| self.anchor + Duration::days(i)).collect(),
+            View::Days(n) => (0..n as i64)
+                .map(|i| self.anchor + Duration::days(i))
+                .collect(),
             View::Week | View::Agenda => {
                 let s = p.week_start(self.anchor);
-                (0..7).map(|i| s + Duration::days(i)).filter(weekend_ok).collect()
+                (0..7)
+                    .map(|i| s + Duration::days(i))
+                    .filter(weekend_ok)
+                    .collect()
             }
             View::TwoWeeks => {
                 let s = p.week_start(self.anchor);
-                (0..14).map(|i| s + Duration::days(i)).filter(weekend_ok).collect()
+                (0..14)
+                    .map(|i| s + Duration::days(i))
+                    .filter(weekend_ok)
+                    .collect()
             }
             View::Month => {
                 let first = self.anchor.with_day(1).unwrap();
                 let s = p.week_start(first);
-                (0..42).map(|i| s + Duration::days(i)).filter(weekend_ok).collect()
+                (0..42)
+                    .map(|i| s + Duration::days(i))
+                    .filter(weekend_ok)
+                    .collect()
             }
         }
     }
@@ -764,13 +967,21 @@ impl App {
     /// Whether the window beside a drawn block is up, as a task, an event
     /// or a frame: there is only ever one.
     pub fn block_window_open(&self) -> bool {
-        self.create.is_some() || self.frame_editor.as_ref().is_some_and(|f| f.from_block.is_some())
+        self.create.is_some()
+            || self
+                .frame_editor
+                .as_ref()
+                .is_some_and(|f| f.from_block.is_some())
     }
 
     /// Closes the window beside a drawn block, whichever kind it shows.
     pub fn close_block_window(&mut self) {
         self.create = None;
-        if self.frame_editor.as_ref().is_some_and(|f| f.from_block.is_some()) {
+        if self
+            .frame_editor
+            .as_ref()
+            .is_some_and(|f| f.from_block.is_some())
+        {
             self.frame_editor = None;
         }
     }
@@ -802,16 +1013,36 @@ impl App {
     /// Opens the frame editor on a new frame for `start_min..end_min` of a
     /// day: on weekdays it repeats Monday to Friday, on a weekend day just
     /// on that weekday. Subscribed calendars never get frames.
-    pub fn open_new_frame(&mut self, day: NaiveDate, start_min: i64, end_min: i64, calendar: u64, name: String) {
+    pub fn open_new_frame(
+        &mut self,
+        day: NaiveDate,
+        start_min: i64,
+        end_min: i64,
+        calendar: u64,
+        name: String,
+    ) {
         let calendar = if self.data.calendar(calendar).is_some_and(|c| c.is_local()) {
             calendar
         } else {
             self.data.first_own_calendar()
         };
-        let days = if day.weekday().num_days_from_monday() < 5 { FRAME_WEEKDAYS } else { day_bit(day) };
+        let days = if day.weekday().num_days_from_monday() < 5 {
+            FRAME_WEEKDAYS
+        } else {
+            day_bit(day)
+        };
         let id = self.data.new_id();
         self.frame_editor = Some(FrameEdit {
-            frame: Frame { id, name, calendar, start_min, end_min: end_min.max(start_min + 15), days, from: day, ..Default::default() },
+            frame: Frame {
+                id,
+                name,
+                calendar,
+                start_min,
+                end_min: end_min.max(start_min + 15),
+                days,
+                from: day,
+                ..Default::default()
+            },
             from_block: None,
             is_new: true,
             until_text: String::new(),
@@ -846,7 +1077,11 @@ impl App {
             }
         }
         self.commit();
-        self.say(ctx, trf("Frame skipped on {}", &[&day.format("%a, %b %-d")]), true);
+        self.say(
+            ctx,
+            trf("Frame skipped on {}", &[&day.format("%a, %b %-d")]),
+            true,
+        );
     }
 
     /// Puts a skipped day back into a frame.
@@ -863,11 +1098,21 @@ impl App {
     /// that can't be deleted here it is the way to leave it out.
     pub fn toggle_skip(&mut self, ctx: &egui::Context, id: u64) {
         self.snapshot();
-        let Some(e) = self.data.event_mut(id) else { return };
+        let Some(e) = self.data.event_mut(id) else {
+            return;
+        };
         e.skipped = !e.skipped;
         let now = e.skipped;
         self.commit();
-        self.say(ctx, if now { tr("Event skipped") } else { tr("Event no longer skipped") }, true);
+        self.say(
+            ctx,
+            if now {
+                tr("Event skipped")
+            } else {
+                tr("Event no longer skipped")
+            },
+            true,
+        );
     }
 
     pub fn delete_frame(&mut self, ctx: &egui::Context, id: u64) {
@@ -887,8 +1132,8 @@ impl App {
                 calendar: self.data.default_calendar(),
                 notes: String::new(),
                 task_id: None,
-            color: None,
-            ..Default::default()
+                color: None,
+                ..Default::default()
             },
             is_new: true,
             focus: true,
@@ -905,7 +1150,12 @@ impl App {
     /// Opens the editor on a new task with a block at `start`; the task is
     /// kept only once saved.
     pub fn open_new_task_at(&mut self, start: NaiveDateTime, mins: i64) {
-        let task = Task { id: self.data.new_id(), duration_min: Some(mins), list: self.data.default_list(), ..Default::default() };
+        let task = Task {
+            id: self.data.new_id(),
+            duration_min: Some(mins),
+            list: self.data.default_list(),
+            ..Default::default()
+        };
         let id = self.data.new_id();
         self.editor = Some(EventEdit {
             ev: Event {
@@ -939,7 +1189,17 @@ impl App {
     pub fn edit_event_at(&mut self, id: u64, anchor_rect: Option<egui::Rect>) {
         if let Some(ev) = self.shown_event(id) {
             let task = ev.task_id.and_then(|t| self.data.task(t)).map(TaskEdit::of);
-            self.editor = Some(EventEdit { base: Some(ev.clone()), ev, is_new: false, focus: true, anchor_rect, task, repeat: Repeat::None, ends: Ends::Never, scope_ask: None });
+            self.editor = Some(EventEdit {
+                base: Some(ev.clone()),
+                ev,
+                is_new: false,
+                focus: true,
+                anchor_rect,
+                task,
+                repeat: Repeat::None,
+                ends: Ends::Never,
+                scope_ask: None,
+            });
             self.create = None;
             self.selected = Some(id);
         }
@@ -981,8 +1241,14 @@ impl App {
     /// Runs a command as one undo step: saved when it went through, taken
     /// back when it was refused or changed nothing.
     pub fn act(&mut self, cmd: Command) -> Result<Outcome, Refusal> {
+        self.act_at(cmd, Self::now())
+    }
+
+    /// Runs a command through the same undo and save path as a GUI action,
+    /// using the caller's time (the IPC request carries one).
+    pub fn act_at(&mut self, cmd: Command, now: NaiveDateTime) -> Result<Outcome, Refusal> {
         self.snapshot();
-        let r = self.data.run(cmd, Self::now());
+        let r = self.data.run(cmd, now);
         match r {
             Ok(Outcome::Unchanged) | Err(_) => {
                 self.undo.pop();
@@ -990,6 +1256,36 @@ impl App {
             Ok(_) => self.commit(),
         }
         r
+    }
+
+    /// Handles at most one local IPC connection without waiting for another
+    /// one. The listener is temporarily taken so the request handler can
+    /// safely mutate the app.
+    pub fn poll_ipc(&mut self, ctx: &egui::Context) {
+        let Some(server) = self.ipc.take() else {
+            return;
+        };
+        let ctx = ctx.clone();
+        let result = server.poll(|request| match request {
+            crate::ipc::Request::Run { command, now } => {
+                let result = self.act_at(command, now);
+                self.tell(&ctx, &result);
+                crate::ipc::Response::Run { result }
+            }
+            crate::ipc::Request::Ask { query } => crate::ipc::Response::Ask {
+                answer: self.data.ask(query),
+            },
+            crate::ipc::Request::Preview { command, now } => {
+                let mut preview = self.data.clone();
+                crate::ipc::Response::Preview {
+                    result: preview.run(command, now),
+                }
+            }
+        });
+        match result {
+            Ok(_) => self.ipc = Some(server),
+            Err(error) => eprintln!("Katlendar IPC server stopped: {error:?}"),
+        }
     }
 
     /// Shows what came of a command.
@@ -1033,7 +1329,10 @@ impl App {
 
     /// Puts a task on the calendar and applies the due-date rules.
     pub fn schedule_task(&mut self, ctx: &egui::Context, task_id: u64, start: NaiveDateTime) {
-        if let Ok(Outcome::TaskScheduled { event, ask_due }) = self.act(Command::ScheduleTask { task: task_id, start }) {
+        if let Ok(Outcome::TaskScheduled { event, ask_due }) = self.act(Command::ScheduleTask {
+            task: task_id,
+            start,
+        }) {
             self.selected = Some(event);
             self.ask_due(ctx, task_id, ask_due);
         }
@@ -1055,7 +1354,11 @@ impl App {
     /// After a task's block was saved on a day past the task's due date:
     /// asks whether the due date moves to it.
     pub fn ask_due_of_block(&mut self, ctx: &egui::Context, r: &Result<Outcome, Refusal>) {
-        let (Ok(Outcome::TaskScheduled { event, ask_due }) | Ok(Outcome::EventSaved { event, ask_due, .. })) = r else { return };
+        let (Ok(Outcome::TaskScheduled { event, ask_due })
+        | Ok(Outcome::EventSaved { event, ask_due, .. })) = r
+        else {
+            return;
+        };
         if let Some(task) = self.data.event(*event).and_then(|e| e.task_id) {
             self.ask_due(ctx, task, *ask_due);
         }
@@ -1078,7 +1381,9 @@ impl App {
     /// keeps its length; onto an all-day spot it keeps its clock time and
     /// only changes day.
     pub fn paste_at(&mut self, at: NaiveDateTime, onto_all_day: Option<bool>) {
-        let Some(src) = self.clipboard.clone() else { return };
+        let Some(src) = self.clipboard.clone() else {
+            return;
+        };
         self.snapshot();
         let mut e = src.clone();
         e.id = self.data.new_id();
@@ -1090,7 +1395,11 @@ impl App {
         let len = src.end - src.start;
         let day_shift = Duration::days((at.date() - src.start.date()).num_days());
         let keep_clock = src.all_day || onto_all_day == Some(true);
-        e.start = if keep_clock { src.start + day_shift } else { at };
+        e.start = if keep_clock {
+            src.start + day_shift
+        } else {
+            at
+        };
         e.end = e.start + len;
         self.close_inline_editor();
         self.selected = Some(e.id);

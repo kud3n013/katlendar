@@ -1,12 +1,12 @@
 //! The task panel (left or right) and the bar above the calendar.
 
-use crate::strings::{tr, trf, trn};
-use crate::ids;
-use crate::motion;
-use crate::theme;
-use crate::icons;
 use crate::api::{Command, Outcome};
+use crate::icons;
+use crate::ids;
 use crate::model::*;
+use crate::motion;
+use crate::strings::{tr, trf, trn};
+use crate::theme;
 use crate::views::{context_menu, Menu};
 use crate::{fill_squircle, mix, rgb, App, Cmd, Shelf};
 use chrono::{Datelike, Duration, Local, NaiveDate};
@@ -14,9 +14,9 @@ use eframe::egui::{
     self, pos2, vec2, Align, Align2, Color32, FontId, Layout, Margin, Rect, RichText, Sense, Stroke,
 };
 
-mod toolbar;
 mod lists;
 mod rail;
+mod toolbar;
 
 /// A flat button that only shows its label.
 fn flat(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>) -> egui::Response {
@@ -45,7 +45,9 @@ fn task_check(ui: &mut egui::Ui, pal: &theme::Palette, on: &mut bool) -> egui::R
         *on = !*on;
         resp.mark_changed();
     }
-    let hot = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), motion::HOVER.secs());
+    let hot = ui
+        .ctx()
+        .animate_bool_with_time(resp.id, resp.hovered(), motion::HOVER.secs());
     paint_task_check(ui.painter(), pal, r.center(), *on, hot);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -55,16 +57,26 @@ fn task_check(ui: &mut egui::Ui, pal: &theme::Palette, on: &mut bool) -> egui::R
 fn paint_task_check(p: &egui::Painter, pal: &theme::Palette, c: egui::Pos2, done: bool, hot: f32) {
     let rad = TASK_CHECK_RING * 0.5;
     let s = TASK_CHECK_RING;
-    let tick = vec![c + vec2(-0.24 * s, 0.01 * s), c + vec2(-0.07 * s, 0.18 * s), c + vec2(0.25 * s, -0.16 * s)];
+    let tick = vec![
+        c + vec2(-0.24 * s, 0.01 * s),
+        c + vec2(-0.07 * s, 0.18 * s),
+        c + vec2(0.25 * s, -0.16 * s),
+    ];
     if done {
         // a little lighter while hovered, so it still answers the pointer
         p.circle_filled(c, rad, mix(pal.accent, pal.side, 0.15 * hot));
-        p.add(egui::Shape::line(tick, Stroke::new(theme::stroke::FOCUS, Color32::WHITE)));
+        p.add(egui::Shape::line(
+            tick,
+            Stroke::new(theme::stroke::FOCUS, Color32::WHITE),
+        ));
     } else {
         let edge = mix(pal.control_edge, pal.accent, hot);
         if hot > 0.0 {
             p.circle_filled(c, rad, pal.accent.gamma_multiply(0.10 * hot));
-            p.add(egui::Shape::line(tick, Stroke::new(theme::stroke::FOCUS, pal.accent.gamma_multiply(0.55 * hot))));
+            p.add(egui::Shape::line(
+                tick,
+                Stroke::new(theme::stroke::FOCUS, pal.accent.gamma_multiply(0.55 * hot)),
+            ));
         }
         p.circle_stroke(c, rad - 0.75, Stroke::new(1.5, edge));
     }
@@ -74,7 +86,10 @@ fn paint_task_check(p: &egui::Painter, pal: &theme::Palette, c: egui::Pos2, done
 fn shelf_of(key: &str) -> Option<Shelf> {
     match key {
         "done" => Some(Shelf::Done),
-        _ => match ["overdue", "today", "tomorrow", "soon"].into_iter().find(|k| *k == key) {
+        _ => match ["overdue", "today", "tomorrow", "soon"]
+            .into_iter()
+            .find(|k| *k == key)
+        {
             Some(k) => Some(Shelf::Due(k)),
             None => key.strip_prefix("list")?.parse().ok().map(Shelf::List),
         },
@@ -83,14 +98,33 @@ fn shelf_of(key: &str) -> Option<Shelf> {
 
 /// A flat icon button: a Lucide glyph on a squircle that glows on hover.
 /// `c` is (side, muted, text) from the palette.
-pub fn icon_btn(ui: &mut egui::Ui, glyph: &str, size: f32, tip: &str, c: (Color32, Color32, Color32)) -> egui::Response {
+pub fn icon_btn(
+    ui: &mut egui::Ui,
+    glyph: &str,
+    size: f32,
+    tip: &str,
+    c: (Color32, Color32, Color32),
+) -> egui::Response {
     let (side, muted, text) = c;
     let (r, resp) = ui.allocate_exact_size(vec2(size + 12.0, size + 12.0), Sense::click());
-    let glow = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), motion::HOVER.secs());
+    let glow = ui
+        .ctx()
+        .animate_bool_with_time(resp.id, resp.hovered(), motion::HOVER.secs());
     if glow > 0.0 {
-        fill_squircle(ui.painter(), r, theme::radius::BLOCK, mix(side, text, 0.08 * glow));
+        fill_squircle(
+            ui.painter(),
+            r,
+            theme::radius::BLOCK,
+            mix(side, text, 0.08 * glow),
+        );
     }
-    ui.painter().text(r.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(size), mix(muted, text, 0.6 * glow));
+    ui.painter().text(
+        r.center(),
+        Align2::CENTER_CENTER,
+        glyph,
+        FontId::proportional(size),
+        mix(muted, text, 0.6 * glow),
+    );
     if tip.is_empty() {
         resp
     } else {
@@ -103,16 +137,41 @@ pub fn icon_btn(ui: &mut egui::Ui, glyph: &str, size: f32, tip: &str, c: (Color3
 /// row is lit; the button gets its own squircle while it is hovered or
 /// `held` (its menu is open). The squircle lets the row's colour through.
 #[allow(clippy::too_many_arguments)]
-fn row_btn(ui: &egui::Ui, r: Rect, resp: &egui::Response, glyph: &str, size: f32, glow: f32, held: bool, hot: Color32, (muted, text): (Color32, Color32)) {
+fn row_btn(
+    ui: &egui::Ui,
+    r: Rect,
+    resp: &egui::Response,
+    glyph: &str,
+    size: f32,
+    glow: f32,
+    held: bool,
+    hot: Color32,
+    (muted, text): (Color32, Color32),
+) {
     let on = resp.hovered() || held;
     if glow <= 0.0 && !on {
         return;
     }
     if on {
-        fill_squircle(ui.painter(), r, theme::radius::BLOCK, text.gamma_multiply(0.09));
+        fill_squircle(
+            ui.painter(),
+            r,
+            theme::radius::BLOCK,
+            text.gamma_multiply(0.09),
+        );
     }
-    let c = if on { hot } else { muted.gamma_multiply(glow.max(0.0)) };
-    ui.painter().text(r.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(size), c);
+    let c = if on {
+        hot
+    } else {
+        muted.gamma_multiply(glow.max(0.0))
+    };
+    ui.painter().text(
+        r.center(),
+        Align2::CENTER_CENTER,
+        glyph,
+        FontId::proportional(size),
+        c,
+    );
 }
 
 /// How wide the folded task panel is, and its list buttons.
@@ -124,7 +183,13 @@ const RAIL_ICON: f32 = 34.0;
 /// The panel's tools and their sizes, from the outer corner of its bottom
 /// row inward; the rail stacks them the other way, settings at the bottom.
 /// Help holds the guide and the keyboard shortcuts, so no two read alike.
-const TOOLS: [(&str, f32); 5] = [(icons::SETTINGS, 16.0), (icons::HELP, 16.0), (icons::TERMINAL, 15.0), (icons::SEARCH, 15.0), (icons::SHUFFLE, 15.0)];
+const TOOLS: [(&str, f32); 5] = [
+    (icons::SETTINGS, 16.0),
+    (icons::HELP, 16.0),
+    (icons::TERMINAL, 15.0),
+    (icons::SEARCH, 15.0),
+    (icons::SHUFFLE, 15.0),
+];
 /// How wide a list hanging beside the rail is.
 const FLYER_W: f32 = 300.0;
 /// How long a flyer stays after the pointer leaves it.
@@ -161,7 +226,12 @@ impl App {
         self.snapshot();
         let mut list = list;
         if let Some(name) = &q.list_name {
-            let found = self.data.lists.iter().find(|l| l.name.to_lowercase() == name.to_lowercase()).map(|l| l.id);
+            let found = self
+                .data
+                .lists
+                .iter()
+                .find(|l| l.name.to_lowercase() == name.to_lowercase())
+                .map(|l| l.id);
             list = match found {
                 Some(id) => id,
                 None => self.new_list(name),
@@ -207,7 +277,11 @@ impl App {
         self.ui_new_list(ctx);
         // closed, it folds to a strip of list icons; in between, the panel
         // grows out of the strip or shrinks back into it
-        let mut t = motion::ease_in_out(ctx.animate_bool_with_time(ids::morph(), open, motion::LONG.secs()));
+        let mut t = motion::ease_in_out(ctx.animate_bool_with_time(
+            ids::morph(),
+            open,
+            motion::LONG.secs(),
+        ));
         if let Some(m) = self.shot.as_ref().and(crate::testaid::get().morph) {
             t = m;
         }
@@ -220,7 +294,11 @@ impl App {
             self.ui_morph(ui, ctx, right, today, t, c);
             return;
         }
-        let panel = if right { egui::Panel::right("tasks") } else { egui::Panel::left("tasks") };
+        let panel = if right {
+            egui::Panel::right("tasks")
+        } else {
+            egui::Panel::left("tasks")
+        };
         let mut still_open = open;
         let shown = panel
             .resizable(true)
@@ -229,7 +307,9 @@ impl App {
             .show_separator_line(false)
             .drag_to_open(false)
             .frame(egui::Frame::new().fill(side))
-            .show_collapsible(ui, &mut still_open, |ui| self.panel_body(ui, ctx, right, today, c));
+            .show_collapsible(ui, &mut still_open, |ui| {
+                self.panel_body(ui, ctx, right, today, c)
+            });
         match shown {
             Some(s) => {
                 let w = s.response.rect.width();
@@ -252,23 +332,53 @@ impl App {
     }
 
     /// The panel's insides: the bottom row under the lists.
-    fn panel_body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, right: bool, today: NaiveDate, c: (Color32, Color32, Color32)) {
+    fn panel_body(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        right: bool,
+        today: NaiveDate,
+        c: (Color32, Color32, Color32),
+    ) {
         let side = self.pal.side;
         egui::Panel::bottom(ids::panel_bottom())
             .show_separator_line(false)
-            .frame(egui::Frame::new().fill(side).inner_margin(Margin { left: 10, right: 10, top: 4, bottom: 8 }))
+            .frame(egui::Frame::new().fill(side).inner_margin(Margin {
+                left: 10,
+                right: 10,
+                top: 4,
+                bottom: 8,
+            }))
             .show(ui, |ui| self.panel_bottom(ui, ctx, right, c));
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(side).inner_margin(Margin { left: 14, right: 12, top: 10, bottom: 0 }))
+            .frame(egui::Frame::new().fill(side).inner_margin(Margin {
+                left: 14,
+                right: 12,
+                top: 10,
+                bottom: 0,
+            }))
             .show(ui, |ui| self.panel_main(ui, ctx, right, today, c));
     }
 
     /// Keeps where the icons seen this frame sit, from the outer edge and
     /// top of `outer`, as the rail's places or the panel's.
     fn measure(&mut self, outer: Rect, right: bool, rail: bool) {
-        let rel = |p: egui::Pos2| vec2(if right { outer.right() - p.x } else { p.x - outer.left() }, p.y - outer.top());
+        let rel = |p: egui::Pos2| {
+            vec2(
+                if right {
+                    outer.right() - p.x
+                } else {
+                    p.x - outer.left()
+                },
+                p.y - outer.top(),
+            )
+        };
         let seen = std::mem::take(&mut self.morph.seen);
-        let map = if rail { &mut self.morph.rail } else { &mut self.morph.panel };
+        let map = if rail {
+            &mut self.morph.rail
+        } else {
+            &mut self.morph.panel
+        };
         map.clear();
         for (shelf, p) in seen {
             map.insert(shelf, rel(p));
@@ -285,89 +395,184 @@ impl App {
     /// the rail's width, uncovering the full panel as it fades in while the
     /// rail's tools fade out. The menu button stays where it is in both,
     /// and each list's icon glides from its button to its heading.
-    fn ui_morph(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, right: bool, today: NaiveDate, t: f32, c: (Color32, Color32, Color32)) {
+    fn ui_morph(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        right: bool,
+        today: NaiveDate,
+        t: f32,
+        c: (Color32, Color32, Color32),
+    ) {
         let (side, text) = (self.pal.side, self.pal.text);
-        let full_w = if self.morph.width > 0.0 { self.morph.width } else { self.data.prefs.sidebar_w };
+        let full_w = if self.morph.width > 0.0 {
+            self.morph.width
+        } else {
+            self.data.prefs.sidebar_w
+        };
         let w = egui::lerp(RAIL_W..=full_w, t);
-        let panel = if right { egui::Panel::right(ids::morph_panel()) } else { egui::Panel::left(ids::morph_panel()) };
-        panel.resizable(false).exact_size(w).show_separator_line(false).frame(egui::Frame::new().fill(side)).show(ui, |ui| {
-            let outer = ui.max_rect();
-            let clip = outer.intersect(ui.clip_rect());
-            // a strip of `width` along the outer edge, from `top` down
-            let strip = |width: f32, top: f32| {
-                let x = if right { outer.right() - width } else { outer.left() };
-                Rect::from_min_max(pos2(x, outer.top() + top), pos2(x + width, outer.bottom()))
-            };
-            // the panel at its full width, uncovered as this one widens
-            self.morph.moving = true;
-            let mut full = ui.new_child(egui::UiBuilder::new().max_rect(strip(full_w, 0.0)).id_salt("morph_full"));
-            full.set_clip_rect(clip);
-            full.set_opacity(t);
-            self.panel_body(&mut full, ctx, right, today, c);
-            self.morph.moving = false;
-            self.measure(outer, right, false);
-            // the rail's tools and an unseen copy of its buttons, to learn
-            // where they sit
-            let mut col = ui.new_child(egui::UiBuilder::new().max_rect(strip(RAIL_W, 10.0)).id_salt("morph_rail"));
-            col.set_clip_rect(clip);
-            self.morph.moving = true;
-            self.rail_tools_panel(&mut col, ctx, c, None);
-            self.morph.moving = false;
-            let shelves = self.shelves(today);
-            col.scope_builder(egui::UiBuilder::new().invisible(), |ui| {
-                egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| {
-                    self.rail_icons(ui, ctx, c, &shelves);
-                });
-            });
-            self.measure(outer, right, true);
-            // the menu button, in the same place on the rail and the panel
-            let at = strip(RAIL_W, 10.0).center_top() + vec2(0.0, 14.5);
-            let mut b = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(at, vec2(29.0, 29.0))).id_salt("morph_menu"));
-            if icon_btn(&mut b, icons::MENU, 17.0, &self.tip(tr("Show the task panel"), Cmd::ToggleTasks), c).clicked() {
-                self.run(ctx, Cmd::ToggleTasks);
-            }
-            // the gliding icons
-            let p = ui.painter().with_clip_rect(clip);
-            let abs = |v: egui::Vec2| pos2(if right { outer.right() - v.x } else { outer.left() + v.x }, outer.top() + v.y);
-            let view = self.morph.view;
-            for (shelf, glyph, color) in &shelves {
-                let from = self.morph.rail.get(shelf).copied();
-                let to = self.morph.panel.get(shelf).copied();
-                // an icon with no place on one side fades there instead
-                let (at, alpha) = match (from, to) {
-                    (Some(a), Some(b)) => (a + (b - a) * t, if view.is_none_or(|v| v.contains(b.y)) { 1.0 } else { 1.0 - t }),
-                    (Some(a), None) => (a, 1.0 - t),
-                    (None, Some(b)) => (b, t),
-                    (None, None) => continue,
+        let panel = if right {
+            egui::Panel::right(ids::morph_panel())
+        } else {
+            egui::Panel::left(ids::morph_panel())
+        };
+        panel
+            .resizable(false)
+            .exact_size(w)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(side))
+            .show(ui, |ui| {
+                let outer = ui.max_rect();
+                let clip = outer.intersect(ui.clip_rect());
+                // a strip of `width` along the outer edge, from `top` down
+                let strip = |width: f32, top: f32| {
+                    let x = if right {
+                        outer.right() - width
+                    } else {
+                        outer.left()
+                    };
+                    Rect::from_min_max(pos2(x, outer.top() + top), pos2(x + width, outer.bottom()))
                 };
-                let at = abs(at);
-                let soft = mix(*color, text, 0.25);
-                let tile = Rect::from_center_size(at, vec2(RAIL_ICON, RAIL_ICON));
-                fill_squircle(&p, tile, theme::radius::BLOCK, mix(side, soft, 0.04).gamma_multiply(alpha * (1.0 - t)));
-                let color = color.gamma_multiply(alpha);
-                if glyph.is_empty() {
-                    p.circle_stroke(at, 5.5, Stroke::new(theme::stroke::FOCUS, color));
-                } else {
-                    let size = egui::lerp(theme::size::UI..=theme::size::UI, t);
-                    p.text(at, Align2::CENTER_CENTER, glyph, FontId::proportional(size), color);
+                // the panel at its full width, uncovered as this one widens
+                self.morph.moving = true;
+                let mut full = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(strip(full_w, 0.0))
+                        .id_salt("morph_full"),
+                );
+                full.set_clip_rect(clip);
+                full.set_opacity(t);
+                self.panel_body(&mut full, ctx, right, today, c);
+                self.morph.moving = false;
+                self.measure(outer, right, false);
+                // the rail's tools and an unseen copy of its buttons, to learn
+                // where they sit
+                let mut col = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(strip(RAIL_W, 10.0))
+                        .id_salt("morph_rail"),
+                );
+                col.set_clip_rect(clip);
+                self.morph.moving = true;
+                self.rail_tools_panel(&mut col, ctx, c, None);
+                self.morph.moving = false;
+                let shelves = self.shelves(today);
+                col.scope_builder(egui::UiBuilder::new().invisible(), |ui| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::new())
+                        .show(ui, |ui| {
+                            self.rail_icons(ui, ctx, c, &shelves);
+                        });
+                });
+                self.measure(outer, right, true);
+                // the menu button, in the same place on the rail and the panel
+                let at = strip(RAIL_W, 10.0).center_top() + vec2(0.0, 14.5);
+                let mut b = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(Rect::from_center_size(at, vec2(29.0, 29.0)))
+                        .id_salt("morph_menu"),
+                );
+                if icon_btn(
+                    &mut b,
+                    icons::MENU,
+                    17.0,
+                    &self.tip(tr("Show the task panel"), Cmd::ToggleTasks),
+                    c,
+                )
+                .clicked()
+                {
+                    self.run(ctx, Cmd::ToggleTasks);
                 }
-            }
-            // the tools glide between the rail's column and the panel's row
-            let muted = self.pal.muted;
-            let undo = motion::ease_in_out(ctx.animate_bool_with_time(ids::undo_button(), !self.undo.is_empty(), motion::NORMAL.secs()));
-            for (g, size) in std::iter::once((icons::UNDO, 16.0)).chain(TOOLS) {
-                let key = Shelf::Tool(g);
-                let (Some(a), Some(b)) = (self.morph.rail.get(&key).copied(), self.morph.panel.get(&key).copied()) else { continue };
-                let alpha = if g == icons::UNDO { undo } else { 1.0 };
-                p.text(abs(a + (b - a) * t), Align2::CENTER_CENTER, g, FontId::proportional(size), muted.gamma_multiply(alpha));
-            }
-        });
+                // the gliding icons
+                let p = ui.painter().with_clip_rect(clip);
+                let abs = |v: egui::Vec2| {
+                    pos2(
+                        if right {
+                            outer.right() - v.x
+                        } else {
+                            outer.left() + v.x
+                        },
+                        outer.top() + v.y,
+                    )
+                };
+                let view = self.morph.view;
+                for (shelf, glyph, color) in &shelves {
+                    let from = self.morph.rail.get(shelf).copied();
+                    let to = self.morph.panel.get(shelf).copied();
+                    // an icon with no place on one side fades there instead
+                    let (at, alpha) = match (from, to) {
+                        (Some(a), Some(b)) => (
+                            a + (b - a) * t,
+                            if view.is_none_or(|v| v.contains(b.y)) {
+                                1.0
+                            } else {
+                                1.0 - t
+                            },
+                        ),
+                        (Some(a), None) => (a, 1.0 - t),
+                        (None, Some(b)) => (b, t),
+                        (None, None) => continue,
+                    };
+                    let at = abs(at);
+                    let soft = mix(*color, text, 0.25);
+                    let tile = Rect::from_center_size(at, vec2(RAIL_ICON, RAIL_ICON));
+                    fill_squircle(
+                        &p,
+                        tile,
+                        theme::radius::BLOCK,
+                        mix(side, soft, 0.04).gamma_multiply(alpha * (1.0 - t)),
+                    );
+                    let color = color.gamma_multiply(alpha);
+                    if glyph.is_empty() {
+                        p.circle_stroke(at, 5.5, Stroke::new(theme::stroke::FOCUS, color));
+                    } else {
+                        let size = egui::lerp(theme::size::UI..=theme::size::UI, t);
+                        p.text(
+                            at,
+                            Align2::CENTER_CENTER,
+                            glyph,
+                            FontId::proportional(size),
+                            color,
+                        );
+                    }
+                }
+                // the tools glide between the rail's column and the panel's row
+                let muted = self.pal.muted;
+                let undo = motion::ease_in_out(ctx.animate_bool_with_time(
+                    ids::undo_button(),
+                    !self.undo.is_empty(),
+                    motion::NORMAL.secs(),
+                ));
+                for (g, size) in std::iter::once((icons::UNDO, 16.0)).chain(TOOLS) {
+                    let key = Shelf::Tool(g);
+                    let (Some(a), Some(b)) = (
+                        self.morph.rail.get(&key).copied(),
+                        self.morph.panel.get(&key).copied(),
+                    ) else {
+                        continue;
+                    };
+                    let alpha = if g == icons::UNDO { undo } else { 1.0 };
+                    p.text(
+                        abs(a + (b - a) * t),
+                        Align2::CENTER_CENTER,
+                        g,
+                        FontId::proportional(size),
+                        muted.gamma_multiply(alpha),
+                    );
+                }
+            });
         ctx.request_repaint();
     }
 
     /// The row of buttons at the bottom of the panel: the new-list button in
     /// the inner corner, preferences in the outer one.
-    fn panel_bottom(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, right: bool, c: (Color32, Color32, Color32)) {
+    fn panel_bottom(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        right: bool,
+        c: (Color32, Color32, Color32),
+    ) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             // from the outer corner inward, undo last
@@ -381,13 +586,19 @@ impl App {
                 let b = icon_btn(ui, icons::PLUS, 17.0, tr("New task list"), c);
                 if b.clicked() || std::mem::take(&mut app.click_new_list) {
                     // opens upward, from the button's outer corner
-                    let (at, pivot) = if right { (b.rect.right_top(), Align2::RIGHT_BOTTOM) } else { (b.rect.left_top(), Align2::LEFT_BOTTOM) };
+                    let (at, pivot) = if right {
+                        (b.rect.right_top(), Align2::RIGHT_BOTTOM)
+                    } else {
+                        (b.rect.left_top(), Align2::LEFT_BOTTOM)
+                    };
                     app.start_new_list(at - vec2(0.0, 4.0), pivot);
                 }
             };
             if right {
                 tools(ui, self);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| new_list(ui, self));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    new_list(ui, self)
+                });
             } else {
                 new_list(ui, self);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| tools(ui, self));
@@ -401,16 +612,35 @@ impl App {
         let muted = self.pal.muted;
         ui.set_min_width(220.0);
         let p = &mut self.data.prefs;
-        ui.label(RichText::new(tr("Pinned lists")).color(muted).size(theme::size::SMALL));
-        let mut ch = ui.checkbox(&mut p.show_due_today, tr("Due today")).changed();
-        ch |= ui.checkbox(&mut p.show_due_tomorrow, tr("Due tomorrow")).changed();
+        ui.label(
+            RichText::new(tr("Pinned lists"))
+                .color(muted)
+                .size(theme::size::SMALL),
+        );
+        let mut ch = ui
+            .checkbox(&mut p.show_due_today, tr("Due today"))
+            .changed();
+        ch |= ui
+            .checkbox(&mut p.show_due_tomorrow, tr("Due tomorrow"))
+            .changed();
         ch |= ui.checkbox(&mut p.show_due_soon, tr("Due soon")).changed();
         ui.separator();
-        ch |= ui.checkbox(&mut p.show_scheduled_tasks, tr("Show scheduled tasks")).changed();
-        ch |= ui.checkbox(&mut p.due_on_calendar, tr("Due dates on the calendar")).changed();
+        ch |= ui
+            .checkbox(&mut p.show_scheduled_tasks, tr("Show scheduled tasks"))
+            .changed();
+        ch |= ui
+            .checkbox(&mut p.due_on_calendar, tr("Due dates on the calendar"))
+            .changed();
         ui.separator();
-        ui.label(RichText::new(tr("Sort by")).color(muted).size(theme::size::SMALL));
-        for (i, n) in [tr("My order"), tr("Due date"), tr("Importance")].iter().enumerate() {
+        ui.label(
+            RichText::new(tr("Sort by"))
+                .color(muted)
+                .size(theme::size::SMALL),
+        );
+        for (i, n) in [tr("My order"), tr("Due date"), tr("Importance")]
+            .iter()
+            .enumerate()
+        {
             crate::controls::radio_value(ui, &mut self.sort_by, i, *n);
         }
         if ch {
@@ -420,12 +650,27 @@ impl App {
 
     /// Everything above the bottom row: the title with the panel's toggle
     /// and list options, the tag filter and the task lists.
-    fn panel_main(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, right: bool, today: NaiveDate, c: (Color32, Color32, Color32)) {
+    fn panel_main(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        right: bool,
+        today: NaiveDate,
+        c: (Color32, Color32, Color32),
+    ) {
         let (muted, border) = (self.pal.muted, self.pal.border);
         // the collapse toggle in the outer corner, then the title; the
         // list options in the inner one
         let toggle = |ui: &mut egui::Ui, app: &mut App| {
-            if icon_btn(ui, icons::MENU, 17.0, &app.tip(tr("Hide the task panel"), Cmd::ToggleTasks), c).clicked() {
+            if icon_btn(
+                ui,
+                icons::MENU,
+                17.0,
+                &app.tip(tr("Hide the task panel"), Cmd::ToggleTasks),
+                c,
+            )
+            .clicked()
+            {
                 app.run(ctx, Cmd::ToggleTasks);
             }
         };
@@ -436,7 +681,11 @@ impl App {
                 // folds; drawn in a child, as sticking out past the panel's
                 // margin would make the panel widen itself every frame
                 let (slot, _) = ui.allocate_exact_size(vec2(29.0, 29.0), Sense::hover());
-                let mut b = ui.new_child(egui::UiBuilder::new().max_rect(slot.translate(vec2(-2.5, 0.0))).id_salt("panel_menu"));
+                let mut b = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(slot.translate(vec2(-2.5, 0.0)))
+                        .id_salt("panel_menu"),
+                );
                 toggle(&mut b, self);
                 ui.add_space(theme::space::SNUG);
             }
@@ -447,13 +696,22 @@ impl App {
                     ui.add_space(theme::space::TIGHT);
                 }
                 ui.spacing_mut().item_spacing.x = theme::space::TIGHT;
-                ui.menu_button(RichText::new(icons::SLIDERS).size(theme::size::UI).color(muted), |ui| self.list_options(ui))
+                ui.menu_button(
+                    RichText::new(icons::SLIDERS)
+                        .size(theme::size::UI)
+                        .color(muted),
+                    |ui| self.list_options(ui),
+                )
                 .response
                 .on_hover_text(tr("List options"));
                 // fold every list, or open them all once all are folded
                 let keys = self.section_keys(today);
                 let all_shut = keys.iter().all(|k| self.collapsed.contains(k));
-                let (glyph, tip) = if all_shut { (icons::CHEVRONS_UP_DOWN, tr("Expand all lists")) } else { (icons::CHEVRONS_DOWN_UP, tr("Collapse all lists")) };
+                let (glyph, tip) = if all_shut {
+                    (icons::CHEVRONS_UP_DOWN, tr("Expand all lists"))
+                } else {
+                    (icons::CHEVRONS_DOWN_UP, tr("Collapse all lists"))
+                };
                 if icon_btn(ui, glyph, 16.0, tip, c).clicked() {
                     if all_shut {
                         for k in &keys {
@@ -467,7 +725,13 @@ impl App {
             });
         });
         // tags as a quick filter
-        let mut tags: Vec<String> = self.data.tasks.iter().filter(|t| !t.done).flat_map(|t| t.tags.clone()).collect();
+        let mut tags: Vec<String> = self
+            .data
+            .tasks
+            .iter()
+            .filter(|t| !t.done)
+            .flat_map(|t| t.tags.clone())
+            .collect();
         tags.sort();
         tags.dedup();
         if !tags.is_empty() {
@@ -476,7 +740,15 @@ impl App {
                 ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
                 for t in &tags {
                     let on = self.filter_tag.as_deref() == Some(t.as_str());
-                    if ui.selectable_label(on, RichText::new(format!("#{t}")).size(theme::size::SMALL).color(if on { Color32::WHITE } else { muted })).clicked() {
+                    if ui
+                        .selectable_label(
+                            on,
+                            RichText::new(format!("#{t}"))
+                                .size(theme::size::SMALL)
+                                .color(if on { Color32::WHITE } else { muted }),
+                        )
+                        .clicked()
+                    {
                         self.filter_tag = if on { None } else { Some(t.clone()) };
                     }
                 }
@@ -484,60 +756,104 @@ impl App {
         }
         ui.add_space(theme::space::ITEM);
 
-                // which tasks go where
-                let p = self.data.prefs.clone();
-                let tag = self.filter_tag.clone();
-                let groups = self.due_groups(today, tag.as_deref());
-                let open_tasks = self.open_tasks(tag.as_deref());
-                let ids = |f: &dyn Fn(&Task) -> bool| -> Vec<u64> { open_tasks.iter().filter(|t| f(t)).map(|t| t.id).collect() };
-                let visible_in_list = |t: &Task| p.show_scheduled_tasks || !self.data.task_is_scheduled(t.id);
-                let mut lists: Vec<(u64, String, String, Color32, Vec<u64>)> = Vec::new();
-                for id in std::iter::once(0).chain(self.data.lists.iter().map(|l| l.id)) {
-                    let (_, color, icon) = self.data.list_look(id);
-                    let name = self.data.list_title(id);
-                    lists.push((id, name, icon, rgb(color), ids(&|t| t.list == id && visible_in_list(t))));
-                }
-                let done_ids = self.done_ids();
+        // which tasks go where
+        let p = self.data.prefs.clone();
+        let tag = self.filter_tag.clone();
+        let groups = self.due_groups(today, tag.as_deref());
+        let open_tasks = self.open_tasks(tag.as_deref());
+        let ids = |f: &dyn Fn(&Task) -> bool| -> Vec<u64> {
+            open_tasks.iter().filter(|t| f(t)).map(|t| t.id).collect()
+        };
+        let visible_in_list =
+            |t: &Task| p.show_scheduled_tasks || !self.data.task_is_scheduled(t.id);
+        let mut lists: Vec<(u64, String, String, Color32, Vec<u64>)> = Vec::new();
+        for id in std::iter::once(0).chain(self.data.lists.iter().map(|l| l.id)) {
+            let (_, color, icon) = self.data.list_look(id);
+            let name = self.data.list_title(id);
+            lists.push((
+                id,
+                name,
+                icon,
+                rgb(color),
+                ids(&|t| t.list == id && visible_in_list(t)),
+            ));
+        }
+        let done_ids = self.done_ids();
 
-                // the bar gets its own lane beside the lists instead of
-                // floating over them, with room for their washes, which
-                // reach 6 points past the content
-                ui.spacing_mut().scroll = egui::style::ScrollStyle { bar_inner_margin: 9.0, ..egui::style::ScrollStyle::solid() };
-                let mut area = egui::ScrollArea::vertical().id_salt("tasklist").auto_shrink([false, false]);
-                if self.morph.moving {
-                    // the moving copy shows the list as far down as the panel had it
-                    area = area.vertical_scroll_offset(self.morph.scroll);
-                }
-                let out = area.show(ui, |ui| {
-                    // every section is drawn alike: a header row (icon, name,
-                    // count, then its actions) and its tasks, flat on the
-                    // panel. A thin line parts the pinned groups, the lists
-                    // and Completed.
-                    let divider = |ui: &mut egui::Ui| {
-                        ui.add_space(theme::space::TIGHT);
-                        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), theme::stroke::HAIR), Sense::hover());
-                        ui.painter().rect_filled(r, 0.0, border);
-                        ui.add_space(theme::space::TIGHT);
-                    };
-                    // room for a list's drop wash, which reaches above its heading
-                    ui.add_space(theme::space::SNUG);
-                    for (key, name, icon, color, items) in &groups {
-                        self.section(ui, ctx, key, name, Some((icon, *color)), *color, items, None);
-                    }
-                    if !groups.is_empty() {
-                        divider(ui);
-                    }
-                    for (id, name, icon, color, items) in &lists {
-                        let glyph = Some((icon.as_str(), *color)).filter(|g| !g.0.is_empty());
-                        self.section(ui, ctx, &format!("list{id}"), name, glyph, *color, items, Some(*id));
-                    }
-                    if !done_ids.is_empty() {
-                        divider(ui);
-                        self.section(ui, ctx, "done", tr("Completed"), Some((icons::CHECK, muted)), muted, &done_ids, None);
-                    }
-                    ui.add_space(theme::space::INSET);
-                    ui.add_space(theme::space::SECTION);
-                });
+        // the bar gets its own lane beside the lists instead of
+        // floating over them, with room for their washes, which
+        // reach 6 points past the content
+        ui.spacing_mut().scroll = egui::style::ScrollStyle {
+            bar_inner_margin: 9.0,
+            ..egui::style::ScrollStyle::solid()
+        };
+        let mut area = egui::ScrollArea::vertical()
+            .id_salt("tasklist")
+            .auto_shrink([false, false]);
+        if self.morph.moving {
+            // the moving copy shows the list as far down as the panel had it
+            area = area.vertical_scroll_offset(self.morph.scroll);
+        }
+        let out = area.show(ui, |ui| {
+            // every section is drawn alike: a header row (icon, name,
+            // count, then its actions) and its tasks, flat on the
+            // panel. A thin line parts the pinned groups, the lists
+            // and Completed.
+            let divider = |ui: &mut egui::Ui| {
+                ui.add_space(theme::space::TIGHT);
+                let (r, _) = ui.allocate_exact_size(
+                    vec2(ui.available_width(), theme::stroke::HAIR),
+                    Sense::hover(),
+                );
+                ui.painter().rect_filled(r, 0.0, border);
+                ui.add_space(theme::space::TIGHT);
+            };
+            // room for a list's drop wash, which reaches above its heading
+            ui.add_space(theme::space::SNUG);
+            for (key, name, icon, color, items) in &groups {
+                self.section(
+                    ui,
+                    ctx,
+                    key,
+                    name,
+                    Some((icon, *color)),
+                    *color,
+                    items,
+                    None,
+                );
+            }
+            if !groups.is_empty() {
+                divider(ui);
+            }
+            for (id, name, icon, color, items) in &lists {
+                let glyph = Some((icon.as_str(), *color)).filter(|g| !g.0.is_empty());
+                self.section(
+                    ui,
+                    ctx,
+                    &format!("list{id}"),
+                    name,
+                    glyph,
+                    *color,
+                    items,
+                    Some(*id),
+                );
+            }
+            if !done_ids.is_empty() {
+                divider(ui);
+                self.section(
+                    ui,
+                    ctx,
+                    "done",
+                    tr("Completed"),
+                    Some((icons::CHECK, muted)),
+                    muted,
+                    &done_ids,
+                    None,
+                );
+            }
+            ui.add_space(theme::space::INSET);
+            ui.add_space(theme::space::SECTION);
+        });
         if !self.morph.moving {
             self.morph.scroll = out.state.clamped_offset().y;
         }
@@ -561,18 +877,39 @@ impl App {
         let collapsed = self.collapsed.contains(key);
         // a task dragged from another list can be dropped anywhere on this
         // one: its heading or its tasks. The mark goes under both.
-        let drop_task = self.drag_task.filter(|_| list.is_some_and(|l| l == 0 || self.data.lists.iter().any(|x| x.id == l && !x.read_only)));
-        let drop_task = drop_task.filter(|t| self.data.task(*t).is_some_and(|t| Some(t.list) != list && !t.done));
+        let drop_task = self.drag_task.filter(|_| {
+            list.is_some_and(|l| {
+                l == 0 || self.data.lists.iter().any(|x| x.id == l && !x.read_only)
+            })
+        });
+        let drop_task = drop_task.filter(|t| {
+            self.data
+                .task(*t)
+                .is_some_and(|t| Some(t.list) != list && !t.done)
+        });
         let drop_mark = ui.painter().add(egui::Shape::Noop);
         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
         // the menu button sits on the row, so the row itself is not "hovered" there
         let editing = list.is_some() && self.list_edit.as_ref().map(|e| e.id) == list;
-        let glow = ctx.animate_bool_with_time(ids::section(key), resp.hovered() || ui.rect_contains_pointer(r) || editing, motion::HOVER.secs());
+        let glow = ctx.animate_bool_with_time(
+            ids::section(key),
+            resp.hovered() || ui.rect_contains_pointer(r) || editing,
+            motion::HOVER.secs(),
+        );
         // hover is a see-through wash of the list's own colour, so it sits
         // on the list's background instead of covering it with grey
-        let tint = if list.is_some() { mix(color, text, 0.25) } else { text };
+        let tint = if list.is_some() {
+            mix(color, text, 0.25)
+        } else {
+            text
+        };
         if glow > 0.0 {
-            fill_squircle(ui.painter(), r.expand2(vec2(ROW_WASH, 0.0)), theme::radius::BLOCK, tint.gamma_multiply(0.07 * glow));
+            fill_squircle(
+                ui.painter(),
+                r.expand2(vec2(ROW_WASH, 0.0)),
+                theme::radius::BLOCK,
+                tint.gamma_multiply(0.07 * glow),
+            );
         }
         let p = ui.painter();
         // the icon stands over the tasks' tick boxes and the name lines up
@@ -587,20 +924,45 @@ impl App {
         match icon {
             _ if hide => {}
             Some((g, c)) => {
-                p.text(ic, Align2::CENTER_CENTER, g, FontId::proportional(theme::size::UI), c);
+                p.text(
+                    ic,
+                    Align2::CENTER_CENTER,
+                    g,
+                    FontId::proportional(theme::size::UI),
+                    c,
+                );
             }
             None => {
                 p.circle_stroke(ic, 5.5, Stroke::new(theme::stroke::FOCUS, color));
             }
         }
         let name_x = r.left() + ROW_PAD + TASK_CHECK + ui.spacing().item_spacing.x;
-        let g = p.text(pos2(name_x, r.center().y), Align2::LEFT_CENTER, name, theme::bold(theme::size::UI), text);
+        let g = p.text(
+            pos2(name_x, r.center().y),
+            Align2::LEFT_CENTER,
+            name,
+            theme::bold(theme::size::UI),
+            text,
+        );
         let count = items.len().to_string();
-        let pill = Rect::from_center_size(pos2(g.right() + 18.0, r.center().y), vec2(10.0 + 8.0 * count.len() as f32, 18.0));
+        let pill = Rect::from_center_size(
+            pos2(g.right() + 18.0, r.center().y),
+            vec2(10.0 + 8.0 * count.len() as f32, 18.0),
+        );
         fill_squircle(p, pill, pill.height() * 0.5, mix(side, text, 0.10));
-        p.text(pill.center(), Align2::CENTER_CENTER, count, FontId::proportional(theme::size::SMALL), muted);
+        p.text(
+            pill.center(),
+            Align2::CENTER_CENTER,
+            count,
+            FontId::proportional(theme::size::SMALL),
+            muted,
+        );
         // chevron turns as the group opens
-        let turn = ctx.animate_bool_with_time(ids::section_chevron(key), !collapsed, motion::NORMAL.secs());
+        let turn = ctx.animate_bool_with_time(
+            ids::section_chevron(key),
+            !collapsed,
+            motion::NORMAL.secs(),
+        );
         let c = pos2(r.right() - 10.0, r.center().y);
         let ang = std::f32::consts::PI * (1.0 - 0.5 * turn); // left when closed, down when open
         let dir = vec2(ang.cos(), ang.sin());
@@ -611,18 +973,46 @@ impl App {
         let mut add_clicked = false;
         if let Some(lid) = list {
             let pr = Rect::from_center_size(pos2(r.right() - 64.0, r.center().y), vec2(24.0, 24.0));
-            let add = ui.interact(pr, ids::list_add(lid), Sense::click()).on_hover_text(tr("New task"));
-            row_btn(ui, pr, &add, icons::PLUS, theme::size::UI, glow, false, text, (muted, text));
+            let add = ui
+                .interact(pr, ids::list_add(lid), Sense::click())
+                .on_hover_text(tr("New task"));
+            row_btn(
+                ui,
+                pr,
+                &add,
+                icons::PLUS,
+                theme::size::UI,
+                glow,
+                false,
+                text,
+                (muted, text),
+            );
             add_clicked = add.clicked();
         }
         // the Completed list puts its tasks away in one go
         if key == "done" || key == "flydone" {
             let pr = Rect::from_center_size(pos2(r.right() - 38.0, r.center().y), vec2(24.0, 24.0));
-            let b = ui.interact(pr, ids::section(&format!("{key}_archive")), Sense::click()).on_hover_text(tr("Archive completed tasks"));
-            row_btn(ui, pr, &b, icons::ARCHIVE, theme::size::UI, glow, false, text, (muted, text));
+            let b = ui
+                .interact(pr, ids::section(&format!("{key}_archive")), Sense::click())
+                .on_hover_text(tr("Archive completed tasks"));
+            row_btn(
+                ui,
+                pr,
+                &b,
+                icons::ARCHIVE,
+                theme::size::UI,
+                glow,
+                false,
+                text,
+                (muted, text),
+            );
             if b.clicked() {
                 let n = self.archive_done();
-                self.say(ctx, trn(n, "Archived 1 task", "Archived {} tasks", &[&n]), true);
+                self.say(
+                    ctx,
+                    trn(n, "Archived 1 task", "Archived {} tasks", &[&n]),
+                    true,
+                );
                 return;
             }
         }
@@ -646,14 +1036,27 @@ impl App {
         if let Some(lid) = list {
             let at = r.right_bottom() + vec2(0.0, 2.0);
             let dr = Rect::from_center_size(pos2(r.right() - 38.0, r.center().y), vec2(24.0, 24.0));
-            let dots = ui.interact(dr, ids::list_dots(lid), Sense::click()).on_hover_text(tr("Edit or remove"));
+            let dots = ui
+                .interact(dr, ids::list_dots(lid), Sense::click())
+                .on_hover_text(tr("Edit or remove"));
             let menu = egui::Popup::menu(&dots);
             let open = menu.is_open();
-            row_btn(ui, dr, &dots, icons::ELLIPSIS, theme::size::UI, glow, open, text, (muted, text));
+            row_btn(
+                ui,
+                dr,
+                &dots,
+                icons::ELLIPSIS,
+                theme::size::UI,
+                glow,
+                open,
+                text,
+                (muted, text),
+            );
             menu.show(|ui| self.list_menu(ui, lid, at));
             context_menu(&resp, |ui| self.list_menu(ui, lid, at));
         }
-        let a = ctx.animate_bool_with_time(ids::section_open(key), !collapsed, motion::NORMAL.secs());
+        let a =
+            ctx.animate_bool_with_time(ids::section_open(key), !collapsed, motion::NORMAL.secs());
         if a > 0.0 {
             ui.scope(|ui| {
                 ui.set_opacity(a);
@@ -667,17 +1070,35 @@ impl App {
         // another list is held, it shows as a card to drop it on, lit up
         // while the task is over it
         if let Some(lid) = list {
-            let area = Rect::from_min_max(r.min, pos2(r.max.x, ui.cursor().min.y.max(r.max.y))).expand2(vec2(ROW_WASH, theme::space::HAIR));
+            let area = Rect::from_min_max(r.min, pos2(r.max.x, ui.cursor().min.y.max(r.max.y)))
+                .expand2(vec2(ROW_WASH, theme::space::HAIR));
             let over = drop_task.is_some() && ui.rect_contains_pointer(area);
-            let held = ctx.animate_bool_with_time(ids::section_drop((key, "held")), drop_task.is_some(), motion::HOVER.secs());
-            let lit = ctx.animate_bool_with_time(ids::section_drop(key), over, motion::HOVER.secs());
+            let held = ctx.animate_bool_with_time(
+                ids::section_drop((key, "held")),
+                drop_task.is_some(),
+                motion::HOVER.secs(),
+            );
+            let lit =
+                ctx.animate_bool_with_time(ids::section_drop(key), over, motion::HOVER.secs());
             if held > 0.0 {
                 let soft = mix(color, text, 0.25);
                 let fill = soft.gamma_multiply((0.05 + 0.09 * lit) * held);
-                let line = Stroke::new(theme::stroke::HAIR + 0.5 * lit, mix(soft, color, lit).gamma_multiply((0.30 + 0.70 * lit) * held));
-                ui.painter().set(drop_mark, egui::Shape::convex_polygon(crate::squircle_points(area, theme::radius::BLOCK), fill, line));
+                let line = Stroke::new(
+                    theme::stroke::HAIR + 0.5 * lit,
+                    mix(soft, color, lit).gamma_multiply((0.30 + 0.70 * lit) * held),
+                );
+                ui.painter().set(
+                    drop_mark,
+                    egui::Shape::convex_polygon(
+                        crate::squircle_points(area, theme::radius::BLOCK),
+                        fill,
+                        line,
+                    ),
+                );
             }
-            let Some(tid) = drop_task.filter(|_| over) else { return };
+            let Some(tid) = drop_task.filter(|_| over) else {
+                return;
+            };
             if ctx.input(|i| i.pointer.any_released()) {
                 self.move_to_list(tid, lid);
                 self.drag_task = None;
@@ -688,13 +1109,26 @@ impl App {
 
     /// The completed tasks not yet archived.
     fn done_ids(&self) -> Vec<u64> {
-        self.data.tasks.iter().filter(|t| t.done && !t.archived).map(|t| t.id).collect()
+        self.data
+            .tasks
+            .iter()
+            .filter(|t| t.done && !t.archived)
+            .map(|t| t.id)
+            .collect()
     }
 
     /// The keys of every list the panel shows, to fold or unfold them all.
     pub(crate) fn section_keys(&self, today: NaiveDate) -> Vec<String> {
-        let mut keys: Vec<String> = self.due_groups(today, self.filter_tag.as_deref()).iter().map(|g| g.0.to_string()).collect();
-        keys.extend(std::iter::once(0).chain(self.data.lists.iter().map(|l| l.id)).map(|id| format!("list{id}")));
+        let mut keys: Vec<String> = self
+            .due_groups(today, self.filter_tag.as_deref())
+            .iter()
+            .map(|g| g.0.to_string())
+            .collect();
+        keys.extend(
+            std::iter::once(0)
+                .chain(self.data.lists.iter().map(|l| l.id))
+                .map(|id| format!("list{id}")),
+        );
         if !self.done_ids().is_empty() {
             keys.push("done".into());
         }
@@ -704,8 +1138,11 @@ impl App {
     /// Everything the rail has a button for, in order, with its icon and
     /// colour: the pinned groups, the lists, then Completed.
     fn shelves(&self, today: NaiveDate) -> Vec<(Shelf, String, Color32)> {
-        let mut out: Vec<(Shelf, String, Color32)> =
-            self.due_groups(today, None).into_iter().map(|(key, _, icon, color, _)| (Shelf::Due(key), icon.to_string(), color)).collect();
+        let mut out: Vec<(Shelf, String, Color32)> = self
+            .due_groups(today, None)
+            .into_iter()
+            .map(|(key, _, icon, color, _)| (Shelf::Due(key), icon.to_string(), color))
+            .collect();
         for lid in std::iter::once(0).chain(self.data.lists.iter().map(|l| l.id)) {
             let (_, color, glyph) = self.data.list_look(lid);
             out.push((Shelf::List(lid), glyph, rgb(color)));
@@ -718,7 +1155,12 @@ impl App {
 
     /// The open tasks, only those tagged `tag` when given, in the chosen order.
     fn open_tasks(&self, tag: Option<&str>) -> Vec<&Task> {
-        let mut open: Vec<&Task> = self.data.tasks.iter().filter(|t| !t.done && tag.is_none_or(|g| t.tags.iter().any(|x| x == g))).collect();
+        let mut open: Vec<&Task> = self
+            .data
+            .tasks
+            .iter()
+            .filter(|t| !t.done && tag.is_none_or(|g| t.tags.iter().any(|x| x == g)))
+            .collect();
         match self.sort_by {
             1 => open.sort_by_key(|t| t.due.unwrap_or(NaiveDate::MAX)),
             2 => open.sort_by_key(|t| if t.priority == 0 { 10 } else { t.priority }),
@@ -732,20 +1174,70 @@ impl App {
     fn due_groups(&self, today: NaiveDate, tag: Option<&str>) -> Vec<DueGroup> {
         let p = &self.data.prefs;
         let tomorrow = today + Duration::days(1);
-        let soon_from = if p.show_due_tomorrow { 2 } else if p.show_due_today { 1 } else { 0 };
+        let soon_from = if p.show_due_tomorrow {
+            2
+        } else if p.show_due_today {
+            1
+        } else {
+            0
+        };
         let open = self.open_tasks(tag);
-        let groups: [(&'static str, &'static str, &'static str, Color32, bool, &dyn Fn(NaiveDate) -> bool); 4] = [
-            ("overdue", tr("Overdue"), icons::ALARM, self.pal.danger, true, &|d| d < today),
-            ("today", tr("Due today"), icons::SUN, theme::WARNING, p.show_due_today, &|d| d == today),
-            ("tomorrow", tr("Due tomorrow"), icons::ARROW_RIGHT, theme::WARNING, p.show_due_tomorrow, &|d| d == tomorrow),
-            ("soon", tr("Due soon"), icons::CHEVRONS_RIGHT, theme::WARNING, p.show_due_soon, &|d| {
-                (soon_from..=DUE_SOON_DAYS).contains(&(d - today).num_days())
-            }),
+        let groups: [(
+            &'static str,
+            &'static str,
+            &'static str,
+            Color32,
+            bool,
+            &dyn Fn(NaiveDate) -> bool,
+        ); 4] = [
+            (
+                "overdue",
+                tr("Overdue"),
+                icons::ALARM,
+                self.pal.danger,
+                true,
+                &|d| d < today,
+            ),
+            (
+                "today",
+                tr("Due today"),
+                icons::SUN,
+                theme::WARNING,
+                p.show_due_today,
+                &|d| d == today,
+            ),
+            (
+                "tomorrow",
+                tr("Due tomorrow"),
+                icons::ARROW_RIGHT,
+                theme::WARNING,
+                p.show_due_tomorrow,
+                &|d| d == tomorrow,
+            ),
+            (
+                "soon",
+                tr("Due soon"),
+                icons::CHEVRONS_RIGHT,
+                theme::WARNING,
+                p.show_due_soon,
+                &|d| (soon_from..=DUE_SOON_DAYS).contains(&(d - today).num_days()),
+            ),
         ];
         groups
             .into_iter()
             .filter(|g| g.4)
-            .map(|(key, name, icon, color, _, f)| (key, name, icon, color, open.iter().filter(|t| t.due.is_some_and(f)).map(|t| t.id).collect::<Vec<u64>>()))
+            .map(|(key, name, icon, color, _, f)| {
+                (
+                    key,
+                    name,
+                    icon,
+                    color,
+                    open.iter()
+                        .filter(|t| t.due.is_some_and(f))
+                        .map(|t| t.id)
+                        .collect::<Vec<u64>>(),
+                )
+            })
             .filter(|g| !g.4.is_empty())
             .collect()
     }
@@ -768,120 +1260,206 @@ impl App {
     }
 
     /// One task in a list. `tint` is the colour its hover is washed in.
-    fn task_row(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, id: u64, salt: &str, tint: Color32) {
-        let Some(t) = self.data.task(id).cloned() else { return };
+    fn task_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        id: u64,
+        salt: &str,
+        tint: Color32,
+    ) {
+        let Some(t) = self.data.task(id).cloned() else {
+            return;
+        };
         let today = Local::now().date_naive();
         let (muted, text, border) = (self.pal.muted, self.pal.text, self.pal.border);
         let scheduled = self.data.task_is_scheduled(id);
         ui.push_id((salt, id), |ui| {
             // the hover goes under the row, painted once its size is known
             let under = ui.painter().add(egui::Shape::Noop);
-            let inner = egui::Frame::new().inner_margin(Margin { left: ROW_PAD as i8, right: ROW_PAD as i8, top: theme::space::HAIR as i8, bottom: theme::space::HAIR as i8 }).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let btns = ui.horizontal(|ui| {
-                    let mut d = t.done;
-                    if task_check(ui, &self.pal, &mut d).changed() {
-                        self.toggle_task(id);
-                        self.say(ctx, if d { tr("Task completed") } else { tr("Task reopened") }, true);
-                    }
-                    // the bin and the three dots keep their place at the end,
-                    // so a long title stops short of them
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 0.0;
-                        let (br, bin) = ui.allocate_exact_size(vec2(24.0, 22.0), Sense::click());
-                        let (dr, dots) = ui.allocate_exact_size(vec2(24.0, 22.0), Sense::click());
-                        let bin = bin.on_hover_text(tr("Delete task"));
-                        let dots = dots.on_hover_text(tr("Edit"));
-                        ui.add_space(theme::space::TIGHT);
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            // tasks left without a name by an older version still show one
-                            let mut title = RichText::new(if t.title.trim().is_empty() { tr("New task") } else { &t.title }).size(theme::size::BODY);
-                            if t.done {
-                                title = title.color(muted).strikethrough();
+            let inner = egui::Frame::new()
+                .inner_margin(Margin {
+                    left: ROW_PAD as i8,
+                    right: ROW_PAD as i8,
+                    top: theme::space::HAIR as i8,
+                    bottom: theme::space::HAIR as i8,
+                })
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let btns = ui
+                        .horizontal(|ui| {
+                            let mut d = t.done;
+                            if task_check(ui, &self.pal, &mut d).changed() {
+                                self.toggle_task(id);
+                                self.say(
+                                    ctx,
+                                    if d {
+                                        tr("Task completed")
+                                    } else {
+                                        tr("Task reopened")
+                                    },
+                                    true,
+                                );
                             }
-                            let r = ui
-                                .add(egui::Label::new(title).truncate().selectable(false).sense(Sense::click_and_drag()))
-                                .on_hover_cursor(egui::CursorIcon::Grab);
-                            if r.drag_started() {
-                                self.drag_task = Some(id);
-                            }
-                            if r.clicked() {
-                                self.edit_task(id);
-                            }
-                            context_menu(&r, |ui| {
-                                let mut m = Menu::start(ui);
-                                if m.item(ui, icons::PEN, tr("Edit"), false).clicked() {
-                                    self.edit_task(id);
-                                    ui.close();
-                                }
-                                m.sub(ui, icons::ARROW_RIGHT, tr("Move to list"), |ui| {
-                                    for (lid, name, col) in self.list_items(true) {
-                                        if crate::dialogs::pick_row(ui, t.list == lid, &name, col).clicked() {
-                                            self.move_to_list(id, lid);
+                            // the bin and the three dots keep their place at the end,
+                            // so a long title stops short of them
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 0.0;
+                                let (br, bin) =
+                                    ui.allocate_exact_size(vec2(24.0, 22.0), Sense::click());
+                                let (dr, dots) =
+                                    ui.allocate_exact_size(vec2(24.0, 22.0), Sense::click());
+                                let bin = bin.on_hover_text(tr("Delete task"));
+                                let dots = dots.on_hover_text(tr("Edit"));
+                                ui.add_space(theme::space::TIGHT);
+                                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                    // tasks left without a name by an older version still show one
+                                    let mut title = RichText::new(if t.title.trim().is_empty() {
+                                        tr("New task")
+                                    } else {
+                                        &t.title
+                                    })
+                                    .size(theme::size::BODY);
+                                    if t.done {
+                                        title = title.color(muted).strikethrough();
+                                    }
+                                    let r = ui
+                                        .add(
+                                            egui::Label::new(title)
+                                                .truncate()
+                                                .selectable(false)
+                                                .sense(Sense::click_and_drag()),
+                                        )
+                                        .on_hover_cursor(egui::CursorIcon::Grab);
+                                    if r.drag_started() {
+                                        self.drag_task = Some(id);
+                                    }
+                                    if r.clicked() {
+                                        self.edit_task(id);
+                                    }
+                                    context_menu(&r, |ui| {
+                                        let mut m = Menu::start(ui);
+                                        if m.item(ui, icons::PEN, tr("Edit"), false).clicked() {
+                                            self.edit_task(id);
                                             ui.close();
                                         }
-                                    }
+                                        m.sub(ui, icons::ARROW_RIGHT, tr("Move to list"), |ui| {
+                                            for (lid, name, col) in self.list_items(true) {
+                                                if crate::dialogs::pick_row(
+                                                    ui,
+                                                    t.list == lid,
+                                                    &name,
+                                                    col,
+                                                )
+                                                .clicked()
+                                                {
+                                                    self.move_to_list(id, lid);
+                                                    ui.close();
+                                                }
+                                            }
+                                        });
+                                        m.line(ui);
+                                        if m.item(ui, icons::TRASH, tr("Delete task"), true)
+                                            .clicked()
+                                        {
+                                            self.delete_task(ctx, id);
+                                            ui.close();
+                                        }
+                                        m.end(ui);
+                                    });
                                 });
-                                m.line(ui);
-                                if m.item(ui, icons::TRASH, tr("Delete task"), true).clicked() {
-                                    self.delete_task(ctx, id);
-                                    ui.close();
+                                [
+                                    (dr, dots, icons::ELLIPSIS, theme::size::UI, text),
+                                    (
+                                        br,
+                                        bin,
+                                        icons::TRASH,
+                                        theme::size::SMALL,
+                                        theme::danger(ui.visuals().dark_mode),
+                                    ),
+                                ]
+                            })
+                            .inner
+                        })
+                        .inner;
+                    // small labels under the title
+                    let mut chips: Vec<(String, Color32)> = vec![];
+                    if scheduled {
+                        chips.push(("scheduled".into(), muted));
+                    }
+                    // a finished task has no deadline left to meet
+                    if let Some(d) = t.due.filter(|_| !t.done) {
+                        let c = if d < today {
+                            theme::danger(ui.visuals().dark_mode)
+                        } else {
+                            muted
+                        };
+                        let rep = if t.repeat != Repeat::None {
+                            format!("  {}", icons::REPEAT)
+                        } else {
+                            String::new()
+                        };
+                        chips.push((format!("{} {}{rep}", icons::FLAG, due_label(d, today)), c));
+                    }
+                    if let Some(m) = t.duration_min {
+                        chips.push((fmt_duration(m), muted));
+                    }
+                    if t.priority != 0 {
+                        chips.push((
+                            format!("! {}", priority_name(t.priority)),
+                            if t.priority <= 3 {
+                                theme::danger(ui.visuals().dark_mode)
+                            } else {
+                                muted
+                            },
+                        ));
+                    }
+                    for g in &t.tags {
+                        chips.push((format!("#{g}"), muted));
+                    }
+                    if !chips.is_empty() {
+                        // each pill is measured first, so one that does not fit
+                        // starts the next line, under the title
+                        ui.horizontal_top(|ui| {
+                            // the chips start where the title does: past the tick
+                            // box and the gap after it
+                            ui.add_space(TASK_CHECK + ui.spacing().item_spacing.x);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing = vec2(5.0, 3.0);
+                                let font = FontId::proportional(theme::size::SMALL);
+                                for (label, c) in chips {
+                                    let g = ui.painter().layout_no_wrap(label, font.clone(), c);
+                                    let size = g.size() + vec2(10.0, 2.0);
+                                    let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+                                    ui.painter().rect_stroke(
+                                        r,
+                                        theme::radius::CHIP,
+                                        Stroke::new(theme::stroke::HAIR, border),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                    ui.painter().galley(r.center() - g.size() / 2.0, g, c);
                                 }
-                                m.end(ui);
                             });
                         });
-                        [(dr, dots, icons::ELLIPSIS, theme::size::UI, text), (br, bin, icons::TRASH, theme::size::SMALL, theme::danger(ui.visuals().dark_mode))]
-                    })
-                    .inner
-                })
-                .inner;
-                // small labels under the title
-                let mut chips: Vec<(String, Color32)> = vec![];
-                if scheduled {
-                    chips.push(("scheduled".into(), muted));
-                }
-                // a finished task has no deadline left to meet
-                if let Some(d) = t.due.filter(|_| !t.done) {
-                    let c = if d < today { theme::danger(ui.visuals().dark_mode) } else { muted };
-                    let rep = if t.repeat != Repeat::None { format!("  {}", icons::REPEAT) } else { String::new() };
-                    chips.push((format!("{} {}{rep}", icons::FLAG, due_label(d, today)), c));
-                }
-                if let Some(m) = t.duration_min {
-                    chips.push((fmt_duration(m), muted));
-                }
-                if t.priority != 0 {
-                    chips.push((format!("! {}", priority_name(t.priority)), if t.priority <= 3 { theme::danger(ui.visuals().dark_mode) } else { muted }));
-                }
-                for g in &t.tags {
-                    chips.push((format!("#{g}"), muted));
-                }
-                if !chips.is_empty() {
-                    // each pill is measured first, so one that does not fit
-                    // starts the next line, under the title
-                    ui.horizontal_top(|ui| {
-                        // the chips start where the title does: past the tick
-                        // box and the gap after it
-                        ui.add_space(TASK_CHECK + ui.spacing().item_spacing.x);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = vec2(5.0, 3.0);
-                            let font = FontId::proportional(theme::size::SMALL);
-                            for (label, c) in chips {
-                                let g = ui.painter().layout_no_wrap(label, font.clone(), c);
-                                let size = g.size() + vec2(10.0, 2.0);
-                                let (r, _) = ui.allocate_exact_size(size, Sense::hover());
-                                ui.painter().rect_stroke(r, theme::radius::CHIP, Stroke::new(theme::stroke::HAIR, border), egui::StrokeKind::Inside);
-                                ui.painter().galley(r.center() - g.size() / 2.0, g, c);
-                            }
-                        });
-                    });
-                }
-                btns
-            });
+                    }
+                    btns
+                });
             let hovered = ui.rect_contains_pointer(inner.response.rect);
-            let glow = ctx.animate_bool_with_time(ids::task_row((salt, id)), hovered, motion::HOVER.secs());
+            let glow = ctx.animate_bool_with_time(
+                ids::task_row((salt, id)),
+                hovered,
+                motion::HOVER.secs(),
+            );
             if glow > 0.0 {
                 let r = inner.response.rect.expand2(vec2(ROW_WASH, 0.0));
-                ui.painter().set(under, egui::Shape::convex_polygon(crate::squircle_points(r, theme::radius::BLOCK), tint.gamma_multiply(0.07 * glow), Stroke::NONE));
+                ui.painter().set(
+                    under,
+                    egui::Shape::convex_polygon(
+                        crate::squircle_points(r, theme::radius::BLOCK),
+                        tint.gamma_multiply(0.07 * glow),
+                        Stroke::NONE,
+                    ),
+                );
             }
             let [(dr, dots, dg, ds, dh), (br, bin, bg, bs, bh)] = inner.inner;
             row_btn(ui, dr, &dots, dg, ds, glow, false, dh, (muted, text));

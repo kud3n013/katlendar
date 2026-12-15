@@ -56,17 +56,28 @@ pub struct TileId {
 impl TileId {
     /// The tile one zoom out that covers this one.
     pub fn parent(self) -> Option<TileId> {
-        (self.z > 0).then(|| TileId { src: self.src, z: self.z - 1, x: self.x / 2, y: self.y / 2 })
+        (self.z > 0).then(|| TileId {
+            src: self.src,
+            z: self.z - 1,
+            x: self.x / 2,
+            y: self.y / 2,
+        })
     }
     fn valid(self) -> bool {
         self.z <= self.src.max_zoom() && self.x < 1 << self.z && self.y < 1 << self.z
     }
     fn url(self) -> String {
-        format!("https://tile.openstreetmap.org/{}/{}/{}.png", self.z, self.x, self.y)
+        format!(
+            "https://tile.openstreetmap.org/{}/{}/{}.png",
+            self.z, self.x, self.y
+        )
     }
     /// Where the tile is kept under the cache folder.
     fn path(self, dir: &Path) -> PathBuf {
-        dir.join("osm").join(self.z.to_string()).join(self.x.to_string()).join(format!("{}.png", self.y))
+        dir.join("osm")
+            .join(self.z.to_string())
+            .join(self.x.to_string())
+            .join(format!("{}.png", self.y))
     }
 }
 
@@ -117,7 +128,17 @@ static TILES: OnceLock<Arc<Tiles>> = OnceLock::new();
 
 /// The app's one set of tiles.
 pub fn tiles(ctx: &egui::Context) -> Arc<Tiles> {
-    TILES.get_or_init(|| Arc::new(Tiles { state: Mutex::default(), wake: Condvar::new(), ctx: Mutex::new(ctx.clone()), dir: cache_dir(), session: Mutex::new(None) })).clone()
+    TILES
+        .get_or_init(|| {
+            Arc::new(Tiles {
+                state: Mutex::default(),
+                wake: Condvar::new(),
+                ctx: Mutex::new(ctx.clone()),
+                dir: cache_dir(),
+                session: Mutex::new(None),
+            })
+        })
+        .clone()
 }
 
 /// A window opened again: the tiles' textures belonged to the old one, so
@@ -254,7 +275,10 @@ impl Tiles {
                 Some(img) => {
                     let name = format!("tile {}/{}/{}", id.z, id.x, id.y);
                     let ctx = self.ctx();
-                    Slot::Ready(ctx.load_texture(name, img, egui::TextureOptions::LINEAR), ctx.cumulative_frame_nr())
+                    Slot::Ready(
+                        ctx.load_texture(name, img, egui::TextureOptions::LINEAR),
+                        ctx.cumulative_frame_nr(),
+                    )
                 }
                 None => Slot::Failed(Instant::now()),
             };
@@ -278,30 +302,54 @@ impl Tiles {
             return Some((key, x.token.clone()));
         }
         let mut resp = agent
-            .post(&format!("{GOOGLE_TILES}/v1/createSession?key={}", crate::sync::oauth::url_encode(&key)))
+            .post(&format!(
+                "{GOOGLE_TILES}/v1/createSession?key={}",
+                crate::sync::oauth::url_encode(&key)
+            ))
             .header("Content-Type", "application/json")
             .send(google::session_request().to_string())
             .ok()?;
         let ok = resp.status().is_success();
         let body = resp.body_mut().read_to_string().ok()?;
         if !ok {
-            eprintln!("katlendar: no Google map session: {}", google::error_of(&body).unwrap_or(body));
+            eprintln!(
+                "katlendar: no Google map session: {}",
+                google::error_of(&body).unwrap_or(body)
+            );
             return None;
         }
         let (token, expiry) = google::parse_session(&body).ok()?;
         // with no expiry given, a day is assumed
         let expiry = if expiry > 0 { expiry } else { now + 24 * 3600 };
-        *s = Some(Session { key: key.clone(), token: token.clone(), expiry });
+        *s = Some(Session {
+            key: key.clone(),
+            token: token.clone(),
+            expiry,
+        });
         Some((key, token))
     }
 
     /// A tile from Google, kept in memory only.
     fn fetch_google(&self, agent: &ureq::Agent, id: TileId) -> Option<egui::ColorImage> {
         let (key, token) = self.google_session(agent)?;
-        let url = format!("{GOOGLE_TILES}/v1/2dtiles/{}/{}/{}?session={}&key={}", id.z, id.x, id.y, token, crate::sync::oauth::url_encode(&key));
+        let url = format!(
+            "{GOOGLE_TILES}/v1/2dtiles/{}/{}/{}?session={}&key={}",
+            id.z,
+            id.x,
+            id.y,
+            token,
+            crate::sync::oauth::url_encode(&key)
+        );
         let mut resp = agent.get(&url).call().ok()?;
         match resp.status().as_u16() {
-            200 => decode(&resp.body_mut().with_config().limit(4 << 20).read_to_vec().ok()?),
+            200 => decode(
+                &resp
+                    .body_mut()
+                    .with_config()
+                    .limit(4 << 20)
+                    .read_to_vec()
+                    .ok()?,
+            ),
             // the session is no longer good: the next tile makes a new one
             401 | 403 => {
                 *self.session.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -353,7 +401,9 @@ fn fetch(agent: &ureq::Agent, id: TileId, dir: &Path) -> Option<egui::ColorImage
     let path = id.path(dir);
     let meta_path = path.with_extension("meta");
     let now = chrono::Utc::now().timestamp();
-    let (expires, etag) = std::fs::read_to_string(&meta_path).map(|m| read_meta(&m)).unwrap_or((0, None));
+    let (expires, etag) = std::fs::read_to_string(&meta_path)
+        .map(|m| read_meta(&m))
+        .unwrap_or((0, None));
     let from_disk = || std::fs::read(&path).ok().and_then(|b| decode(&b));
     if expires > now {
         if let Some(img) = from_disk() {
@@ -365,19 +415,38 @@ fn fetch(agent: &ureq::Agent, id: TileId, dir: &Path) -> Option<egui::ColorImage
     if let (true, Some(tag)) = (have, etag.as_deref()) {
         req = req.header("If-None-Match", tag);
     }
-    let Ok(mut resp) = req.call() else { return from_disk() };
-    let header = |k: &str| resp.headers().get(k).and_then(|v| v.to_str().ok()).map(str::to_string);
-    let keep = expiry(header("cache-control").as_deref(), header("expires").as_deref(), now);
+    let Ok(mut resp) = req.call() else {
+        return from_disk();
+    };
+    let header = |k: &str| {
+        resp.headers()
+            .get(k)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    let keep = expiry(
+        header("cache-control").as_deref(),
+        header("expires").as_deref(),
+        now,
+    );
     let new_tag = header("etag");
     match resp.status().as_u16() {
         200 => {
-            let bytes = resp.body_mut().with_config().limit(4 << 20).read_to_vec().ok()?;
+            let bytes = resp
+                .body_mut()
+                .with_config()
+                .limit(4 << 20)
+                .read_to_vec()
+                .ok()?;
             let img = decode(&bytes)?;
             save(&path, &bytes, &write_meta(keep, new_tag.as_deref()));
             Some(img)
         }
         304 if have => {
-            let _ = std::fs::write(&meta_path, write_meta(keep, new_tag.as_deref().or(etag.as_deref())));
+            let _ = std::fs::write(
+                &meta_path,
+                write_meta(keep, new_tag.as_deref().or(etag.as_deref())),
+            );
             from_disk()
         }
         _ => from_disk(),
@@ -398,7 +467,9 @@ fn save(path: &Path, png: &[u8], meta: &str) {
 }
 
 fn decode(png: &[u8]) -> Option<egui::ColorImage> {
-    let img = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?.to_rgba8();
+    let img = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+        .ok()?
+        .to_rgba8();
     let size = [img.width() as usize, img.height() as usize];
     Some(egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()))
 }
@@ -412,14 +483,19 @@ pub fn expiry(cache_control: Option<&str>, expires: Option<&str>, now: i64) -> i
             if part == "no-cache" || part == "no-store" {
                 return now;
             }
-            if let Some(secs) = part.strip_prefix("max-age=").and_then(|v| v.trim_matches('"').parse::<i64>().ok()) {
+            if let Some(secs) = part
+                .strip_prefix("max-age=")
+                .and_then(|v| v.trim_matches('"').parse::<i64>().ok())
+            {
                 return now + secs.max(0);
             }
         }
     }
     match expires {
         // a date that can't be read, such as "0", means stale already
-        Some(e) => chrono::DateTime::parse_from_rfc2822(e.trim()).map(|d| d.timestamp()).unwrap_or(now),
+        Some(e) => chrono::DateTime::parse_from_rfc2822(e.trim())
+            .map(|d| d.timestamp())
+            .unwrap_or(now),
         None => now + KEEP_SECS,
     }
 }
@@ -431,8 +507,15 @@ fn write_meta(expires: i64, etag: Option<&str>) -> String {
 
 fn read_meta(text: &str) -> (i64, Option<String>) {
     let mut lines = text.lines();
-    let expires = lines.next().and_then(|l| l.trim().parse().ok()).unwrap_or(0);
-    let etag = lines.next().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
+    let expires = lines
+        .next()
+        .and_then(|l| l.trim().parse().ok())
+        .unwrap_or(0);
+    let etag = lines
+        .next()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string);
     (expires, etag)
 }
 
@@ -444,33 +527,97 @@ mod tests {
     fn staleness_follows_the_server() {
         let now = 1_000_000;
         assert_eq!(expiry(Some("public, max-age=3600"), None, now), now + 3600);
-        assert_eq!(expiry(Some("max-age=60"), Some("Thu, 01 Jan 1970 00:00:00 GMT"), now), now + 60, "max-age wins over Expires");
+        assert_eq!(
+            expiry(
+                Some("max-age=60"),
+                Some("Thu, 01 Jan 1970 00:00:00 GMT"),
+                now
+            ),
+            now + 60,
+            "max-age wins over Expires"
+        );
         assert_eq!(expiry(Some("no-cache"), None, now), now);
-        assert_eq!(expiry(None, Some("Sun, 06 Nov 1994 08:49:37 GMT"), now), 784111777);
+        assert_eq!(
+            expiry(None, Some("Sun, 06 Nov 1994 08:49:37 GMT"), now),
+            784111777
+        );
         assert_eq!(expiry(None, Some("0"), now), now);
-        assert_eq!(expiry(None, None, now), now + 7 * 24 * 3600, "a week when nothing is said");
+        assert_eq!(
+            expiry(None, None, now),
+            now + 7 * 24 * 3600,
+            "a week when nothing is said"
+        );
         assert_eq!(expiry(Some("public"), None, now), now + 7 * 24 * 3600);
     }
 
     #[test]
     fn notes_read_back() {
-        assert_eq!(read_meta(&write_meta(42, Some("\"abc\""))), (42, Some("\"abc\"".into())));
+        assert_eq!(
+            read_meta(&write_meta(42, Some("\"abc\""))),
+            (42, Some("\"abc\"".into()))
+        );
         assert_eq!(read_meta(&write_meta(42, None)), (42, None));
         assert_eq!(read_meta(""), (0, None));
     }
 
     #[test]
     fn tiles_have_a_place() {
-        let t = TileId { src: Source::Osm, z: 3, x: 5, y: 2 };
+        let t = TileId {
+            src: Source::Osm,
+            z: 3,
+            x: 5,
+            y: 2,
+        };
         assert_eq!(t.url(), "https://tile.openstreetmap.org/3/5/2.png");
         assert_eq!(t.path(Path::new("/c")), Path::new("/c/osm/3/5/2.png"));
-        assert_eq!(t.parent(), Some(TileId { src: Source::Osm, z: 2, x: 2, y: 1 }));
-        assert_eq!(TileId { src: Source::Osm, z: 0, x: 0, y: 0 }.parent(), None);
-        assert!(!TileId { src: Source::Osm, z: 3, x: 8, y: 0 }.valid());
-        assert!(!TileId { src: Source::Osm, z: 20, x: 0, y: 0 }.valid());
+        assert_eq!(
+            t.parent(),
+            Some(TileId {
+                src: Source::Osm,
+                z: 2,
+                x: 2,
+                y: 1
+            })
+        );
+        assert_eq!(
+            TileId {
+                src: Source::Osm,
+                z: 0,
+                x: 0,
+                y: 0
+            }
+            .parent(),
+            None
+        );
+        assert!(!TileId {
+            src: Source::Osm,
+            z: 3,
+            x: 8,
+            y: 0
+        }
+        .valid());
+        assert!(!TileId {
+            src: Source::Osm,
+            z: 20,
+            x: 0,
+            y: 0
+        }
+        .valid());
         // Google draws closer
-        assert!(TileId { src: Source::Google, z: 20, x: 0, y: 0 }.valid());
-        assert!(!TileId { src: Source::Google, z: 22, x: 0, y: 0 }.valid());
+        assert!(TileId {
+            src: Source::Google,
+            z: 20,
+            x: 0,
+            y: 0
+        }
+        .valid());
+        assert!(!TileId {
+            src: Source::Google,
+            z: 22,
+            x: 0,
+            y: 0
+        }
+        .valid());
         assert!(USER_AGENT.starts_with("katlendar/") && USER_AGENT.contains("github.com"));
     }
 }

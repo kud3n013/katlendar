@@ -83,14 +83,28 @@ pub fn info(ui: &mut egui::Ui, tip: &str, page: &str, topic: &str) -> egui::Resp
 }
 
 /// [`info`] at another size, for a smaller line.
-pub fn info_sized(ui: &mut egui::Ui, tip: &str, page: &str, topic: &str, size: f32) -> egui::Response {
-    let r = ui.add(egui::Label::new(RichText::new(icons::INFO).size(size).weak()).sense(egui::Sense::click()));
-    let r = r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_ui(|ui| {
-        ui.set_max_width(320.0);
-        ui.label(tip);
-        ui.add_space(theme::space::HAIR);
-        ui.label(RichText::new(tr("Click to read more in the guide")).size(theme::size::SMALL).weak());
-    });
+pub fn info_sized(
+    ui: &mut egui::Ui,
+    tip: &str,
+    page: &str,
+    topic: &str,
+    size: f32,
+) -> egui::Response {
+    let r = ui.add(
+        egui::Label::new(RichText::new(icons::INFO).size(size).weak()).sense(egui::Sense::click()),
+    );
+    let r = r
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_ui(|ui| {
+            ui.set_max_width(320.0);
+            ui.label(tip);
+            ui.add_space(theme::space::HAIR);
+            ui.label(
+                RichText::new(tr("Click to read more in the guide"))
+                    .size(theme::size::SMALL)
+                    .weak(),
+            );
+        });
     if r.clicked() {
         crate::platform::open_url(&url(page, topic));
     }
@@ -103,16 +117,28 @@ mod tests {
 
     #[test]
     fn slugs_match_the_site() {
-        assert_eq!(slug("When today's frames are full"), "when-todays-frames-are-full");
+        assert_eq!(
+            slug("When today's frames are full"),
+            "when-todays-frames-are-full"
+        );
         assert_eq!(slug("Time grid start"), "time-grid-start");
-        assert_eq!(slug("  Frame time goes first to "), "frame-time-goes-first-to");
+        assert_eq!(
+            slug("  Frame time goes first to "),
+            "frame-time-goes-first-to"
+        );
         assert_eq!(slug("Step-by-step guide"), "step-by-step-guide");
         assert_eq!(slug("Colours & tags"), "colours-tags");
     }
 
     #[test]
     fn addresses() {
-        assert_eq!(url(page::FRAMES, ""), "https://katlendar.date/guide/frames/");
-        assert_eq!(url(page::FRAMES, "Plan into frames"), "https://katlendar.date/guide/frames/#plan-into-frames");
+        assert_eq!(
+            url(page::FRAMES, ""),
+            "https://katlendar.date/guide/frames/"
+        );
+        assert_eq!(
+            url(page::FRAMES, "Plan into frames"),
+            "https://katlendar.date/guide/frames/#plan-into-frames"
+        );
     }
 }

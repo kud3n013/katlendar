@@ -3,7 +3,10 @@
 
 use crate::strings::{tr, trf};
 use base64::Engine;
-use pgp::composed::{CleartextSignedMessage, Deserializable, DetachedSignature, Message, MessageBuilder, PlainSessionKey, RawSessionKey, SignedPublicKey, SignedSecretKey};
+use pgp::composed::{
+    CleartextSignedMessage, Deserializable, DetachedSignature, Message, MessageBuilder,
+    PlainSessionKey, RawSessionKey, SignedPublicKey, SignedSecretKey,
+};
 use pgp::crypto::{hash::HashAlgorithm, sym::SymmetricKeyAlgorithm};
 use pgp::packet::{Packet, PacketParser};
 use pgp::types::{DecryptionKey, EskType, Password};
@@ -14,7 +17,9 @@ use pgp::types::{DecryptionKey, EskType, Password};
 const MODULUS_KEY: &str = "-----BEGIN PGP PUBLIC KEY BLOCK-----\r\n\r\nxjMEXAHLgxYJKwYBBAHaRw8BAQdAFurWXXwjTemqjD7CXjXVyKf0of7n9Ctm\r\nL8v9enkzggHNEnByb3RvbkBzcnAubW9kdWx1c8J3BBAWCgApBQJcAcuDBgsJ\r\nBwgDAgkQNQWFxOlRjyYEFQgKAgMWAgECGQECGwMCHgEAAPGRAP9sauJsW12U\r\nMnTQUZpsbJb53d0Wv55mZIIiJL2XulpWPQD/V6NglBd96lZKBmInSXX/kXat\r\nSv+y0io+LR8i2+jV+AbOOARcAcuDEgorBgEEAZdVAQUBAQdAeJHUz1c9+KfE\r\nkSIgcBRE3WuXC4oj5a2/U3oASExGDW4DAQgHwmEEGBYIABMFAlwBy4MJEDUF\r\nhcTpUY8mAhsMAAD/XQD8DxNI6E78meodQI+wLsrKLeHn32iLvUqJbVDhfWSU\r\nWO4BAMcm1u02t4VKw++ttECPt+HUgPUq5pqQWe5Q2cW4TMsE\r\n=Y4Mw\r\n-----END PGP PUBLIC KEY BLOCK-----";
 
 pub fn b64(text: &str) -> Result<Vec<u8>, String> {
-    base64::engine::general_purpose::STANDARD.decode(text.trim()).map_err(|_| tr("Proton sent something that is not base64.").to_string())
+    base64::engine::general_purpose::STANDARD
+        .decode(text.trim())
+        .map_err(|_| tr("Proton sent something that is not base64.").to_string())
 }
 
 pub fn to_b64(bytes: &[u8]) -> String {
@@ -40,7 +45,8 @@ pub struct Key {
 impl Key {
     /// Reads an armored private key and makes sure `passphrase` opens it.
     pub fn open(armored: &str, passphrase: &[u8]) -> Result<Key, String> {
-        let (key, _) = SignedSecretKey::from_string(armored).map_err(|e| trf("A Proton key could not be read ({}).", &[&e]))?;
+        let (key, _) = SignedSecretKey::from_string(armored)
+            .map_err(|e| trf("A Proton key could not be read ({}).", &[&e]))?;
         let pass = Password::from(passphrase);
         match key.primary_key.unlock(&pass, |_, _| Ok(())) {
             Ok(Ok(())) => Ok(Key { key, pass }),
@@ -49,7 +55,9 @@ impl Key {
     }
 
     fn read(&self, msg: Message) -> Result<Vec<u8>, String> {
-        let mut plain = msg.decrypt(&self.pass, &self.key).map_err(|e| e.to_string())?;
+        let mut plain = msg
+            .decrypt(&self.pass, &self.key)
+            .map_err(|e| e.to_string())?;
         if plain.is_compressed() {
             plain = plain.decompress().map_err(|e| e.to_string())?;
         }
@@ -73,19 +81,40 @@ impl Key {
 
     /// A detached signature over `data`, armored.
     pub fn sign(&self, data: &[u8]) -> Result<String, String> {
-        let sig = DetachedSignature::sign_binary_data(rand::thread_rng(), &self.key.primary_key, &self.pass, HashAlgorithm::Sha512, data).map_err(|e| e.to_string())?;
-        sig.to_armored_string(Default::default()).map_err(|e| e.to_string())
+        let sig = DetachedSignature::sign_binary_data(
+            rand::thread_rng(),
+            &self.key.primary_key,
+            &self.pass,
+            HashAlgorithm::Sha512,
+            data,
+        )
+        .map_err(|e| e.to_string())?;
+        sig.to_armored_string(Default::default())
+            .map_err(|e| e.to_string())
     }
 
     /// The session key wrapped in `key_packet`, with its cipher.
-    fn session_key(&self, key_packet: &[u8]) -> Result<(SymmetricKeyAlgorithm, RawSessionKey), String> {
+    fn session_key(
+        &self,
+        key_packet: &[u8],
+    ) -> Result<(SymmetricKeyAlgorithm, RawSessionKey), String> {
         let wrapped = PacketParser::new(key_packet).filter_map(|p| match p {
             Ok(Packet::PublicKeyEncryptedSessionKey(p)) => Some(p),
             _ => None,
         });
         for p in wrapped {
             let Ok(values) = p.values() else { continue };
-            let tries = std::iter::once(self.key.primary_key.decrypt(&self.pass, values, EskType::V3_4)).chain(self.key.secret_subkeys.iter().map(|k| k.key.decrypt(&self.pass, values, EskType::V3_4)));
+            let tries = std::iter::once(self.key.primary_key.decrypt(
+                &self.pass,
+                values,
+                EskType::V3_4,
+            ))
+            .chain(
+                self.key
+                    .secret_subkeys
+                    .iter()
+                    .map(|k| k.key.decrypt(&self.pass, values, EskType::V3_4)),
+            );
             for t in tries {
                 if let Ok(Ok(PlainSessionKey::V3_4 { sym_alg, key })) = &t {
                     return Ok((*sym_alg, key.clone()));
@@ -95,11 +124,21 @@ impl Key {
         Err(tr("The event's key could not be opened.").into())
     }
 
-    fn encrypt(&self, data: &[u8], session: Option<(SymmetricKeyAlgorithm, RawSessionKey)>) -> Result<(Vec<u8>, Vec<u8>), String> {
+    fn encrypt(
+        &self,
+        data: &[u8],
+        session: Option<(SymmetricKeyAlgorithm, RawSessionKey)>,
+    ) -> Result<(Vec<u8>, Vec<u8>), String> {
         let public = self.key.to_public_key();
-        let to = public.public_subkeys.first().ok_or(tr("This key cannot encrypt."))?;
+        let to = public
+            .public_subkeys
+            .first()
+            .ok_or(tr("This key cannot encrypt."))?;
         let mut rng = rand::thread_rng();
-        let alg = session.as_ref().map(|s| s.0).unwrap_or(SymmetricKeyAlgorithm::AES256);
+        let alg = session
+            .as_ref()
+            .map(|s| s.0)
+            .unwrap_or(SymmetricKeyAlgorithm::AES256);
         let mut b = MessageBuilder::from_bytes("", data.to_vec()).seipd_v1(&mut rng, alg);
         if let Some((_, key)) = session {
             b.set_session_key(key).map_err(|e| e.to_string())?;
@@ -125,9 +164,15 @@ impl Key {
 
     /// Whether `signature` (armored, detached) is this key's over `content`.
     pub fn signed(&self, signature: &str, content: &[u8]) -> bool {
-        let Ok((sig, _)) = DetachedSignature::from_string(signature) else { return false };
+        let Ok((sig, _)) = DetachedSignature::from_string(signature) else {
+            return false;
+        };
         let public = self.key.to_public_key();
-        sig.verify(&public, content).is_ok() || public.public_subkeys.iter().any(|k| sig.verify(k, content).is_ok())
+        sig.verify(&public, content).is_ok()
+            || public
+                .public_subkeys
+                .iter()
+                .any(|k| sig.verify(k, content).is_ok())
     }
 }
 
@@ -138,15 +183,24 @@ fn first_packet_len(b: &[u8]) -> Option<usize> {
         match *b.get(1)? {
             n @ 0..=191 => (2, n as usize),
             n @ 192..=223 => (3, ((n as usize - 192) << 8) + *b.get(2)? as usize + 192),
-            255 => (6, u32::from_be_bytes(b.get(2..6)?.try_into().ok()?) as usize),
+            255 => (
+                6,
+                u32::from_be_bytes(b.get(2..6)?.try_into().ok()?) as usize,
+            ),
             // a length given piece by piece: not a session key packet
             _ => return None,
         }
     } else {
         match tag & 3 {
             0 => (2, *b.get(1)? as usize),
-            1 => (3, u16::from_be_bytes(b.get(1..3)?.try_into().ok()?) as usize),
-            2 => (5, u32::from_be_bytes(b.get(1..5)?.try_into().ok()?) as usize),
+            1 => (
+                3,
+                u16::from_be_bytes(b.get(1..3)?.try_into().ok()?) as usize,
+            ),
+            2 => (
+                5,
+                u32::from_be_bytes(b.get(1..5)?.try_into().ok()?) as usize,
+            ),
             _ => return None,
         }
     };
@@ -154,7 +208,10 @@ fn first_packet_len(b: &[u8]) -> Option<usize> {
 }
 
 /// The first answer any of the keys gives.
-pub fn any<'a, T>(keys: impl IntoIterator<Item = &'a Key>, mut f: impl FnMut(&Key) -> Result<T, String>) -> Result<T, String> {
+pub fn any<'a, T>(
+    keys: impl IntoIterator<Item = &'a Key>,
+    mut f: impl FnMut(&Key) -> Result<T, String>,
+) -> Result<T, String> {
     let mut last = tr("No key is at hand.").to_string();
     for k in keys {
         match f(k) {
@@ -186,7 +243,11 @@ pub mod tests {
                 .passphrase(Some(pass.to_string()))
                 .build()
                 .unwrap()]);
-        let key = params.build().unwrap().generate(rand::thread_rng()).unwrap();
+        let key = params
+            .build()
+            .unwrap()
+            .generate(rand::thread_rng())
+            .unwrap();
         key.to_armored_string(Default::default()).unwrap()
     }
 
@@ -195,8 +256,10 @@ pub mod tests {
         let (key, _) = SignedSecretKey::from_string(armored_key).unwrap();
         let public = key.to_public_key();
         let mut rng = rand::thread_rng();
-        let mut b = MessageBuilder::from_bytes("", data.to_vec()).seipd_v1(&mut rng, SymmetricKeyAlgorithm::AES256);
-        b.encrypt_to_key(&mut rng, &public.public_subkeys[0]).unwrap();
+        let mut b = MessageBuilder::from_bytes("", data.to_vec())
+            .seipd_v1(&mut rng, SymmetricKeyAlgorithm::AES256);
+        b.encrypt_to_key(&mut rng, &public.public_subkeys[0])
+            .unwrap();
         let whole = b.to_vec(&mut rng).unwrap();
         // the first packet is the wrapped session key: a new-format header
         // with a one-byte length
@@ -210,15 +273,24 @@ pub mod tests {
         let (key, _) = SignedSecretKey::from_string(armored_key).unwrap();
         let public = key.to_public_key();
         let mut rng = rand::thread_rng();
-        let mut b = MessageBuilder::from_bytes("", data.to_vec()).seipd_v1(&mut rng, SymmetricKeyAlgorithm::AES256);
-        b.encrypt_to_key(&mut rng, &public.public_subkeys[0]).unwrap();
+        let mut b = MessageBuilder::from_bytes("", data.to_vec())
+            .seipd_v1(&mut rng, SymmetricKeyAlgorithm::AES256);
+        b.encrypt_to_key(&mut rng, &public.public_subkeys[0])
+            .unwrap();
         b.to_armored_string(&mut rng, Default::default()).unwrap()
     }
 
     /// A detached signature by the key over `data`, armored.
     pub fn sign(armored_key: &str, pass: &str, data: &[u8]) -> String {
         let (key, _) = SignedSecretKey::from_string(armored_key).unwrap();
-        let sig = DetachedSignature::sign_binary_data(rand::thread_rng(), &key.primary_key, &Password::from(pass), HashAlgorithm::Sha256, data).unwrap();
+        let sig = DetachedSignature::sign_binary_data(
+            rand::thread_rng(),
+            &key.primary_key,
+            &Password::from(pass),
+            HashAlgorithm::Sha256,
+            data,
+        )
+        .unwrap();
         sig.to_armored_string(Default::default()).unwrap()
     }
 
@@ -242,7 +314,10 @@ pub mod tests {
 
         let (kp, data) = seal(&armored, b"BEGIN:VCALENDAR");
         assert_eq!(key.decrypt_split(&kp, &data).unwrap(), b"BEGIN:VCALENDAR");
-        assert_eq!(key.decrypt(&seal_armored(&armored, b"pass")).unwrap(), b"pass");
+        assert_eq!(
+            key.decrypt(&seal_armored(&armored, b"pass")).unwrap(),
+            b"pass"
+        );
 
         let sig = sign(&armored, "secret", b"pass");
         assert!(key.signed(&sig, b"pass"));
@@ -261,6 +336,9 @@ pub mod tests {
 
         let other = Key::open(&make_key("x"), b"x").unwrap();
         assert!(other.decrypt_split(&kp, &data).is_err());
-        assert_eq!(any(&[other, key], |k| k.decrypt_split(&kp, &data)).unwrap(), b"BEGIN:VCALENDAR");
+        assert_eq!(
+            any(&[other, key], |k| k.decrypt_split(&kp, &data)).unwrap(),
+            b"BEGIN:VCALENDAR"
+        );
     }
 }

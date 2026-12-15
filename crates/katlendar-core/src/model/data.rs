@@ -1,12 +1,14 @@
 //! Everything the app keeps, how it is saved and loaded, and the changes
 //! that come in from servers.
 
-use crate::strings::tr;
 use super::*;
+use crate::strings::tr;
 use chrono::{Duration, NaiveDate, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Data {
@@ -64,10 +66,27 @@ fn own_dir(base: &Path) -> PathBuf {
 #[derive(Debug, PartialEq)]
 pub struct AlreadyOpen;
 
+/// A failure while replacing one of the on-disk JSON files.
+///
+/// The error deliberately contains only the affected path and OS error kind;
+/// it never contains the JSON being written (which may contain private data).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StorageError {
+    Io {
+        path: PathBuf,
+        operation: &'static str,
+        kind: io::ErrorKind,
+    },
+    Serialize {
+        file: &'static str,
+    },
+}
+
 /// Takes the lock that keeps a second copy of the app off the same data.
 /// Each copy writes all it holds whenever something changes, so two would
-/// undo each other's changes, settings too. The lock lasts while the file
-/// is kept; None when the disk can't lock, and the app runs as before.
+/// undo each other's changes, settings too. The lock lasts while the file is
+/// kept; None means that locking was unavailable (the window keeps its old
+/// best-effort behaviour, while agents fail closed in `Store`).
 pub fn lock_data() -> Result<Option<std::fs::File>, AlreadyOpen> {
     lock_at(&data_path().with_file_name("katlendar.lock"))
 }
@@ -76,7 +95,14 @@ pub fn lock_at(p: &Path) -> Result<Option<std::fs::File>, AlreadyOpen> {
     if let Some(dir) = p.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let Ok(f) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(p) else { return Ok(None) };
+    let Ok(f) = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(p)
+    else {
+        return Ok(None);
+    };
     match f.try_lock() {
         Ok(()) => Ok(Some(f)),
         Err(std::fs::TryLockError::WouldBlock) => Err(AlreadyOpen),
@@ -102,7 +128,10 @@ fn old_folder_moves_to_the_new_name() {
     std::fs::create_dir_all(base.join("kalendar")).unwrap();
     std::fs::write(base.join("kalendar/data.json"), "{}").unwrap();
     let dir = own_dir(&base);
-    assert_eq!(std::fs::read_to_string(dir.join("data.json")).unwrap(), "{}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("data.json")).unwrap(),
+        "{}"
+    );
     assert!(!base.join("kalendar").exists());
     // a folder already under the new name is left alone
     std::fs::create_dir_all(base.join("kalendar")).unwrap();
@@ -111,28 +140,89 @@ fn old_folder_moves_to_the_new_name() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
-/// Writes the file whole or not at all: into a file beside it, then over
-/// it, so a reader (another copy, a command line) never sees half of it.
-pub(super) fn write_json(p: &Path, s: String) {
+fn io_error(path: &Path, operation: &'static str, error: io::Error) -> StorageError {
+    StorageError::Io {
+        path: path.to_path_buf(),
+        operation,
+        kind: error.kind(),
+    }
+}
+
+static TEMP_SERIAL: AtomicU64 = AtomicU64::new(0);
+
+/// Replaces `p` without ever writing a partial JSON document at `p`.
+/// Unix rename is an atomic replacement. Windows uses MoveFileEx with
+/// replacement enabled because std::fs::rename refuses an existing target.
+pub(super) fn write_json_result(p: &Path, s: String) -> Result<(), StorageError> {
     if let Some(dir) = p.parent() {
-        let _ = std::fs::create_dir_all(dir);
+        std::fs::create_dir_all(dir).map_err(|e| io_error(dir, "create directory", e))?;
     }
+
+    let serial = TEMP_SERIAL.fetch_add(1, Ordering::Relaxed);
     let mut tmp = p.as_os_str().to_owned();
-    tmp.push(".tmp");
+    tmp.push(format!(".tmp-{}-{}", std::process::id(), serial));
     let tmp = PathBuf::from(tmp);
-    if std::fs::write(&tmp, &s).is_ok() && std::fs::rename(&tmp, p).is_ok() {
-        return;
+    let mut file = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&tmp)
+        .map_err(|e| io_error(&tmp, "create temporary file", e))?;
+    use std::io::Write;
+    file.write_all(s.as_bytes())
+        .map_err(|e| io_error(&tmp, "write temporary file", e))?;
+    file.sync_all()
+        .map_err(|e| io_error(&tmp, "sync temporary file", e))?;
+    drop(file);
+
+    #[cfg(not(windows))]
+    let replaced = std::fs::rename(&tmp, p);
+    #[cfg(windows)]
+    let replaced = replace_windows(&tmp, p);
+    if let Err(error) = replaced {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(io_error(p, "replace file", error));
     }
-    // a disk that can't rename over a file still gets the data
-    let _ = std::fs::remove_file(&tmp);
-    let _ = std::fs::write(p, s);
+    #[cfg(unix)]
+    if let Some(dir) = p.parent() {
+        // Persist the directory entry as well as the file contents.
+        let dir_file = std::fs::File::open(dir).map_err(|e| io_error(dir, "open directory", e))?;
+        dir_file
+            .sync_all()
+            .map_err(|e| io_error(dir, "sync directory", e))?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn replace_windows(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+    };
+    let from: Vec<u16> = from.as_os_str().encode_wide().chain(Some(0)).collect();
+    let to: Vec<u16> = to.as_os_str().encode_wide().chain(Some(0)).collect();
+    if unsafe {
+        MoveFileExW(
+            from.as_ptr(),
+            to.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    } == 0
+    {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
 }
 
 impl Data {
     pub fn load_or_sample(today: NaiveDate) -> Data {
         Data::load_from(&data_path(), &config_path()).unwrap_or_else(|| {
             let mut data = Data::sample(today);
-            if let Some(p) = std::fs::read_to_string(config_path()).ok().and_then(|s| serde_json::from_str(&s).ok()) {
+            if let Some(p) = std::fs::read_to_string(config_path())
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+            {
                 data.prefs = p;
             }
             data
@@ -142,10 +232,15 @@ impl Data {
     /// The data and settings kept in these files; None when there is no
     /// data file yet.
     pub fn load_from(data_file: &Path, config_file: &Path) -> Option<Data> {
-        let mut data = std::fs::read_to_string(data_file).ok().and_then(|s| Data::from_json(&s))?;
+        let mut data = std::fs::read_to_string(data_file)
+            .ok()
+            .and_then(|s| Data::from_json(&s))?;
         // settings come from their own file; an older data.json carries
         // them inside, and they are moved out to config.json right away
-        match std::fs::read_to_string(config_file).ok().and_then(|s| serde_json::from_str(&s).ok()) {
+        match std::fs::read_to_string(config_file)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+        {
             Some(p) => data.prefs = p,
             None if !config_file.exists() => data.save_to(data_file, config_file),
             None => {}
@@ -158,17 +253,25 @@ impl Data {
     }
 
     pub fn save_to(&self, data_file: &Path, config_file: &Path) {
+        let _ = self.save_to_result(data_file, config_file);
+    }
+
+    /// Saves both JSON files, reporting failures instead of silently falling
+    /// back to an in-place write.
+    pub fn save_to_result(&self, data_file: &Path, config_file: &Path) -> Result<(), StorageError> {
         // private links stay in the keyring
         let mut out = self.clone();
         for c in out.calendars.iter_mut().filter(|c| c.url_secret) {
             c.url = Some(SECRET_URL.into());
         }
-        if let Ok(s) = serde_json::to_string_pretty(&out) {
-            write_json(data_file, s);
-        }
-        if let Ok(s) = serde_json::to_string_pretty(&self.prefs) {
-            write_json(config_file, s);
-        }
+        let s = serde_json::to_string_pretty(&out)
+            .map_err(|_| StorageError::Serialize { file: "data.json" })?;
+        write_json_result(data_file, s)?;
+        let s = serde_json::to_string_pretty(&self.prefs).map_err(|_| StorageError::Serialize {
+            file: "config.json",
+        })?;
+        write_json_result(config_file, s)?;
+        Ok(())
     }
 
     pub fn new_id(&mut self) -> u64 {
@@ -191,8 +294,13 @@ impl Data {
     /// How many other events were laid out from the same repeat as the
     /// event `id`.
     pub fn series_others(&self, id: u64) -> usize {
-        let Some(s) = self.event(id).and_then(|e| e.series) else { return 0 };
-        self.events.iter().filter(|e| e.series == Some(s) && e.id != id).count()
+        let Some(s) = self.event(id).and_then(|e| e.series) else {
+            return 0;
+        };
+        self.events
+            .iter()
+            .filter(|e| e.series == Some(s) && e.id != id)
+            .count()
     }
     /// Removes the events of the event `id`'s repeat that `scope` names,
     /// it among them; returns how many went.
@@ -218,10 +326,16 @@ impl Data {
     /// them a repeat of their own, so a later edit of the earlier ones
     /// leaves them be.
     pub fn save_to_series(&mut self, base: &Event, new: &Event, scope: SeriesScope) {
-        let Some(series) = self.event(new.id).and_then(|e| e.series) else { return };
+        let Some(series) = self.event(new.id).and_then(|e| e.series) else {
+            return;
+        };
         let from = base.start.date();
         let split = (scope == SeriesScope::Following).then(|| self.new_id());
-        for e in self.events.iter_mut().filter(|e| e.series == Some(series) && e.id != new.id) {
+        for e in self
+            .events
+            .iter_mut()
+            .filter(|e| e.series == Some(series) && e.id != new.id)
+        {
             let reached = match scope {
                 SeriesScope::This => false,
                 SeriesScope::All => true,
@@ -247,12 +361,14 @@ impl Data {
     /// calendar's), else the main colour. A gradient block gives its first
     /// source's colour here, for dots and chips.
     pub fn event_color(&self, e: &Event) -> [u8; 3] {
-        self.event_own_color(e).unwrap_or_else(|| self.block_color(e.task_id.and_then(|t| self.task(t)), e.calendar))
+        self.event_own_color(e)
+            .unwrap_or_else(|| self.block_color(e.task_id.and_then(|t| self.task(t)), e.calendar))
     }
     /// The colour of a task's block in a calendar: the task's own, else the
     /// first in the colour priority; with no task, the calendar's.
     pub fn block_color(&self, task: Option<&Task>, cal: u64) -> [u8; 3] {
-        task.and_then(|t| t.color).unwrap_or_else(|| self.primary_color(&self.block_colors(task, cal)))
+        task.and_then(|t| t.color)
+            .unwrap_or_else(|| self.primary_color(&self.block_colors(task, cal)))
     }
     /// The main colour picked under Appearance, else the app's own.
     pub fn main_color(&self) -> [u8; 3] {
@@ -272,16 +388,25 @@ impl Data {
     pub fn fold_block_notes(&mut self) {
         let mut extra: Vec<(u64, String)> = vec![];
         for e in &self.events {
-            let (Some(tid), own) = (e.task_id, e.notes.trim()) else { continue };
+            let (Some(tid), own) = (e.task_id, e.notes.trim()) else {
+                continue;
+            };
             let Some(t) = self.task(tid) else { continue };
-            let have = extra.iter().filter(|(id, _)| *id == tid).any(|(_, n)| n.contains(own));
+            let have = extra
+                .iter()
+                .filter(|(id, _)| *id == tid)
+                .any(|(_, n)| n.contains(own));
             if !own.is_empty() && !t.notes.contains(own) && !have {
                 extra.push((tid, own.to_string()));
             }
         }
         for (tid, own) in extra {
             if let Some(t) = self.task_mut(tid) {
-                t.notes = if t.notes.trim().is_empty() { own } else { format!("{}\n\n{}", t.notes.trim_end(), own) };
+                t.notes = if t.notes.trim().is_empty() {
+                    own
+                } else {
+                    format!("{}\n\n{}", t.notes.trim_end(), own)
+                };
             }
         }
         let ids: Vec<u64> = self.tasks.iter().map(|t| t.id).collect();
@@ -291,7 +416,12 @@ impl Data {
     }
     /// Gives every block of a task the task's name, note and place.
     pub fn sync_blocks(&mut self, task: u64) {
-        let Some((title, notes, place)) = self.task(task).map(|t| (t.title.clone(), t.notes.clone(), t.place.clone())) else { return };
+        let Some((title, notes, place)) = self
+            .task(task)
+            .map(|t| (t.title.clone(), t.notes.clone(), t.place.clone()))
+        else {
+            return;
+        };
         for e in self.events.iter_mut().filter(|e| e.task_id == Some(task)) {
             if e.title != title {
                 e.title = title.clone();
@@ -308,7 +438,12 @@ impl Data {
     /// Whether any went.
     pub fn expire_places(&mut self, today: NaiveDate) -> bool {
         let mut any = false;
-        for p in self.events.iter_mut().filter_map(|e| e.place.as_mut()).chain(self.tasks.iter_mut().filter_map(|t| t.place.as_mut())) {
+        for p in self
+            .events
+            .iter_mut()
+            .filter_map(|e| e.place.as_mut())
+            .chain(self.tasks.iter_mut().filter_map(|t| t.place.as_mut()))
+        {
             any |= p.expire(today);
         }
         any
@@ -365,11 +500,17 @@ impl Data {
     pub fn locked(&self, e: &Event) -> Option<&'static str> {
         let c = self.calendar(e.calendar)?;
         if c.url.is_some() {
-            Some(tr("This event comes from a subscribed calendar and can't be changed here"))
+            Some(tr(
+                "This event comes from a subscribed calendar and can't be changed here",
+            ))
         } else if c.account.is_some() && c.read_only {
-            Some(tr("This calendar is read-only on its server, so the event can't be changed here"))
+            Some(tr(
+                "This calendar is read-only on its server, so the event can't be changed here",
+            ))
         } else if e.remote && e.recurrence_id.is_some() {
-            Some(tr("Repeating events from an account can't be changed here yet"))
+            Some(tr(
+                "Repeating events from an account can't be changed here yet",
+            ))
         } else {
             None
         }
@@ -400,19 +541,35 @@ impl Data {
     /// The task list a task goes to when none is picked for it: the one
     /// set in Settings while it is there and takes tasks, else the Inbox.
     pub fn default_list(&self) -> u64 {
-        self.prefs.default_list.filter(|id| self.lists.iter().any(|l| l.id == *id && !l.read_only)).unwrap_or(0)
+        self.prefs
+            .default_list
+            .filter(|id| self.lists.iter().any(|l| l.id == *id && !l.read_only))
+            .unwrap_or(0)
     }
     pub fn default_calendar(&self) -> u64 {
-        self.prefs.default_calendar.filter(|id| self.calendar(*id).is_some_and(|c| c.writable())).unwrap_or_else(|| self.first_own_calendar())
+        self.prefs
+            .default_calendar
+            .filter(|id| self.calendar(*id).is_some_and(|c| c.writable()))
+            .unwrap_or_else(|| self.first_own_calendar())
     }
     /// The first calendar new events can be written to.
     pub fn first_own_calendar(&self) -> u64 {
-        self.calendars.iter().find(|c| c.is_local()).or(self.calendars.first()).map(|c| c.id).unwrap_or(0)
+        self.calendars
+            .iter()
+            .find(|c| c.is_local())
+            .or(self.calendars.first())
+            .map(|c| c.id)
+            .unwrap_or(0)
     }
     /// Brings a calendar in line with what the server sent: `upserts` are
     /// new or changed events, `deletes` are gone. An event already here is
     /// matched by UID and occurrence, and keeps its id and own colour.
-    pub fn apply_delta(&mut self, cal: u64, upserts: Vec<crate::ics::FeedEvent>, deletes: &[RemoteKey]) {
+    pub fn apply_delta(
+        &mut self,
+        cal: u64,
+        upserts: Vec<crate::ics::FeedEvent>,
+        deletes: &[RemoteKey],
+    ) {
         use std::collections::{HashMap, VecDeque};
         if !deletes.is_empty() {
             self.events.retain(|e| {
@@ -424,17 +581,26 @@ impl Data {
         for (i, e) in self.events.iter().enumerate() {
             if e.remote && e.calendar == cal {
                 if let Some(uid) = &e.uid {
-                    have.entry((uid.clone(), e.recurrence_id.clone())).or_default().push_back(i);
+                    have.entry((uid.clone(), e.recurrence_id.clone()))
+                        .or_default()
+                        .push_back(i);
                 }
             }
         }
         for f in upserts {
-            let found = have.get_mut(&(f.uid.clone(), f.recurrence_id.clone())).and_then(|q| q.pop_front());
+            let found = have
+                .get_mut(&(f.uid.clone(), f.recurrence_id.clone()))
+                .and_then(|q| q.pop_front());
             let i = match found {
                 Some(i) => i,
                 None => {
                     let id = self.new_id();
-                    self.events.push(Event { id, calendar: cal, remote: true, ..Default::default() });
+                    self.events.push(Event {
+                        id,
+                        calendar: cal,
+                        remote: true,
+                        ..Default::default()
+                    });
                     self.events.len() - 1
                 }
             };
@@ -471,18 +637,41 @@ impl Data {
     /// Takes in what a pull brought back and remembers where it stopped.
     pub fn apply(&mut self, cal: u64, mut d: crate::sync::Delta) {
         // what is waiting to be deleted on the server does not come back
-        d.upserts.retain(|f| !f.href.as_ref().is_some_and(|h| self.outbox.iter().any(|o| o.calendar == cal && &o.href == h)));
+        d.upserts.retain(|f| {
+            !f.href.as_ref().is_some_and(|h| {
+                self.outbox
+                    .iter()
+                    .any(|o| o.calendar == cal && &o.href == h)
+            })
+        });
         if d.full {
             self.apply_full_in(cal, d.upserts, d.window);
         } else {
             if !d.changed.is_empty() {
                 // of a changed address, only what it still holds stays
-                let keep: std::collections::HashSet<(Option<&str>, &str, Option<&str>)> =
-                    d.upserts.iter().map(|f| (f.href.as_deref(), f.uid.as_str(), f.recurrence_id.as_deref())).collect();
+                let keep: std::collections::HashSet<(Option<&str>, &str, Option<&str>)> = d
+                    .upserts
+                    .iter()
+                    .map(|f| {
+                        (
+                            f.href.as_deref(),
+                            f.uid.as_str(),
+                            f.recurrence_id.as_deref(),
+                        )
+                    })
+                    .collect();
                 let window = d.window;
                 self.events.retain(|e| {
-                    let changed = e.remote && e.calendar == cal && e.href.as_ref().is_some_and(|h| d.changed.contains(h));
-                    !changed || outside_window(e, window) || keep.contains(&(e.href.as_deref(), e.uid.as_deref().unwrap_or(""), e.recurrence_id.as_deref()))
+                    let changed = e.remote
+                        && e.calendar == cal
+                        && e.href.as_ref().is_some_and(|h| d.changed.contains(h));
+                    !changed
+                        || outside_window(e, window)
+                        || keep.contains(&(
+                            e.href.as_deref(),
+                            e.uid.as_deref().unwrap_or(""),
+                            e.recurrence_id.as_deref(),
+                        ))
                 });
             }
             self.apply_delta(cal, d.upserts, &d.deletes);
@@ -521,15 +710,24 @@ impl Data {
                 named
             } else {
                 // gone, or its address changed and no longer holds it
-                !(d.deletes.contains(&RemoteKey::Href(href.clone())) || (d.changed.contains(href) && !named))
+                !(d.deletes.contains(&RemoteKey::Href(href.clone()))
+                    || (d.changed.contains(href) && !named))
             }
         });
         for f in d.tasks {
-            let i = match self.tasks.iter().position(|t| t.list == list && t.uid.as_deref() == Some(f.uid.as_str())) {
+            let i = match self
+                .tasks
+                .iter()
+                .position(|t| t.list == list && t.uid.as_deref() == Some(f.uid.as_str()))
+            {
                 Some(i) => i,
                 None => {
                     let id = self.new_id();
-                    self.tasks.push(Task { id, list, ..Default::default() });
+                    self.tasks.push(Task {
+                        id,
+                        list,
+                        ..Default::default()
+                    });
                     self.tasks.len() - 1
                 }
             };
@@ -567,16 +765,27 @@ impl Data {
         self.outbox.retain(|d| d.calendar != list);
         self.tasks.retain(|t| t.list != list);
         let sessions: std::collections::HashSet<u64> = self.tasks.iter().map(|t| t.id).collect();
-        self.events.retain(|e| e.task_id.is_none_or(|t| sessions.contains(&t)));
+        self.events
+            .retain(|e| e.task_id.is_none_or(|t| sessions.contains(&t)));
         self.lists.retain(|l| l.id != list);
     }
     /// Removes an account with its calendars.
     pub fn remove_account(&mut self, id: u64) {
-        let lists: Vec<u64> = self.lists.iter().filter(|l| l.account == Some(id)).map(|l| l.id).collect();
+        let lists: Vec<u64> = self
+            .lists
+            .iter()
+            .filter(|l| l.account == Some(id))
+            .map(|l| l.id)
+            .collect();
         for l in lists {
             self.remove_synced_list(l);
         }
-        let cals: Vec<u64> = self.calendars.iter().filter(|c| c.account == Some(id)).map(|c| c.id).collect();
+        let cals: Vec<u64> = self
+            .calendars
+            .iter()
+            .filter(|c| c.account == Some(id))
+            .map(|c| c.id)
+            .collect();
         for c in cals {
             self.remove_calendar(c);
         }
@@ -595,12 +804,19 @@ impl Data {
 
     /// The same, keeping events that fall entirely outside `window`: the
     /// feed never included them, so their absence is not a deletion.
-    fn apply_full_in(&mut self, cal: u64, feed: Vec<crate::ics::FeedEvent>, window: Option<(NaiveDateTime, NaiveDateTime)>) {
+    fn apply_full_in(
+        &mut self,
+        cal: u64,
+        feed: Vec<crate::ics::FeedEvent>,
+        window: Option<(NaiveDateTime, NaiveDateTime)>,
+    ) {
         use std::collections::HashMap;
         // how many of each key the feed holds; extra copies here go
         let mut want: HashMap<(String, Option<String>), usize> = HashMap::new();
         for f in &feed {
-            *want.entry((f.uid.clone(), f.recurrence_id.clone())).or_default() += 1;
+            *want
+                .entry((f.uid.clone(), f.recurrence_id.clone()))
+                .or_default() += 1;
         }
         self.events.retain(|e| {
             if !(e.remote && e.calendar == cal) || outside_window(e, window) {
@@ -625,7 +841,9 @@ impl Data {
         self.calendars.retain(|c| c.id != cal);
     }
     pub fn calendar_color(&self, id: u64) -> [u8; 3] {
-        self.calendar(id).map(|c| c.color).unwrap_or_else(|| self.main_color())
+        self.calendar(id)
+            .map(|c| c.color)
+            .unwrap_or_else(|| self.main_color())
     }
     /// Archives the completed tasks; returns how many.
     pub fn archive_done(&mut self) -> usize {
@@ -672,14 +890,15 @@ impl Data {
             .events
             .iter()
             .filter(|e| {
-                e.all_day && e.start.date() <= day && day < e.end.date().max(e.start.date() + Duration::days(1))
+                e.all_day
+                    && e.start.date() <= day
+                    && day < e.end.date().max(e.start.date() + Duration::days(1))
                     && self.event_visible(e)
             })
             .collect();
         v.sort_by(|x, y| x.start.cmp(&y.start).then(x.title.cmp(&y.title)));
         v
     }
-
 }
 
 /// An event the pull's range does not cover. Its absence from the result

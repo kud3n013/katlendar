@@ -14,36 +14,75 @@ fn at(h: u32, m: u32) -> NaiveDateTime {
 }
 
 fn open_task(d: &Data) -> u64 {
-    d.tasks.iter().find(|t| !t.done && d.task_is_scheduled(t.id) == false).unwrap().id
+    d.tasks
+        .iter()
+        .find(|t| !t.done && d.task_is_scheduled(t.id) == false)
+        .unwrap()
+        .id
 }
 
 #[test]
 fn a_task_goes_on_the_calendar_and_moves_on() {
     let mut d = Data::sample(day());
     let task = open_task(&d);
-    let Ok(Outcome::TaskScheduled { event, .. }) = d.run(Command::ScheduleTask { task, start: at(15, 0) }, at(9, 0)) else { panic!() };
+    let Ok(Outcome::TaskScheduled { event, .. }) = d.run(
+        Command::ScheduleTask {
+            task,
+            start: at(15, 0),
+        },
+        at(9, 0),
+    ) else {
+        panic!()
+    };
     assert_eq!(d.event(event).unwrap().task_id, Some(task));
 
-    let Ok(Outcome::SessionMoved { start }) = d.run(Command::RescheduleSession { id: event }, at(9, 0)) else { panic!() };
+    let Ok(Outcome::SessionMoved { start }) =
+        d.run(Command::RescheduleSession { id: event }, at(9, 0))
+    else {
+        panic!()
+    };
     assert!(start >= d.event(event).map(|e| e.start).unwrap());
-    let Ok(Outcome::FollowUpBooked { event: next, .. }) = d.run(Command::FollowUp { id: event }, at(9, 0)) else { panic!() };
+    let Ok(Outcome::FollowUpBooked { event: next, .. }) =
+        d.run(Command::FollowUp { id: event }, at(9, 0))
+    else {
+        panic!()
+    };
     assert_ne!(next, event);
 
-    assert_eq!(d.run(Command::DeleteTask { id: task }, at(9, 0)), Ok(Outcome::TaskDeleted));
+    assert_eq!(
+        d.run(Command::DeleteTask { id: task }, at(9, 0)),
+        Ok(Outcome::TaskDeleted)
+    );
     assert!(d.task(task).is_none());
-    assert!(d.events.iter().all(|e| e.task_id != Some(task)), "its blocks go with it");
+    assert!(
+        d.events.iter().all(|e| e.task_id != Some(task)),
+        "its blocks go with it"
+    );
 }
 
 #[test]
 fn a_refused_command_changes_nothing() {
     let mut d = Data::sample(day());
     let before = serde_json::to_string(&d).unwrap();
-    assert_eq!(d.run(Command::DeleteEvent { id: 999_999 }, at(9, 0)), Err(Refusal::NotFound));
+    assert_eq!(
+        d.run(Command::DeleteEvent { id: 999_999 }, at(9, 0)),
+        Err(Refusal::NotFound)
+    );
     let plain = d.events.iter().find(|e| e.task_id.is_none()).unwrap().id;
-    assert_eq!(d.run(Command::SplitSession { id: plain }, at(9, 0)), Err(Refusal::NotRunning));
-    assert_eq!(d.run(Command::RescheduleSession { id: plain }, at(9, 0)), Err(Refusal::NotFound));
+    assert_eq!(
+        d.run(Command::SplitSession { id: plain }, at(9, 0)),
+        Err(Refusal::NotRunning)
+    );
+    assert_eq!(
+        d.run(Command::RescheduleSession { id: plain }, at(9, 0)),
+        Err(Refusal::NotFound)
+    );
     assert_eq!(serde_json::to_string(&d).unwrap(), before);
-    assert_eq!(Refusal::NotFound.message(), None, "a vanished target is dropped quietly");
+    assert_eq!(
+        Refusal::NotFound.message(),
+        None,
+        "a vanished target is dropped quietly"
+    );
 }
 
 #[test]
@@ -53,23 +92,47 @@ fn ticking_a_repeating_task_leaves_the_next_one() {
     let t = d.task_mut(id).unwrap();
     t.due = Some(day());
     t.repeat = Repeat::Daily;
-    let Ok(Outcome::TaskToggled { done: true, next: Some(next) }) = d.run(Command::ToggleTask { id }, at(9, 0)) else { panic!() };
+    let Ok(Outcome::TaskToggled {
+        done: true,
+        next: Some(next),
+    }) = d.run(Command::ToggleTask { id }, at(9, 0))
+    else {
+        panic!()
+    };
     assert_eq!(d.task(next).unwrap().due, Some(day().succ_opt().unwrap()));
     assert_eq!(d.task(id).unwrap().repeat, Repeat::None);
 }
 
 #[test]
 fn commands_and_answers_travel_as_json() {
-    let cmd = Command::DeleteFromSeries { id: 7, scope: SeriesScope::Following };
+    let cmd = Command::DeleteFromSeries {
+        id: 7,
+        scope: SeriesScope::Following,
+    };
     let text = serde_json::to_string(&cmd).unwrap();
-    assert_eq!(text, r#"{"command":"delete_from_series","id":7,"scope":"following"}"#);
+    assert_eq!(
+        text,
+        r#"{"command":"delete_from_series","id":7,"scope":"following"}"#
+    );
     assert_eq!(serde_json::from_str::<Command>(&text).unwrap(), cmd);
     let d = Data::sample(day());
-    let Answer::Tasks { tasks } = d.ask(Query::Tasks { list: None, open: true }) else { panic!() };
+    let Answer::Tasks { tasks } = d.ask(Query::Tasks {
+        list: None,
+        open: true,
+    }) else {
+        panic!()
+    };
     assert!(!tasks.is_empty() && tasks.iter().all(|t| !t.done));
-    let Answer::Events { events } = d.ask(Query::Agenda { from: day(), days: 7 }) else { panic!() };
+    let Answer::Events { events } = d.ask(Query::Agenda {
+        from: day(),
+        days: 7,
+    }) else {
+        panic!()
+    };
     assert!(!events.is_empty());
-    assert!(serde_json::to_string(&d.ask(Query::Collections)).unwrap().contains("\"answer\":\"collections\""));
+    assert!(serde_json::to_string(&d.ask(Query::Collections))
+        .unwrap()
+        .contains("\"answer\":\"collections\""));
 }
 
 #[test]
@@ -78,54 +141,151 @@ fn a_store_saves_each_change_and_keeps_one_writer() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let (data_file, config_file) = (dir.join("data.json"), dir.join("config.json"));
-    assert_eq!(Store::open_at(data_file.clone(), config_file.clone()).err(), Some(OpenError::NoData));
+    assert_eq!(
+        Store::open_at(data_file.clone(), config_file.clone()).err(),
+        Some(OpenError::NoData)
+    );
 
     Data::sample(day()).save_to(&data_file, &config_file);
     let mut store = Store::open_at(data_file.clone(), config_file.clone()).unwrap();
-    assert_eq!(Store::open_at(data_file.clone(), config_file.clone()).err(), Some(OpenError::AlreadyOpen));
+    assert_eq!(
+        Store::open_at(data_file.clone(), config_file.clone()).err(),
+        Some(OpenError::AlreadyOpen)
+    );
     let id = open_task(&store.data);
     store.run(Command::DeleteTask { id }, at(9, 0)).unwrap();
     drop(store);
 
     let again = Store::open_at(data_file.clone(), config_file.clone()).unwrap();
     assert!(again.data.task(id).is_none(), "the change was saved");
-    assert!(!dir.join("data.json.tmp").exists(), "a save leaves no half file behind");
+    assert!(
+        !dir.join("data.json.tmp").exists(),
+        "a save leaves no half file behind"
+    );
     drop(again);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn a_store_refuses_to_write_without_a_lock() {
+    let dir =
+        std::env::temp_dir().join(format!("katlendar-lock-unavailable-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let blocker = dir.join("not-a-directory");
+    std::fs::write(&blocker, b"blocker").unwrap();
+    let result = Store::open_at(blocker.join("data.json"), blocker.join("config.json"));
+    assert_eq!(result.err(), Some(OpenError::LockUnavailable));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn json_replacement_leaves_no_temporary_files_and_keeps_private_urls_private() {
+    let dir = std::env::temp_dir().join(format!("katlendar-atomic-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let data_file = dir.join("data.json");
+    let config_file = dir.join("config.json");
+    let mut data = Data::sample(day());
+    let calendar = data.calendars.first_mut().unwrap();
+    calendar.url_secret = true;
+    calendar.url = Some("https://user:password@example.test/private".into());
+    data.save_to_result(&data_file, &config_file).unwrap();
+    let text = std::fs::read_to_string(&data_file).unwrap();
+    assert!(!text.contains("password"));
+    assert!(std::fs::read_dir(&dir).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains(".tmp-")
+    }));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn plain_event(d: &Data) -> Event {
-    d.events.iter().find(|e| e.task_id.is_none() && e.series.is_none() && d.locked(e).is_none() && !e.all_day).unwrap().clone()
+    d.events
+        .iter()
+        .find(|e| e.task_id.is_none() && e.series.is_none() && d.locked(e).is_none() && !e.all_day)
+        .unwrap()
+        .clone()
 }
 
 #[test]
 fn a_new_repeating_event_is_laid_out_as_one_series() {
     let mut d = Data::sample(day());
-    let event = Event { id: d.new_id(), title: "Standup".into(), start: at(9, 0), end: at(9, 0), calendar: d.first_own_calendar(), ..Default::default() };
+    let event = Event {
+        id: d.new_id(),
+        title: "Standup".into(),
+        start: at(9, 0),
+        end: at(9, 0),
+        calendar: d.first_own_calendar(),
+        ..Default::default()
+    };
     let id = event.id;
-    let r = d.run(Command::AddEvent { event, repeat: Repeat::Daily, ends: Ends::After(3) }, at(8, 0));
-    assert_eq!(r, Ok(Outcome::EventsAdded { event: id, count: 3 }));
+    let r = d.run(
+        Command::AddEvent {
+            event,
+            repeat: Repeat::Daily,
+            ends: Ends::After(3),
+        },
+        at(8, 0),
+    );
+    assert_eq!(
+        r,
+        Ok(Outcome::EventsAdded {
+            event: id,
+            count: 3
+        })
+    );
     assert_eq!(r.unwrap().message().as_deref(), Some("Added 3 events"));
     let added = d.event(id).unwrap().clone();
-    assert_eq!(added.end - added.start, chrono::Duration::minutes(d.prefs.snap_min), "an empty block gets the snap length");
-    let series: Vec<_> = d.events.iter().filter(|e| e.series.is_some() && e.series == added.series).collect();
+    assert_eq!(
+        added.end - added.start,
+        chrono::Duration::minutes(d.prefs.snap_min),
+        "an empty block gets the snap length"
+    );
+    let series: Vec<_> = d
+        .events
+        .iter()
+        .filter(|e| e.series.is_some() && e.series == added.series)
+        .collect();
     assert_eq!(series.len(), 3);
 }
 
 #[test]
 fn a_drawn_task_block_makes_its_task() {
     let mut d = Data::sample(day());
-    let event = Event { id: d.new_id(), start: at(14, 0), end: at(15, 0), ..Default::default() };
+    let event = Event {
+        id: d.new_id(),
+        start: at(14, 0),
+        end: at(15, 0),
+        ..Default::default()
+    };
     let id = event.id;
-    let Ok(Outcome::TaskScheduled { event, ask_due: None }) =
-        d.run(Command::AddTaskBlock { event, task: Task::default(), due: None, repeat: Repeat::None, ends: Ends::Never }, at(8, 0))
+    let Ok(Outcome::TaskScheduled {
+        event,
+        ask_due: None,
+    }) = d.run(
+        Command::AddTaskBlock {
+            event,
+            task: Task::default(),
+            due: None,
+            repeat: Repeat::None,
+            ends: Ends::Never,
+        },
+        at(8, 0),
+    )
     else {
         panic!()
     };
     assert_eq!(event, id);
     let block = d.event(id).unwrap();
     let task = d.task(block.task_id.unwrap()).unwrap();
-    assert_eq!((task.title.as_str(), task.duration_min), ("New task", Some(60)));
+    assert_eq!(
+        (task.title.as_str(), task.duration_min),
+        ("New task", Some(60))
+    );
     assert_eq!(block.calendar, d.task_calendar());
 }
 
@@ -135,11 +295,29 @@ fn the_event_editor_saves_through_a_command() {
     let mut ev = plain_event(&d);
     let base = ev.clone();
     ev.title = "Renamed".into();
-    let save = |ev: Event, repeat| Command::SaveEvent { event: ev, task: None, repeat, ends: Ends::After(2), scope: None, base: Some(base.clone()) };
-    assert_eq!(d.run(save(ev.clone(), Repeat::None), at(8, 0)), Ok(Outcome::EventSaved { event: ev.id, copies: 0, ask_due: None }));
+    let save = |ev: Event, repeat| Command::SaveEvent {
+        event: ev,
+        task: None,
+        repeat,
+        ends: Ends::After(2),
+        scope: None,
+        base: Some(base.clone()),
+    };
+    assert_eq!(
+        d.run(save(ev.clone(), Repeat::None), at(8, 0)),
+        Ok(Outcome::EventSaved {
+            event: ev.id,
+            copies: 0,
+            ask_due: None
+        })
+    );
     assert_eq!(d.event(ev.id).unwrap().title, "Renamed");
     // a repeat set in the editor lays out copies beside it
-    let Ok(o @ Outcome::EventSaved { copies: 1, .. }) = d.run(save(ev.clone(), Repeat::Weekly), at(8, 0)) else { panic!() };
+    let Ok(o @ Outcome::EventSaved { copies: 1, .. }) =
+        d.run(save(ev.clone(), Repeat::Weekly), at(8, 0))
+    else {
+        panic!()
+    };
     assert_eq!(o.message().as_deref(), Some("Added 1 event"));
     assert_eq!(d.series_others(ev.id), 1);
 }
@@ -149,10 +327,21 @@ fn a_locked_event_keeps_all_but_its_side_notes() {
     let mut d = Data::sample(day());
     let mut ev = plain_event(&d);
     let cal = ev.calendar;
-    d.calendars.iter_mut().find(|c| c.id == cal).unwrap().url = Some("https://example.com/feed.ics".into());
-    let save = |ev: &Event| Command::SaveEvent { event: ev.clone(), task: None, repeat: Repeat::None, ends: Ends::Never, scope: None, base: None };
+    d.calendars.iter_mut().find(|c| c.id == cal).unwrap().url =
+        Some("https://example.com/feed.ics".into());
+    let save = |ev: &Event| Command::SaveEvent {
+        event: ev.clone(),
+        task: None,
+        repeat: Repeat::None,
+        ends: Ends::Never,
+        scope: None,
+        base: None,
+    };
     assert_eq!(d.run(save(&ev), at(8, 0)), Ok(Outcome::Unchanged));
-    assert!(!Outcome::Unchanged.changed(), "the window takes no undo step for it");
+    assert!(
+        !Outcome::Unchanged.changed(),
+        "the window takes no undo step for it"
+    );
     ev.title = "Not mine to rename".into();
     ev.side_notes = "bring the slides".into();
     assert_eq!(d.run(save(&ev), at(8, 0)), Ok(Outcome::SideNotesSaved));
@@ -165,11 +354,24 @@ fn a_locked_event_keeps_all_but_its_side_notes() {
 fn a_task_saved_after_it_was_deleted_comes_back() {
     let mut d = Data::sample(day());
     let mut task = d.task(open_task(&d)).unwrap().clone();
-    d.run(Command::DeleteTask { id: task.id }, at(8, 0)).unwrap();
+    d.run(Command::DeleteTask { id: task.id }, at(8, 0))
+        .unwrap();
     task.title = "Still wanted".into();
-    assert_eq!(d.run(Command::SaveTask { task: task.clone() }, at(8, 0)), Ok(Outcome::TaskSaved));
+    assert_eq!(
+        d.run(Command::SaveTask { task: task.clone() }, at(8, 0)),
+        Ok(Outcome::TaskSaved)
+    );
     assert_eq!(d.task(task.id).unwrap().title, "Still wanted");
-    assert_eq!(d.run(Command::SetDue { task: task.id, due: Some(day()) }, at(8, 0)), Ok(Outcome::DueSet));
+    assert_eq!(
+        d.run(
+            Command::SetDue {
+                task: task.id,
+                due: Some(day())
+            },
+            at(8, 0)
+        ),
+        Ok(Outcome::DueSet)
+    );
     assert_eq!(d.task(task.id).unwrap().due, Some(day()));
 }
 
@@ -177,38 +379,105 @@ fn a_task_saved_after_it_was_deleted_comes_back() {
 fn a_frame_needs_a_day_and_one_of_ones_own_calendars() {
     let mut d = Data::sample(day());
     let id = d.new_id();
-    let frame = Frame { id, days: 0, calendar: 999_999, ..Default::default() };
-    assert_eq!(d.run(Command::SaveFrame { frame: frame.clone() }, at(8, 0)), Err(Refusal::NoDays));
-    assert_eq!(Refusal::NoDays.message().as_deref(), Some("Pick at least one day"));
-    assert_eq!(d.run(Command::SaveFrame { frame: Frame { days: 1, ..frame } }, at(8, 0)), Ok(Outcome::FrameSaved { frame: id }));
+    let frame = Frame {
+        id,
+        days: 0,
+        calendar: 999_999,
+        ..Default::default()
+    };
+    assert_eq!(
+        d.run(
+            Command::SaveFrame {
+                frame: frame.clone()
+            },
+            at(8, 0)
+        ),
+        Err(Refusal::NoDays)
+    );
+    assert_eq!(
+        Refusal::NoDays.message().as_deref(),
+        Some("Pick at least one day")
+    );
+    assert_eq!(
+        d.run(
+            Command::SaveFrame {
+                frame: Frame { days: 1, ..frame }
+            },
+            at(8, 0)
+        ),
+        Ok(Outcome::FrameSaved { frame: id })
+    );
     let saved = d.frame(id).unwrap();
-    assert_eq!((saved.name.as_str(), saved.calendar), ("Frame", d.first_own_calendar()));
-    let Ok(o) = d.run(Command::DeleteFrame { id }, at(8, 0)) else { panic!() };
+    assert_eq!(
+        (saved.name.as_str(), saved.calendar),
+        ("Frame", d.first_own_calendar())
+    );
+    let Ok(o) = d.run(Command::DeleteFrame { id }, at(8, 0)) else {
+        panic!()
+    };
     assert_eq!(o.message().as_deref(), Some("Frame deleted"));
-    assert_eq!(d.run(Command::DeleteFrame { id }, at(8, 0)), Err(Refusal::NotFound));
+    assert_eq!(
+        d.run(Command::DeleteFrame { id }, at(8, 0)),
+        Err(Refusal::NotFound)
+    );
 }
 
 #[test]
 fn calendars_and_lists_come_and_go_alike() {
     let mut d = Data::sample(day());
-    let Ok(Outcome::CalendarAdded { id: cal }) = d.run(Command::AddCalendar { name: "Garden".into() }, at(8, 0)) else { panic!() };
-    let Ok(Outcome::ListAdded { id: list }) = d.run(Command::AddList { name: "Errands".into() }, at(8, 0)) else { panic!() };
+    let Ok(Outcome::CalendarAdded { id: cal }) = d.run(
+        Command::AddCalendar {
+            name: "Garden".into(),
+        },
+        at(8, 0),
+    ) else {
+        panic!()
+    };
+    let Ok(Outcome::ListAdded { id: list }) = d.run(
+        Command::AddList {
+            name: "Errands".into(),
+        },
+        at(8, 0),
+    ) else {
+        panic!()
+    };
     assert!(d.calendar(cal).is_some_and(|c| c.visible && c.is_local()));
     assert_eq!(d.list_title(list), "Errands");
 
-    d.run(Command::SetDefaultCalendar { id: cal }, at(8, 0)).unwrap();
-    d.run(Command::SetDefaultList { id: list }, at(8, 0)).unwrap();
+    d.run(Command::SetDefaultCalendar { id: cal }, at(8, 0))
+        .unwrap();
+    d.run(Command::SetDefaultList { id: list }, at(8, 0))
+        .unwrap();
     assert_eq!((d.default_calendar(), d.default_list()), (cal, list));
 
     let task = open_task(&d);
     d.task_mut(task).unwrap().list = list;
-    assert_eq!(d.run(Command::RemoveList { id: list }, at(8, 0)), Ok(Outcome::ListRemoved));
-    assert_eq!(d.task(task).unwrap().list, 0, "its tasks go to the Inbox when it was the default");
-    assert_eq!(d.run(Command::RemoveList { id: list }, at(8, 0)), Err(Refusal::NotFound));
+    assert_eq!(
+        d.run(Command::RemoveList { id: list }, at(8, 0)),
+        Ok(Outcome::ListRemoved)
+    );
+    assert_eq!(
+        d.task(task).unwrap().list,
+        0,
+        "its tasks go to the Inbox when it was the default"
+    );
+    assert_eq!(
+        d.run(Command::RemoveList { id: list }, at(8, 0)),
+        Err(Refusal::NotFound)
+    );
 
     let r = d.run(Command::RemoveCalendar { id: cal }, at(8, 0));
-    assert_eq!(r, Ok(Outcome::CalendarRemoved { name: "Garden".into(), forget_link: false }));
-    assert_eq!(r.unwrap().message().as_deref(), Some("Calendar \"Garden\" removed"));
+    assert_eq!(
+        r,
+        Ok(Outcome::CalendarRemoved {
+            name: "Garden".into(),
+            forget_link: false
+        })
+    );
+    assert_eq!(
+        r.unwrap().message().as_deref(),
+        Some("Calendar \"Garden\" removed")
+    );
     assert!(d.calendar(cal).is_none());
 }
 
@@ -220,11 +489,35 @@ fn tags_are_renamed_merged_and_removed_on_every_task() {
     d.task_mut(b).unwrap().tags = vec!["house".into(), "home".into()];
     let tag = |d: &Data, id| d.task(id).unwrap().tags.clone();
 
-    let Ok(o) = d.run(Command::RenameTags { from: vec!["home".into(), "house".into()], to: "chores".into() }, at(8, 0)) else { panic!() };
-    assert_eq!(o.message().as_deref(), Some("Merged 2 tags into #chores · 2 tasks changed"));
-    assert_eq!((tag(&d, a), tag(&d, b)), (vec!["chores".to_string()], vec!["chores".to_string()]));
+    let Ok(o) = d.run(
+        Command::RenameTags {
+            from: vec!["home".into(), "house".into()],
+            to: "chores".into(),
+        },
+        at(8, 0),
+    ) else {
+        panic!()
+    };
+    assert_eq!(
+        o.message().as_deref(),
+        Some("Merged 2 tags into #chores · 2 tasks changed")
+    );
+    assert_eq!(
+        (tag(&d, a), tag(&d, b)),
+        (vec!["chores".to_string()], vec!["chores".to_string()])
+    );
 
-    let Ok(o) = d.run(Command::RemoveTags { from: vec!["chores".into()] }, at(8, 0)) else { panic!() };
-    assert_eq!(o.message().as_deref(), Some("Removed #chores · 2 tasks changed"));
+    let Ok(o) = d.run(
+        Command::RemoveTags {
+            from: vec!["chores".into()],
+        },
+        at(8, 0),
+    ) else {
+        panic!()
+    };
+    assert_eq!(
+        o.message().as_deref(),
+        Some("Removed #chores · 2 tasks changed")
+    );
     assert!(tag(&d, a).is_empty() && tag(&d, b).is_empty());
 }

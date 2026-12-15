@@ -39,7 +39,11 @@ fn wanted() -> Option<String> {
 /// alone (`pt`).
 fn pick(lang: &str, catalogs: &[(&str, Catalog)]) -> Option<Catalog> {
     let base = lang.split('_').next().unwrap_or(lang);
-    catalogs.iter().find(|c| c.0 == lang).or_else(|| catalogs.iter().find(|c| c.0 == base)).map(|c| c.1)
+    catalogs
+        .iter()
+        .find(|c| c.0 == lang)
+        .or_else(|| catalogs.iter().find(|c| c.0 == base))
+        .map(|c| c.1)
 }
 
 fn table() -> &'static HashMap<&'static str, &'static str> {
@@ -60,7 +64,10 @@ pub fn tr(text: &'static str) -> &'static str {
 /// after a translated name still finds its heading.
 pub fn english(shown: &str) -> &str {
     static BACK: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-    BACK.get_or_init(|| table().iter().map(|(en, other)| (*other, *en)).collect()).get(shown).copied().unwrap_or(shown)
+    BACK.get_or_init(|| table().iter().map(|(en, other)| (*other, *en)).collect())
+        .get(shown)
+        .copied()
+        .unwrap_or(shown)
 }
 
 /// Marks `text` for translation where it cannot be translated yet, as in a
@@ -77,8 +84,20 @@ pub fn trf(text: &'static str, values: &[&dyn Display]) -> String {
 /// `one` when `n` is 1, else `many`, in the language in use, with `values`
 /// put in its `{}` places, as gettext's `ngettext` picks a form. `one` may
 /// leave the number out, as in "Event deleted".
-pub fn trn(n: impl TryInto<i64>, one: &'static str, many: &'static str, values: &[&dyn Display]) -> String {
-    fill(tr(if n.try_into().is_ok_and(|n| n == 1) { one } else { many }), values)
+pub fn trn(
+    n: impl TryInto<i64>,
+    one: &'static str,
+    many: &'static str,
+    values: &[&dyn Display],
+) -> String {
+    fill(
+        tr(if n.try_into().is_ok_and(|n| n == 1) {
+            one
+        } else {
+            many
+        }),
+        values,
+    )
 }
 
 /// Puts `values` into `template`: `{}` takes the next one, `{n}` the nth.
@@ -125,7 +144,10 @@ mod tests {
 
     #[test]
     fn values_fill_in_order_or_by_number() {
-        assert_eq!(fill("Moved to {} at {}", &[&"Mon", &9]), "Moved to Mon at 9");
+        assert_eq!(
+            fill("Moved to {} at {}", &[&"Mon", &9]),
+            "Moved to Mon at 9"
+        );
         assert_eq!(fill("um {1} am {0}", &[&"Mon", &9]), "um 9 am Mon");
         assert_eq!(fill("{{literal}} {}", &[&1]), "{literal} 1");
         assert_eq!(fill("missing {} {}", &[&1]), "missing 1 {}");
@@ -133,9 +155,18 @@ mod tests {
 
     #[test]
     fn one_reads_as_one() {
-        assert_eq!(trn(1usize, "1 open task", "{} open tasks", &[&1]), "1 open task");
-        assert_eq!(trn(3u8, "1 open task", "{} open tasks", &[&3]), "3 open tasks");
-        assert_eq!(trn(0i64, "{}: 1 event", "{}: {} events", &[&"Work", &0]), "Work: 0 events");
+        assert_eq!(
+            trn(1usize, "1 open task", "{} open tasks", &[&1]),
+            "1 open task"
+        );
+        assert_eq!(
+            trn(3u8, "1 open task", "{} open tasks", &[&3]),
+            "3 open tasks"
+        );
+        assert_eq!(
+            trn(0i64, "{}: 1 event", "{}: {} events", &[&"Work", &0]),
+            "Work: 0 events"
+        );
     }
 
     #[test]
@@ -173,7 +204,10 @@ mod tests {
     #[test]
     fn literals_are_read_as_written() {
         let code = r#"trn(n, "say \"hi\"", "a\\b") + "c""#;
-        assert_eq!(literals(code).collect::<Vec<_>>(), [r#""say \"hi\"""#, r#""a\\b""#, r#""c""#]);
+        assert_eq!(
+            literals(code).collect::<Vec<_>>(),
+            [r#""say \"hi\"""#, r#""a\\b""#, r#""c""#]
+        );
     }
 
     /// Every text a catalog translates is still in the code, as a `tr`,
@@ -195,14 +229,24 @@ mod tests {
             }
         }
         // a `trn` call gives its two texts right after the count
-        let counted: Vec<&str> = code.match_indices("trn(").flat_map(|(i, _)| literals(&code[i..]).take(2)).collect();
+        let counted: Vec<&str> = code
+            .match_indices("trn(")
+            .flat_map(|(i, _)| literals(&code[i..]).take(2))
+            .collect();
         let places = |s: &str| fill(s, &[]).matches('{').count();
         for (lang, cat) in CATALOGS {
             for (en, other) in cat.iter() {
                 let quoted = format!("{en:?}");
-                let used = ["tr(", "trf(", "later("].iter().any(|f| code.contains(&format!("{f}{quoted}"))) || counted.contains(&quoted.as_str());
+                let used = ["tr(", "trf(", "later("]
+                    .iter()
+                    .any(|f| code.contains(&format!("{f}{quoted}")))
+                    || counted.contains(&quoted.as_str());
                 assert!(used, "{lang}: {en:?} is no longer in the code");
-                assert_eq!(places(en), places(other), "{lang}: {en:?} and its translation have different places for values");
+                assert_eq!(
+                    places(en),
+                    places(other),
+                    "{lang}: {en:?} and its translation have different places for values"
+                );
             }
         }
     }
