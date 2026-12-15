@@ -89,3 +89,19 @@ fn calendars_and_task_lists_pages_line_up() {
         );
     }
 }
+
+#[test]
+fn mcp_page_has_agent_choice_and_copy_control() {
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    let app = App::new(Some(std::path::PathBuf::from("unused.png")));
+    let mut h = Harness::builder()
+        .with_size(vec2(1100.0, 900.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut App| app.page_mcp(ui), app);
+    h.run_steps(3);
+    for label in ["MCP", "Agent", "Configuration file location", "Copy"] {
+        h.get_by_label(label);
+    }
+}

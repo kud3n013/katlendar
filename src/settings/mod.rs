@@ -19,6 +19,7 @@ mod frames;
 mod general;
 mod info;
 mod maps;
+mod mcp;
 mod planner;
 mod quick_add;
 mod shortcuts;
@@ -38,6 +39,7 @@ pub enum Page {
     Frames,
     QuickAdd,
     Maps,
+    Mcp,
     Info,
 }
 
@@ -50,7 +52,7 @@ const ROW_H: f32 = 36.0;
 const RESULT_H: f32 = 56.0;
 
 /// The order pages are listed in search results.
-const SEARCH_ORDER: [(Page, &str); 13] = [
+const SEARCH_ORDER: [(Page, &str); 14] = [
     (Page::General, later("General")),
     (Page::Appearance, later("Appearance")),
     (Page::ActiveCalendars, later("Active calendars")),
@@ -62,6 +64,7 @@ const SEARCH_ORDER: [(Page, &str); 13] = [
     (Page::QuickAdd, later("Quick add")),
     (Page::Calendars, later("Calendars")),
     (Page::Maps, later("Maps")),
+    (Page::Mcp, later("MCP")),
     (Page::Info, later("Info")),
     (Page::Shortcuts, later("Shortcuts")),
 ];
@@ -770,6 +773,7 @@ impl App {
                             vec![
                                 (Page::Calendars, icons::CALENDAR, tr("Calendars")),
                                 (Page::Maps, icons::MAP, tr("Maps")),
+                                (Page::Mcp, icons::EXTERNAL_LINK, tr("MCP")),
                             ],
                         ),
                         (
@@ -886,6 +890,7 @@ impl App {
                                 Page::Colors => self.page_colors(ui),
                                 Page::Calendars => self.page_calendars(ui, &ctx),
                                 Page::Maps => self.page_maps(ui),
+                                Page::Mcp => self.page_mcp(ui),
                                 Page::Shortcuts => self.page_shortcuts(ui),
                                 Page::Info => self.page_info(ui),
                             }
@@ -933,6 +938,7 @@ impl App {
                 Page::Colors => self.page_colors(ui),
                 Page::Calendars => self.page_calendars(ui, ctx),
                 Page::Maps => self.page_maps(ui),
+                Page::Mcp => self.page_mcp(ui),
                 Page::Shortcuts => self.page_shortcuts(ui),
                 Page::Info => self.page_info(ui),
             });

@@ -59,6 +59,9 @@ time. `SHA256SUMS.txt` on each release lists the files' checksums.
   light/dark themes, a task panel that can sit on the left or the right,
   and a full keyboard shortcut set (press `.`). Every shortcut can be
   changed in Settings → Shortcuts; `Ctrl+,` opens settings.
+- **MCP**: a local `katlendar-mcp` server for Claude Desktop, Codex and
+  Google Antigravity. See the [MCP setup guide](docs/mcp.md); it requires a
+  separately built local binary and does not edit agent configuration files.
 
 ## Build and run
 

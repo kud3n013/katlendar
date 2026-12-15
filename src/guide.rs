@@ -30,6 +30,7 @@ pub mod page {
     pub const SHORTCUTS: &str = "shortcuts";
     pub const SETTINGS_GENERAL: &str = "settings-general";
     pub const APPEARANCE: &str = "appearance";
+    pub const MCP: &str = "mcp";
     pub const PRIVACY: &str = "privacy";
 }
 
@@ -71,6 +72,7 @@ pub fn of_settings(p: Page) -> &'static str {
         Page::QuickAdd => page::QUICK_ADD,
         Page::Calendars => page::ACCOUNTS,
         Page::Maps => page::PLACES,
+        Page::Mcp => page::MCP,
         Page::Shortcuts => page::SHORTCUTS,
         Page::Info => page::PRIVACY,
     }
