@@ -164,7 +164,7 @@ fn home() -> Option<PathBuf> {
         .or_else(|| {
             let drive = std::env::var_os("HOMEDRIVE")?;
             let path = std::env::var_os("HOMEPATH")?;
-            Some(format!("{}{}", drive.to_string_lossy(), path).into())
+            Some(format!("{}{}", drive.to_string_lossy(), path.to_string_lossy()).into())
         })
         .map(PathBuf::from)
 }
