@@ -1262,7 +1262,7 @@ impl App {
     /// one. The listener is temporarily taken so the request handler can
     /// safely mutate the app.
     pub fn poll_ipc(&mut self, ctx: &egui::Context) {
-        let Some(server) = self.ipc.take() else {
+        let Some(mut server) = self.ipc.take() else {
             return;
         };
         let ctx = ctx.clone();
@@ -1283,7 +1283,12 @@ impl App {
             }
         });
         match result {
-            Ok(_) => self.ipc = Some(server),
+            Ok(_) => {
+                self.ipc = Some(server);
+                // IPC is polled from the UI thread, so an idle window must
+                // still wake up to receive a newly connected CLI/MCP client.
+                ctx.request_repaint_after(std::time::Duration::from_millis(16));
+            }
             Err(error) => eprintln!("Katlendar IPC server stopped: {error:?}"),
         }
     }

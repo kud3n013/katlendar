@@ -3,7 +3,7 @@ use katlendar_core::{
     agent::{Client as AgentClient, Error as AgentError},
     api::{Command, EventRequest, Outcome, Query, Refusal, TaskRequest},
     ipc::{self, Request as IpcRequest, Response as IpcResponse},
-    store::{OpenError, Store, StoreError},
+    store::{OpenError, Store},
 };
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -160,80 +160,43 @@ impl KatlendarMcp {
         now: NaiveDateTime,
         preview: bool,
     ) -> Result<CallToolResult, McpError> {
-        let request = if preview {
-            IpcRequest::Preview {
-                command: command.clone(),
-                now,
-            }
-        } else {
-            IpcRequest::Run {
-                command: command.clone(),
-                now,
-            }
+        if !preview {
+            return Self::agent_mutation(command, now, None);
+        }
+
+        let request = IpcRequest::Preview {
+            command: command.clone(),
+            now,
         };
-        if let Ok(response) = ipc::request(&request) {
-            let result = match response {
-                IpcResponse::Run { result } | IpcResponse::Preview { result } => result,
-                IpcResponse::Error { message } => {
-                    return Err(McpError::internal_error(message, None))
-                }
-                IpcResponse::Ask { .. } => {
-                    return Err(McpError::internal_error("unexpected IPC response", None))
-                }
-            };
-            return Self::result(&MutationResult {
+        match ipc::request(&request) {
+            Ok(IpcResponse::Preview { result }) => Self::result(&MutationResult {
                 ok: result.is_ok(),
                 route: "gui",
                 result: result.clone().ok(),
                 refusal: result.err(),
                 created: None,
-            });
-        }
-        let mut store = Self::open()?;
-        if preview {
-            let result = store.data.clone().run(command, now);
-            Self::result(&MutationResult::<Outcome> {
-                ok: result.is_ok(),
-                route: "store",
-                result: result.clone().ok(),
-                refusal: result.err(),
-                created: None,
-            })
-        } else {
-            match store.run(command, now) {
-                Ok(outcome) => Self::result(&MutationResult {
-                    ok: true,
+            }),
+            Ok(IpcResponse::Error { message }) => Err(McpError::internal_error(message, None)),
+            Ok(_) => Err(McpError::internal_error("unexpected IPC response", None)),
+            Err(ipc::Error::EndpointUnavailable(_)) => {
+                let store = Self::open()?;
+                let result = store.data.clone().run(command, now);
+                Self::result(&MutationResult::<Outcome> {
+                    ok: result.is_ok(),
                     route: "store",
-                    result: Some(outcome),
-                    refusal: None,
+                    result: result.clone().ok(),
+                    refusal: result.err(),
                     created: None,
-                }),
-                Err(StoreError::Refused(refusal)) => Self::result(&MutationResult::<Outcome> {
-                    ok: false,
-                    route: "store",
-                    result: None,
-                    refusal: Some(refusal),
-                    created: None,
-                }),
-                Err(StoreError::Storage(error)) => Err(McpError::internal_error(
-                    format!("could not save data: {error:?}"),
-                    None,
-                )),
+                })
             }
+            Err(error) => Err(Self::agent_error(AgentError::Ipc(error))),
         }
     }
     fn query(query: Query) -> Result<CallToolResult, McpError> {
-        if let Ok(response) = ipc::request(&IpcRequest::Ask {
-            query: query.clone(),
-        }) {
-            return match response {
-                IpcResponse::Ask { answer } => Self::result(&answer),
-                IpcResponse::Error { message } => Err(McpError::internal_error(message, None)),
-                _ => Err(McpError::internal_error("unexpected IPC response", None)),
-            };
+        match AgentClient::new().ask(query) {
+            Ok(answer) => Self::result(&answer),
+            Err(error) => Err(Self::agent_error(error)),
         }
-        let store = Self::open()?;
-        Self::result(&store.ask(query))
     }
 
     fn agent_error(error: AgentError) -> McpError {
@@ -496,7 +459,10 @@ impl KatlendarMcp {
             return Err(McpError::invalid_params("duration must be positive", None));
         }
         if args.priority.is_some_and(|priority| priority > 9) {
-            return Err(McpError::invalid_params("priority must be between 0 and 9", None));
+            return Err(McpError::invalid_params(
+                "priority must be between 0 and 9",
+                None,
+            ));
         }
         if args.tags.as_ref().is_some_and(|tags| {
             tags.iter()

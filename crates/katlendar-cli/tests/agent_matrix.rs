@@ -66,7 +66,7 @@ fn cli_uses_live_gui_ipc_when_endpoint_is_present() {
     let runtime = root.join("runtime");
     std::fs::create_dir_all(&runtime).unwrap();
     std::env::set_var("XDG_RUNTIME_DIR", &runtime);
-    let server = Server::bind_with_timeout(std::time::Duration::from_secs(1)).unwrap();
+    let mut server = Server::bind_with_timeout(std::time::Duration::from_secs(1)).unwrap();
     let child = Command::new(env!("CARGO_BIN_EXE_katlendar-cli"))
         .args(["--json", "collections"])
         .env("XDG_RUNTIME_DIR", &runtime)

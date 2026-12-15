@@ -81,7 +81,10 @@ fn rejects_invalid_planner_values_without_mutating() {
         let refusal = data
             .run(Command::CreateTask { request }, now())
             .unwrap_err();
-        assert!(matches!(refusal, Refusal::InvalidPriority | Refusal::InvalidTag));
+        assert!(matches!(
+            refusal,
+            Refusal::InvalidPriority | Refusal::InvalidTag
+        ));
         assert_eq!(serde_json::to_string(&data).unwrap(), before);
     }
 }

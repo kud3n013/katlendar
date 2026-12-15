@@ -36,7 +36,7 @@ fn gui_first_client_uses_live_ipc_for_read_and_write() {
     let _env = env_guard();
     let runtime = temp_dir("gui-first");
     std::env::set_var("XDG_RUNTIME_DIR", &runtime);
-    let server = ipc::Server::bind_with_timeout(Duration::from_secs(1)).unwrap();
+    let mut server = ipc::Server::bind_with_timeout(Duration::from_secs(1)).unwrap();
     let client = Client::with_timeout(Duration::from_secs(1));
 
     let read = std::thread::spawn(move || client.ask(Query::Collections));
@@ -106,7 +106,7 @@ fn gui_first_routes_create_event_over_ipc_without_store_fallback() {
     let _env = env_guard();
     let runtime = temp_dir("create-gui-first");
     std::env::set_var("XDG_RUNTIME_DIR", &runtime);
-    let server = ipc::Server::bind_with_timeout(Duration::from_secs(1)).unwrap();
+    let mut server = ipc::Server::bind_with_timeout(Duration::from_secs(1)).unwrap();
     let request = EventRequest {
         title: "IPC event".into(),
         start: now(),
@@ -204,7 +204,7 @@ fn malformed_ipc_request_returns_error_without_invoking_handler() {
     let _env = env_guard();
     let runtime = temp_dir("malformed");
     std::env::set_var("XDG_RUNTIME_DIR", &runtime);
-    let server = ipc::Server::bind_with_timeout(Duration::from_secs(1)).unwrap();
+    let mut server = ipc::Server::bind_with_timeout(Duration::from_secs(1)).unwrap();
     let endpoint = ipc::endpoint_path();
     let thread = std::thread::spawn(move || {
         let mut stream = std::os::unix::net::UnixStream::connect(endpoint).unwrap();
@@ -433,10 +433,16 @@ fn create_task_metadata_survives_direct_store_round_trip_and_bad_metadata_is_ato
     assert_eq!(task.list, list);
 
     let before = std::fs::read(&data_file).unwrap();
-    let bad = TaskRequest { title: "bad".into(), priority: 10, ..Default::default() };
+    let bad = TaskRequest {
+        title: "bad".into(),
+        priority: 10,
+        ..Default::default()
+    };
     assert!(matches!(
         client.run(Command::CreateTask { request: bad }, now()),
-        Err(AgentError::Refused(katlendar_core::api::Refusal::InvalidPriority))
+        Err(AgentError::Refused(
+            katlendar_core::api::Refusal::InvalidPriority
+        ))
     ));
     let bad_tag = TaskRequest {
         title: "bad tag".into(),
@@ -445,7 +451,9 @@ fn create_task_metadata_survives_direct_store_round_trip_and_bad_metadata_is_ato
     };
     assert!(matches!(
         client.run(Command::CreateTask { request: bad_tag }, now()),
-        Err(AgentError::Refused(katlendar_core::api::Refusal::InvalidTag))
+        Err(AgentError::Refused(
+            katlendar_core::api::Refusal::InvalidTag
+        ))
     ));
     assert_eq!(std::fs::read(&data_file).unwrap(), before);
     let _ = std::fs::remove_dir_all(root);
@@ -457,7 +465,7 @@ fn create_task_metadata_survives_gui_ipc_create_then_read_without_secrets() {
     let _env = env_guard();
     let runtime = temp_dir("metadata-gui");
     std::env::set_var("XDG_RUNTIME_DIR", &runtime);
-    let server = ipc::Server::bind_with_timeout(Duration::from_secs(1)).unwrap();
+    let mut server = ipc::Server::bind_with_timeout(Duration::from_secs(1)).unwrap();
     let mut data = Data::sample(day());
     let list = data.lists[0].id;
     let request = katlendar_core::api::TaskRequest {
@@ -474,36 +482,62 @@ fn create_task_metadata_survives_gui_ipc_create_then_read_without_secrets() {
     let create = std::thread::spawn(move || client.run(Command::CreateTask { request }, now()));
 
     for _ in 0..100 {
-        if server.poll(|request| match request {
-            Request::Run { command, .. } => {
-                let result = data.run(command, now());
-                Response::Run { result }
-            }
-            other => panic!("unexpected request: {other:?}"),
-        }).unwrap() { break; }
+        if server
+            .poll(|request| match request {
+                Request::Run { command, .. } => {
+                    let result = data.run(command, now());
+                    Response::Run { result }
+                }
+                other => panic!("unexpected request: {other:?}"),
+            })
+            .unwrap()
+        {
+            break;
+        }
         std::thread::sleep(Duration::from_millis(2));
     }
-    let id = match create.join().unwrap().unwrap() { Outcome::TaskAdded { task, .. } => task, other => panic!("{other:?}") };
+    let id = match create.join().unwrap().unwrap() {
+        Outcome::TaskAdded { task, .. } => task,
+        other => panic!("{other:?}"),
+    };
     let read_client = Client::with_timeout(Duration::from_secs(1));
-    let read = std::thread::spawn(move || read_client.ask(Query::Tasks { list: None, open: true }));
+    let read = std::thread::spawn(move || {
+        read_client.ask(Query::Tasks {
+            list: None,
+            open: true,
+        })
+    });
     for _ in 0..100 {
-        if server.poll(|request| match request {
-            Request::Ask { query } => match data.ask(query) { Answer::Tasks { tasks } => Response::Ask { answer: Answer::Tasks { tasks } }, answer => Response::Ask { answer } },
-            other => panic!("unexpected request: {other:?}"),
-        }).unwrap() { break; }
+        if server
+            .poll(|request| match request {
+                Request::Ask { query } => match data.ask(query) {
+                    Answer::Tasks { tasks } => Response::Ask {
+                        answer: Answer::Tasks { tasks },
+                    },
+                    answer => Response::Ask { answer },
+                },
+                other => panic!("unexpected request: {other:?}"),
+            })
+            .unwrap()
+        {
+            break;
+        }
         std::thread::sleep(Duration::from_millis(2));
     }
-    match read.join().unwrap().unwrap() { Answer::Tasks { tasks } => {
-        let task = tasks.into_iter().find(|task| task.id == id).unwrap();
-        assert_eq!(task.earliest, Some(day() + chrono::Duration::days(1)));
-        assert_eq!(task.priority, 2);
-        assert_eq!(task.tags, ["ipc"]);
-        assert_eq!(task.duration_min, Some(30));
-        assert_eq!(task.due, Some(day() + chrono::Duration::days(3)));
-        assert_eq!(task.list, list);
-        let encoded = serde_json::to_string(&task).unwrap();
-        assert!(!encoded.contains("password") && !encoded.contains("refresh_token"));
-    }, other => panic!("{other:?}") }
+    match read.join().unwrap().unwrap() {
+        Answer::Tasks { tasks } => {
+            let task = tasks.into_iter().find(|task| task.id == id).unwrap();
+            assert_eq!(task.earliest, Some(day() + chrono::Duration::days(1)));
+            assert_eq!(task.priority, 2);
+            assert_eq!(task.tags, ["ipc"]);
+            assert_eq!(task.duration_min, Some(30));
+            assert_eq!(task.due, Some(day() + chrono::Duration::days(3)));
+            assert_eq!(task.list, list);
+            let encoded = serde_json::to_string(&task).unwrap();
+            assert!(!encoded.contains("password") && !encoded.contains("refresh_token"));
+        }
+        other => panic!("{other:?}"),
+    }
     drop(server);
     let _ = std::fs::remove_dir_all(runtime);
 }
