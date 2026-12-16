@@ -167,6 +167,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn gui_response_is_used_without_opening_store() {
+        // a socket of its own, never that of a Katlendar that is open
+        let _runtime = crate::ipc::tests::runtime("agent-gui-response");
         let mut server = ipc::Server::bind_with_timeout(Duration::from_secs(1)).unwrap();
         let client = Client::with_timeout(Duration::from_secs(1));
         let thread = std::thread::spawn(move || client.ask(Query::Collections));

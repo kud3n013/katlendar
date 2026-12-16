@@ -9,7 +9,13 @@ impl App {
 
     pub(super) fn dlg_toast(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
-        let Some(t) = &self.toast else { return };
+        let Some(t) = &mut self.toast else { return };
+        // its time runs from when it is first seen: one made while the window
+        // was hidden (a CLI or MCP command) shows in full once it is shown
+        if t.born < 0.0 {
+            t.born = now;
+            t.until = now + t.life;
+        }
         if now > t.until {
             self.toast = None;
             return;
@@ -18,10 +24,7 @@ impl App {
         // the countdown line runs smoothly, so it repaints often
         ctx.request_repaint_after(std::time::Duration::from_millis(33));
         let (text, undo, move_due) = (t.text.clone(), t.undo, t.move_due);
-        let (born, until) = (if t.born < 0.0 { now } else { t.born }, t.until);
-        if let Some(t) = &mut self.toast {
-            t.born = born;
-        }
+        let (born, until) = (t.born, t.until);
         // fades and rises in, fades out
         let a_in = (((now - born) as f32) / motion::NORMAL.secs()).clamp(0.0, 1.0);
         let a_out = (((until - now) as f32) / motion::NORMAL.secs()).clamp(0.0, 1.0);
