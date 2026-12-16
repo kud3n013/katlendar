@@ -36,33 +36,37 @@ impl McpClient {
 
 /// The installed MCP server executable next to the running Katlendar binary.
 ///
-/// Cargo puts test executables in `target/*/deps`, so the lookup also checks
-/// the parent of that directory. Installed packages put both binaries in the
-/// same `bin` directory. The first existing candidate wins; if none exists,
-/// the normal sibling path is returned so a freshly installed setup still has
-/// a useful copyable snippet.
+/// Every package puts `katlendar-mcp` in the same folder as `katlendar`:
+/// /usr/bin, the unpacked tarball or zip, and `Katlendar.app/Contents/MacOS`;
+/// a build leaves both in `target/<profile>`. Cargo puts test executables one
+/// level deeper, in `target/<profile>/deps`, so from there the folder above is
+/// tried too, but only after the sibling. If none exists, the sibling path is
+/// returned, so the page still shows where the server belongs.
 pub fn mcp_executable() -> Option<PathBuf> {
     std::env::current_exe()
         .ok()
         .and_then(|exe| mcp_executable_from(&exe))
 }
 
+/// The file name of the MCP server on this system.
+pub const MCP_EXECUTABLE_NAME: &str = if cfg!(windows) {
+    "katlendar-mcp.exe"
+} else {
+    "katlendar-mcp"
+};
+
 fn mcp_executable_from(app_executable: &Path) -> Option<PathBuf> {
     let parent = app_executable.parent()?;
-    let name = if cfg!(windows) {
-        "katlendar-mcp.exe"
-    } else {
-        "katlendar-mcp"
-    };
-    let direct = parent.join(name);
-    let from_deps = parent.parent().map(|dir| dir.join(name));
-
-    from_deps
-        .as_ref()
-        .filter(|path| path.is_file())
-        .cloned()
-        .or_else(|| direct.is_file().then_some(direct.clone()))
-        .or(Some(direct))
+    let direct = parent.join(MCP_EXECUTABLE_NAME);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    let above_deps = (parent.file_name() == Some("deps".as_ref()))
+        .then(|| parent.parent())
+        .flatten()
+        .map(|dir| dir.join(MCP_EXECUTABLE_NAME))
+        .filter(|path| path.is_file());
+    above_deps.or(Some(direct))
 }
 
 /// Build the platform-specific config file path for an MCP client.
@@ -179,15 +183,43 @@ mod tests {
         let root = tempfile_dir("mcp-path");
         let debug = root.join("debug");
         fs::create_dir_all(debug.join("deps")).unwrap();
-        let mcp = debug.join(if cfg!(windows) {
-            "katlendar-mcp.exe"
-        } else {
-            "katlendar-mcp"
-        });
+        let mcp = debug.join(MCP_EXECUTABLE_NAME);
         fs::write(&mcp, b"test").unwrap();
 
+        // a test executable in target/debug/deps
         let found = mcp_executable_from(&debug.join("deps/katlendar")).unwrap();
         assert_eq!(found, mcp);
+        // the app itself in target/debug
+        assert_eq!(mcp_executable_from(&debug.join("katlendar")).unwrap(), mcp);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// /usr/bin, an unpacked tarball or zip, and Katlendar.app/Contents/MacOS
+    /// all keep the server beside the app; one in the folder above is not it.
+    #[test]
+    fn packaged_layouts_use_the_sibling() {
+        let root = tempfile_dir("mcp-packaged");
+        for dir in [
+            "usr/bin",
+            "Downloads/katlendar-1.0-linux-x86_64",
+            "Katlendar.app/Contents/MacOS",
+        ] {
+            let dir = root.join(dir);
+            fs::create_dir_all(&dir).unwrap();
+            let stray = dir.parent().unwrap().join(MCP_EXECUTABLE_NAME);
+            fs::write(&stray, b"older copy").unwrap();
+            let app = dir.join("katlendar");
+
+            // not installed yet: the sibling path, not the stray one above
+            assert_eq!(
+                mcp_executable_from(&app).unwrap(),
+                dir.join(MCP_EXECUTABLE_NAME)
+            );
+
+            let mcp = dir.join(MCP_EXECUTABLE_NAME);
+            fs::write(&mcp, b"test").unwrap();
+            assert_eq!(mcp_executable_from(&app).unwrap(), mcp);
+        }
         let _ = fs::remove_dir_all(root);
     }
 

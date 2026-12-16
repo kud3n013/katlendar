@@ -25,6 +25,11 @@ Windows SmartScreen may warn about an unknown publisher ("More info" →
 "Run anyway"), and on macOS right-click the app and choose Open the first
 time. `SHA256SUMS.txt` on each release lists the files' checksums.
 
+Each package also holds two agent binaries beside `katlendar`:
+`katlendar-mcp`, the local MCP server, and `katlendar-cli`, the command line
+(`/usr/bin` in the `.deb`; next to the app in the tarball, the zip and
+`Katlendar.app/Contents/MacOS`).
+
 ## Features
 
 - **Calendar views**: 1–9 days, week, two weeks, month, and agenda; ISO week
@@ -60,8 +65,8 @@ time. `SHA256SUMS.txt` on each release lists the files' checksums.
   and a full keyboard shortcut set (press `.`). Every shortcut can be
   changed in Settings → Shortcuts; `Ctrl+,` opens settings.
 - **MCP**: a local `katlendar-mcp` server for Claude Desktop, Codex and
-  Google Antigravity. See the [MCP setup guide](docs/mcp.md); it requires a
-  separately built local binary and does not edit agent configuration files.
+  Google Antigravity. See the [MCP setup guide](docs/mcp.md); the server
+  ships beside the app and does not edit agent configuration files.
 
 ## Build and run
 
