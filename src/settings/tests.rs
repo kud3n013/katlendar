@@ -104,4 +104,12 @@ fn mcp_page_has_agent_choice_and_copy_control() {
     for label in ["MCP", "Agent", "Configuration file location", "Copy"] {
         h.get_by_label(label);
     }
+    // the page warns exactly when no katlendar-mcp sits beside the app
+    let missing = crate::platform::mcp_config_snippet(crate::platform::McpClient::ClaudeDesktop)
+        .is_some_and(|c| !c.command.is_file());
+    assert_eq!(
+        h.query_by_label_contains("is not installed beside Katlendar")
+            .is_some(),
+        missing
+    );
 }

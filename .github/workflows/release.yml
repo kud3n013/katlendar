@@ -67,6 +67,8 @@ jobs:
         run: cargo test --release -- --test-threads=1
 
       # ---- Linux: .tar.gz and .deb ----
+      # a plain build at the root builds every default member: the app,
+      # katlendar-mcp and katlendar-cli, which every package ships together
       - name: Build (Linux)
         if: matrix.kind == 'linux'
         run: cargo build --release --locked
@@ -82,10 +84,20 @@ jobs:
           v=${{ steps.ver.outputs.version }}
           name=katlendar-$v-linux-x86_64
           mkdir -p dist "$name"
-          cp target/release/katlendar packaging/linux/katlendar.desktop README.md LICENSE "$name/"
+          # the agent binaries sit beside the app: Settings › MCP points at
+          # the katlendar-mcp next to the running katlendar
+          cp target/release/katlendar target/release/katlendar-mcp target/release/katlendar-cli \
+            packaging/linux/katlendar.desktop README.md LICENSE "$name/"
           cp assets/icon.png "$name/katlendar.png"
           tar -czf "dist/$name.tar.gz" "$name"
           cargo deb --no-build --no-strip --output "dist/katlendar_${v}_amd64.deb"
+          # both packages hold all three binaries
+          tar -tzf "dist/$name.tar.gz" > "$RUNNER_TEMP/tar.txt"
+          dpkg-deb -c "dist/katlendar_${v}_amd64.deb" > "$RUNNER_TEMP/deb.txt"
+          for bin in katlendar katlendar-mcp katlendar-cli; do
+            grep -qxF "$name/$bin" "$RUNNER_TEMP/tar.txt" || { echo "::error::$bin is not in the tarball"; exit 1; }
+            grep -q " \./usr/bin/$bin\$" "$RUNNER_TEMP/deb.txt" || { echo "::error::$bin is not in the .deb"; exit 1; }
+          done
 
       # ---- Windows: .zip ----
       - name: Build (Windows)
@@ -99,7 +111,9 @@ jobs:
           $v = "${{ steps.ver.outputs.version }}"
           $name = "katlendar-$v-windows-x86_64"
           New-Item -ItemType Directory -Force -Path dist, $name | Out-Null
-          Copy-Item target/release/katlendar.exe, README.md, LICENSE -Destination $name
+          # the agent binaries sit beside the app: Settings › MCP points at
+          # the katlendar-mcp.exe next to the running katlendar.exe
+          Copy-Item target/release/katlendar.exe, target/release/katlendar-mcp.exe, target/release/katlendar-cli.exe, README.md, LICENSE -Destination $name
           Compress-Archive -Path $name -DestinationPath "dist/$name.zip"
 
       # ---- macOS: universal .app in a .dmg ----
@@ -115,9 +129,13 @@ jobs:
           v=${{ steps.ver.outputs.version }}
           app=dist/Katlendar.app
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-          lipo -create -output "$app/Contents/MacOS/katlendar" \
-            target/aarch64-apple-darwin/release/katlendar \
-            target/x86_64-apple-darwin/release/katlendar
+          # the app and, beside it, the agent binaries: Settings › MCP points
+          # at the katlendar-mcp next to the running katlendar
+          for bin in katlendar katlendar-mcp katlendar-cli; do
+            lipo -create -output "$app/Contents/MacOS/$bin" \
+              "target/aarch64-apple-darwin/release/$bin" \
+              "target/x86_64-apple-darwin/release/$bin"
+          done
           sed -e "s/@VERSION@/$v/" -e "s/@SHORT_VERSION@/${v%%-*}/" packaging/macos/Info.plist > "$app/Contents/Info.plist"
           # the icon, in every size macOS asks for
           iconset=$RUNNER_TEMP/katlendar.iconset
@@ -127,8 +145,12 @@ jobs:
             d=$((s * 2)); [ $d -le 512 ] && sips -z $d $d assets/icon.png --out "$iconset/icon_${s}x${s}@2x.png" >/dev/null
           done
           iconutil -c icns "$iconset" -o "$app/Contents/Resources/katlendar.icns"
-          # not notarised: an ad-hoc signature only, so it runs on Apple silicon
+          # not notarised: an ad-hoc signature only, so it runs on Apple silicon.
+          # The helper tools are signed first (inside out), then the bundle,
+          # whose seal covers them; the check fails the job if one is left out.
+          codesign --force --sign - "$app/Contents/MacOS/katlendar-mcp" "$app/Contents/MacOS/katlendar-cli"
           codesign --force --deep --sign - "$app"
+          codesign --verify --deep --verbose=2 "$app"
           staging=$RUNNER_TEMP/dmg
           mkdir -p "$staging"
           cp -R "$app" "$staging/"

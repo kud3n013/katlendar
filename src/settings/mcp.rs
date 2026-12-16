@@ -99,7 +99,7 @@ impl App {
         let snippet = config
             .as_ref()
             .map(|config| config.snippet.as_str())
-            .unwrap_or("MCP executable path is unavailable");
+            .unwrap_or(tr("MCP executable path is unavailable"));
         egui::Frame::new()
             .fill(self.pal.side)
             .stroke(Stroke::new(theme::stroke::HAIR, self.pal.border))
@@ -129,6 +129,21 @@ impl App {
                     });
                 });
             });
+        // the snippet names the server beside this app; say so when it is not there
+        if let Some(missing) = config.as_ref().filter(|c| !c.command.is_file()) {
+            ui.add_space(theme::space::TIGHT);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(trf(
+                        "{} is not installed beside Katlendar. Install a Katlendar package that includes it, or build it with cargo build -p katlendar-mcp.",
+                        &[&missing.command.display()],
+                    ))
+                    .size(theme::size::LABEL)
+                    .color(theme::danger(ui.visuals().dark_mode)),
+                )
+                .wrap(),
+            );
+        }
         ui.add_space(theme::space::ITEM);
         ui.label(
             RichText::new(tr("Configuration file location"))
