@@ -9,6 +9,21 @@ This page covers Claude Desktop, Codex and Google Antigravity. It describes
 the setup implemented in this repository. It does not install an agent or
 edit an agent's configuration file for you.
 
+## Where the server is
+
+Every release package installs `katlendar-mcp` beside the `katlendar` app,
+together with the `katlendar-cli` command line:
+
+| Package | `katlendar-mcp` |
+| --- | --- |
+| `.deb`, the Arch package | `/usr/bin/katlendar-mcp` |
+| Linux tarball | `katlendar-mcp` in the unpacked folder, beside `katlendar` |
+| Windows zip | `katlendar-mcp.exe` in the unpacked folder, beside `katlendar.exe` |
+| macOS `.dmg` | `Katlendar.app/Contents/MacOS/katlendar-mcp` |
+
+Packages from 0.1.0-beta.7 and earlier hold only the app; with those, build
+the server yourself as below.
+
 ## Build the local server
 
 The MCP executable is a separate workspace binary. Build it from the
@@ -24,10 +39,10 @@ The exact executable produced is:
 - Windows: `target/release/katlendar-mcp.exe`
 
 For a debug build, use `cargo build -p katlendar-mcp`; the corresponding path
-is `target/debug/katlendar-mcp` (or `.exe`). The release packaging workflow
-currently packages the desktop `katlendar` binary, not `katlendar-mcp`, so use
-the locally built path or put that binary on `PATH`. There is no automatic MCP
-installation.
+is `target/debug/katlendar-mcp` (or `.exe`). A plain `cargo build` at the
+root builds the app, `katlendar-mcp` and `katlendar-cli` into the same folder,
+which is the layout Settings › MCP expects. Katlendar does not register the
+server with any agent for you.
 
 An absolute path is safest in an agent configuration. JSON and TOML require
 backslashes and quotes to be escaped according to their respective syntax.
@@ -44,7 +59,9 @@ rather than replacing them, and restart the agent.
 
 The generated templates use the resolved `katlendar-mcp` executable path next
 to the running Katlendar binary and no arguments. If that path is unavailable,
-the page displays an error instead of copying a misleading command:
+the page displays an error instead of copying a misleading command; if the
+path is known but no `katlendar-mcp` is there, the page says so under the
+snippet:
 
 **Claude Desktop and Google Antigravity** (JSON):
 
@@ -100,7 +117,7 @@ prompts, or logs to stdout: those bytes break the MCP connection. Diagnostics
 must go to stderr. The protocol tests expect successful EOF shutdown, valid
 JSON-RPC output on stdout, and no stderr output from a normal server session.
 
-The separate `katlendar` CLI has human-readable output and a `--json` mode;
+The separate `katlendar-cli` command line has human-readable output and a `--json` mode;
 it is not the MCP server and must not be used as the MCP command in these
 snippets.
 
@@ -115,8 +132,13 @@ per-user local IPC endpoint. Agent and MCP requests try the GUI first:
 
 A request that reaches the GUI is handled by the window's current in-memory
 data. Changes therefore keep the GUI's undo history, save behavior and toast
-feedback. The GUI polls this endpoint without blocking its event loop and
-handles one request at a time.
+feedback. A listener thread takes each request in and wakes the window, which
+handles the requests one at a time in its logic step. That step also runs
+while the window is not drawn (hidden on another workspace, minimised or
+covered), so a hidden window still answers, typically within a quarter of a
+second. A request the window has not taken up within the timeout (3 seconds)
+is answered with an error and never runs; that is also what happens while the
+window is closed to the tray.
 
 If no GUI endpoint is available, the shared agent client can fall back to a
 direct store operation. The direct operation must acquire the same data lock;

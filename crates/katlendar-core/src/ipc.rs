@@ -1,5 +1,12 @@
 //! Local GUI/CLI IPC using newline-delimited JSON over a per-user local socket.
+//!
+//! The window's [`Server`] takes requests in on a thread of its own, so a CLI
+//! or MCP client is answered even while the window is not drawn (hidden on
+//! another workspace, minimised, covered). Each request waits in a queue
+//! until the app handles it through [`Server::poll`]; the thread that took
+//! it in writes the answer back.
 use crate::api::{Answer, Command, Outcome, Query, Refusal};
+use crate::strings::tr;
 use chrono::NaiveDateTime;
 use interprocess::{
     local_socket::{
@@ -12,11 +19,24 @@ use serde::{Deserialize, Serialize};
 use std::{
     io::{self, Read, Write},
     path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
+        mpsc, Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_MESSAGE: usize = 1024 * 1024;
+/// At most this many clients are served at once; one more is let go unread.
+const MAX_CLIENTS: usize = 16;
+
+/// Where a request taken in by the listener stands: waiting in the queue,
+/// taken up by the app (its answer will come), or given up by its client's
+/// thread (it must never run).
+const QUEUED: u8 = 0;
+const CLAIMED: u8 = 1;
+const ABANDONED: u8 = 2;
 
 fn serialize_result<S, T, E>(result: &Result<T, E>, serializer: S) -> Result<S::Ok, S::Error>
 where
@@ -129,18 +149,52 @@ fn name() -> Result<Name<'static>, Error> {
         .map(Name::into_owned)
 }
 
+type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// What the listener thread and the [`Server`] share.
+struct Shared {
+    stop: AtomicBool,
+    /// called once a request waits in the queue, to wake the app
+    wake: Mutex<Option<Wake>>,
+    clients: AtomicUsize,
+}
+impl Shared {
+    fn wake(&self) {
+        let wake = self.wake.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(wake) = wake {
+            wake();
+        }
+    }
+}
+
+/// A request waiting for the app, with the way back to its client.
+struct Pending {
+    request: Request,
+    state: Arc<AtomicU8>,
+    reply: mpsc::SyncSender<Response>,
+}
+
+/// The GUI's end of the socket. A thread waits for clients and reads each
+/// one's request; the app answers them with [`Server::poll`] whenever it
+/// runs, which it is woken to do by the function given to
+/// [`Server::set_wake`].
 pub struct Server {
-    listener: Listener,
     endpoint: PathBuf,
-    timeout: Duration,
-    pending: Option<LocalSocketStream>,
-    pending_since: Option<Instant>,
-    input: Vec<u8>,
+    /// the socket file this server made, so Drop removes no other's
+    #[cfg(unix)]
+    file: Option<(u64, u64)>,
+    queue: mpsc::Receiver<Pending>,
+    shared: Arc<Shared>,
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 impl Server {
     pub fn bind() -> Result<Self, Error> {
         Self::bind_with_timeout(DEFAULT_TIMEOUT)
     }
+    /// `timeout` bounds each client: how long its request may take to
+    /// arrive, and how long it may wait for the app to take it up. A
+    /// request the app has not taken up by then is answered with an error
+    /// and never runs.
     pub fn bind_with_timeout(timeout: Duration) -> Result<Self, Error> {
         let endpoint = endpoint_path();
         #[cfg(unix)]
@@ -149,121 +203,306 @@ impl Server {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
         }
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut opts = ListenerOptions::new()
             .name(name()?)
-            // Accept must be nonblocking so the UI can poll this listener once
-            // per frame. Accepted streams are made nonblocking below as well;
-            // a client may connect before its first write reaches the socket.
-            .nonblocking(ListenerNonblockingMode::Both)
-            .reclaim_name(true)
+            // the listener thread waits in accept; each client's stream is
+            // then made nonblocking (see `serve`)
+            .nonblocking(ListenerNonblockingMode::Neither)
+            // Drop removes the file, and only while it is still this one's
+            .reclaim_name(false)
             .try_overwrite(true)
-            .max_spin_time(timeout);
+            .max_spin_time(Duration::from_millis(250));
         #[cfg(unix)]
         {
             use interprocess::os::unix::local_socket::ListenerOptionsExt;
             opts = opts.mode(0o600);
         }
+        let listener = opts.create_sync()?;
+        #[cfg(unix)]
+        let file = file_id(&endpoint);
+        let shared = Arc::new(Shared {
+            stop: AtomicBool::new(false),
+            wake: Mutex::new(None),
+            clients: AtomicUsize::new(0),
+        });
+        let (sender, queue) = mpsc::channel();
+        let thread = std::thread::Builder::new()
+            .name("katlendar-ipc".into())
+            .spawn({
+                let shared = shared.clone();
+                move || listen(listener, sender, shared, timeout)
+            })?;
         Ok(Self {
-            listener: opts.create_sync()?,
             endpoint,
-            timeout,
-            pending: None,
-            pending_since: None,
-            input: Vec::new(),
+            #[cfg(unix)]
+            file,
+            queue,
+            shared,
+            thread: Some(thread),
         })
     }
-    pub fn poll<F>(&mut self, mut handler: F) -> Result<bool, Error>
+    /// Sets what is called, on the listener's thread, when a request is
+    /// waiting: the window passes a function that asks it to run.
+    pub fn set_wake(&self, wake: impl Fn() + Send + Sync + 'static) {
+        *self.shared.wake.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(wake));
+    }
+    /// Answers the oldest waiting request with `handler`, without waiting
+    /// for one. True when a request was handled and its answer handed back
+    /// to its client; false when none was waiting. A client that went quiet,
+    /// sent too much or sent no request is dealt with on the listener's side
+    /// and never reaches `handler`. An error means the listener has stopped
+    /// and no request will come any more.
+    pub fn poll<F>(&mut self, handler: F) -> Result<bool, Error>
     where
-        F: FnMut(Request) -> Response,
+        F: FnOnce(Request) -> Response,
     {
-        if self.pending.is_none() {
-            let stream = match self.listener.accept() {
-                Ok(s) => s,
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(false),
-                Err(e) => return Err(e.into()),
+        loop {
+            let pending = match self.queue.try_recv() {
+                Ok(pending) => pending,
+                Err(mpsc::TryRecvError::Empty) => return Ok(false),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    return Err(io::Error::other("IPC listener stopped").into())
+                }
             };
-            // Both listener and stream are nonblocking. Timeout setters are
-            // intentionally unused: interprocess 2.4.11 reports Unsupported
-            // for named-pipe timeouts on Windows.
-            stream.set_nonblocking(true)?;
-            self.pending = Some(stream);
-            self.pending_since = Some(Instant::now());
-            self.input.clear();
-        }
-
-        let expired = self
-            .pending_since
-            .is_some_and(|since| since.elapsed() >= self.timeout);
-        if expired {
-            self.pending = None;
-            self.pending_since = None;
-            self.input.clear();
+            // its client's thread gave up on it: it was never run, and is not
+            if pending
+                .state
+                .compare_exchange(QUEUED, CLAIMED, Ordering::AcqRel, Ordering::Acquire)
+                .is_err()
+            {
+                continue;
+            }
+            let _ = pending.reply.send(handler(pending.request));
             return Ok(true);
         }
-
-        let mut buf = [0u8; 8192];
-        let read = match self
-            .pending
-            .as_mut()
-            .expect("pending stream")
-            .read(&mut buf)
-        {
-            Ok(0) => {
-                self.pending = None;
-                self.pending_since = None;
-                self.input.clear();
-                return Ok(true);
-            }
-            Ok(n) => n,
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(false),
-            Err(_) => {
-                self.pending = None;
-                self.pending_since = None;
-                self.input.clear();
-                return Ok(true);
-            }
-        };
-        self.input.extend_from_slice(&buf[..read]);
-        if self.input.len() > MAX_MESSAGE {
-            self.pending = None;
-            self.pending_since = None;
-            self.input.clear();
-            return Ok(true);
-        }
-        let Some(end) = self.input.iter().position(|&b| b == b'\n') else {
-            return Ok(false);
-        };
-        let line = String::from_utf8_lossy(&self.input[..=end]);
-        if !line.trim().is_empty() {
-            let response = match serde_json::from_str::<Request>(&line) {
-                Ok(r) => handler(r),
-                Err(e) => Response::Error {
-                    message: e.to_string(),
-                },
-            };
-            let mut out = serde_json::to_vec(&response)?;
-            out.push(b'\n');
-            // The peer may have timed out after sending its request. Do not
-            // tear down the shared listener just because this write failed.
-            let _ = self
-                .pending
-                .as_mut()
-                .expect("pending stream")
-                .write_all(&out);
-        }
-        self.pending = None;
-        self.pending_since = None;
-        self.input.clear();
-        Ok(true)
     }
 }
 impl Drop for Server {
     fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::SeqCst);
+        // the listener thread waits in accept: a connection of our own lets
+        // it see `stop`
+        if let Ok(name) = self.endpoint.as_path().to_fs_name::<GenericFilePath>() {
+            let _ = ConnectOptions::new()
+                .name(name)
+                .wait_mode(ConnectWaitMode::Timeout(Duration::from_millis(100)))
+                .connect_sync();
+        }
+        if let Some(thread) = self.thread.take() {
+            let until = Instant::now() + Duration::from_millis(500);
+            while !thread.is_finished() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            // one that did not see the connection is left to itself
+            if thread.is_finished() {
+                let _ = thread.join();
+            }
+        }
         #[cfg(unix)]
-        {
+        if self.file.is_some() && file_id(&self.endpoint) == self.file {
             let _ = std::fs::remove_file(&self.endpoint);
         }
     }
+}
+
+/// The device and inode of the file at `path`, to tell a socket file this
+/// server made from one another made there since.
+#[cfg(unix)]
+fn file_id(path: &std::path::Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(path)
+        .ok()
+        .map(|m| (m.dev(), m.ino()))
+}
+
+/// The listener thread: takes each client in and serves it on a thread of
+/// its own, so a client that is slow to write holds up no other.
+fn listen(
+    listener: Listener,
+    queue: mpsc::Sender<Pending>,
+    shared: Arc<Shared>,
+    timeout: Duration,
+) {
+    let mut failures = 0u32;
+    loop {
+        let accepted = listener.accept();
+        if shared.stop.load(Ordering::SeqCst) {
+            return;
+        }
+        let stream = match accepted {
+            Ok(stream) => {
+                failures = 0;
+                stream
+            }
+            // e.g. out of file handles for a moment
+            Err(_) => {
+                failures += 1;
+                if failures > 100 {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+                continue;
+            }
+        };
+        if shared.clients.fetch_add(1, Ordering::SeqCst) >= MAX_CLIENTS {
+            shared.clients.fetch_sub(1, Ordering::SeqCst);
+            continue;
+        }
+        let (queue, client_shared) = (queue.clone(), shared.clone());
+        let spawned = std::thread::Builder::new()
+            .name("katlendar-ipc-client".into())
+            .spawn(move || {
+                serve(stream, &queue, &client_shared, timeout);
+                client_shared.clients.fetch_sub(1, Ordering::SeqCst);
+            });
+        if spawned.is_err() {
+            shared.clients.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
+/// Reads one client's request, queues it for the app and writes back the
+/// answer. Malformed and oversized requests are answered here.
+fn serve(
+    mut stream: LocalSocketStream,
+    queue: &mpsc::Sender<Pending>,
+    shared: &Shared,
+    timeout: Duration,
+) {
+    // Timeout setters are unused: interprocess 2.4.11 reports Unsupported
+    // for named-pipe timeouts on Windows. Nonblocking I/O with a deadline
+    // works on both transports.
+    if stream.set_nonblocking(true).is_err() {
+        return;
+    }
+    let deadline = Instant::now() + timeout;
+    let line = match read_line(&mut stream, deadline) {
+        Ok(line) => line,
+        Err(Error::MessageTooLarge) => {
+            let error = Response::Error {
+                message: tr("The request is too large.").into(),
+            };
+            let _ = write_message(&mut stream, &error, Instant::now() + timeout);
+            return;
+        }
+        // went quiet, or closed before a whole line arrived
+        Err(_) => return,
+    };
+    if line.trim().is_empty() {
+        return;
+    }
+    let request = match serde_json::from_str::<Request>(&line) {
+        Ok(request) => request,
+        Err(e) => {
+            let error = Response::Error {
+                message: e.to_string(),
+            };
+            let _ = write_message(&mut stream, &error, Instant::now() + timeout);
+            return;
+        }
+    };
+    let state = Arc::new(AtomicU8::new(QUEUED));
+    let (reply, answer) = mpsc::sync_channel(1);
+    let queued = queue.send(Pending {
+        request,
+        state: state.clone(),
+        reply,
+    });
+    if queued.is_ok() {
+        shared.wake();
+    }
+    // The app must take it up a third of the time before the client gives
+    // up (both count `timeout` from the connection), so a change it makes
+    // has time to be answered and is not mistaken by the client for one
+    // that timed out.
+    let claim_by = deadline - timeout / 3;
+    let response = match answer.recv_timeout(claim_by.saturating_duration_since(Instant::now())) {
+        Ok(response) => Some(response),
+        // not taken up in time (or the server is gone): it never runs
+        Err(_)
+            if state
+                .compare_exchange(QUEUED, ABANDONED, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok() =>
+        {
+            Some(Response::Error {
+                message: tr("Katlendar's window did not answer in time. Nothing was changed.")
+                    .into(),
+            })
+        }
+        // the app took it up: its answer comes, however long that takes
+        Err(_) => answer.recv().ok(),
+    };
+    if let Some(response) = response {
+        // the client may have given up meanwhile; nothing else depends on this
+        let _ = write_message(&mut stream, &response, Instant::now() + timeout);
+    }
+}
+
+/// Writes `message` as one JSON line, waiting at most until `deadline`.
+fn write_message<S: Write, T: Serialize>(
+    stream: &mut S,
+    message: &T,
+    deadline: Instant,
+) -> Result<(), Error> {
+    let mut out = serde_json::to_vec(message)?;
+    out.push(b'\n');
+    let mut written = 0;
+    while written < out.len() {
+        match stream.write(&out[written..]) {
+            Ok(0) => {
+                return Err(io::Error::new(io::ErrorKind::WriteZero, "IPC write closed").into())
+            }
+            Ok(n) => written += n,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Err(
+                        io::Error::new(io::ErrorKind::TimedOut, "IPC write timed out").into(),
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
+/// Reads up to the first newline, waiting at most until `deadline`.
+fn read_line<S: Read>(stream: &mut S, deadline: Instant) -> Result<String, Error> {
+    let mut input = Vec::new();
+    let mut buf = [0u8; 8192];
+    let line_end = loop {
+        match stream.read(&mut buf) {
+            Ok(0) => {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "IPC peer closed").into())
+            }
+            Ok(n) => {
+                input.extend_from_slice(&buf[..n]);
+                if let Some(end) = input.iter().position(|&b| b == b'\n') {
+                    break end;
+                }
+                if input.len() > MAX_MESSAGE {
+                    return Err(Error::MessageTooLarge);
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                if Instant::now() >= deadline {
+                    return Err(
+                        io::Error::new(io::ErrorKind::TimedOut, "IPC read timed out").into(),
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e.into()),
+        }
+    };
+    if line_end + 1 > MAX_MESSAGE {
+        return Err(Error::MessageTooLarge);
+    }
+    Ok(String::from_utf8_lossy(&input[..=line_end]).into_owned())
 }
 
 pub fn request(request: &Request) -> Result<Response, Error> {
@@ -290,199 +529,252 @@ pub fn request_with_timeout(request: &Request, timeout: Duration) -> Result<Resp
     // setters. Nonblocking I/O with one explicit deadline works on both
     // transports and prevents a dead peer from blocking forever.
     stream.set_nonblocking(true)?;
-    let mut out = serde_json::to_vec(request)?;
-    out.push(b'\n');
     let deadline = Instant::now() + timeout;
-    let mut written = 0;
-    while written < out.len() {
-        match stream.write(&out[written..]) {
-            Ok(0) => {
-                return Err(io::Error::new(io::ErrorKind::WriteZero, "IPC write closed").into())
-            }
-            Ok(n) => written += n,
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                if Instant::now() >= deadline {
-                    return Err(
-                        io::Error::new(io::ErrorKind::TimedOut, "IPC write timed out").into(),
-                    );
-                }
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            Err(e) => return Err(e.into()),
-        }
-    }
-    let mut input = Vec::new();
-    let mut buf = [0u8; 8192];
-    let line_end = loop {
-        match stream.read(&mut buf) {
-            Ok(0) => {
-                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "IPC peer closed").into())
-            }
-            Ok(n) => {
-                input.extend_from_slice(&buf[..n]);
-                if input.len() > MAX_MESSAGE {
-                    return Err(Error::MessageTooLarge);
-                }
-                if let Some(end) = input.iter().position(|&b| b == b'\n') {
-                    break end;
-                }
-            }
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                if Instant::now() >= deadline {
-                    return Err(
-                        io::Error::new(io::ErrorKind::TimedOut, "IPC read timed out").into(),
-                    );
-                }
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            Err(e) => return Err(e.into()),
-        }
-    };
-    let line = String::from_utf8_lossy(&input[..=line_end]);
-    if line.len() > MAX_MESSAGE {
-        return Err(Error::MessageTooLarge);
-    }
+    write_message(&mut stream, request, deadline)?;
+    let line = read_line(&mut stream, deadline)?;
     Ok(serde_json::from_str(&line)?)
 }
 
 #[cfg(test)]
-mod tests {
+// the socket tests are Unix only; their helpers go unused elsewhere
+#[cfg_attr(not(unix), allow(dead_code, unused_imports))]
+pub(crate) mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
-    use std::sync::Mutex;
+    use std::sync::{Mutex, MutexGuard};
 
     static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    /// A runtime directory of the test's own, so a test never takes over
+    /// the socket of a Katlendar that is open. Holds the lock that keeps
+    /// tests that set XDG_RUNTIME_DIR apart, and puts the old value back.
+    pub(crate) struct Runtime {
+        _lock: MutexGuard<'static, ()>,
+        pub dir: PathBuf,
+        old: Option<std::ffi::OsString>,
+    }
+    pub(crate) fn runtime(name: &str) -> Runtime {
+        let lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("katlendar-ipc-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = std::env::var_os("XDG_RUNTIME_DIR");
+        std::env::set_var("XDG_RUNTIME_DIR", &dir);
+        Runtime {
+            _lock: lock,
+            dir,
+            old,
+        }
+    }
+    impl Drop for Runtime {
+        fn drop(&mut self) {
+            match &self.old {
+                Some(old) => std::env::set_var("XDG_RUNTIME_DIR", old),
+                None => std::env::remove_var("XDG_RUNTIME_DIR"),
+            }
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn ask() -> Request {
+        Request::Ask {
+            query: Query::Collections,
+        }
+    }
+    fn ok() -> Response {
+        Response::Error {
+            message: "ok".into(),
+        }
+    }
+    fn is_ok(response: &Response) -> bool {
+        matches!(response, Response::Error { message } if message == "ok")
+    }
+    fn connect() -> LocalSocketStream {
+        ConnectOptions::new()
+            .name(name().unwrap())
+            .wait_mode(ConnectWaitMode::Timeout(Duration::from_secs(1)))
+            .connect_sync()
+            .unwrap()
+    }
+    /// Polls until a request was handled, as the app does when woken.
+    fn answer_one(server: &mut Server, mut handler: impl FnMut(Request) -> Response) -> bool {
+        let until = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < until {
+            if server.poll(&mut handler).unwrap() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        false
+    }
+
     #[test]
     fn request_json_is_tagged() {
-        let s = serde_json::to_string(&Request::Ask {
-            query: Query::Collections,
-        })
-        .unwrap();
+        let s = serde_json::to_string(&ask()).unwrap();
         assert!(s.contains("ask") && s.contains("collections"));
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn round_trip_wakes_the_app_and_answers_through_poll() {
+        let _rt = runtime("round-trip");
+        let mut server = Server::bind_with_timeout(Duration::from_secs(1)).unwrap();
+        let (woke, woken) = mpsc::channel();
+        server.set_wake(move || {
+            let _ = woke.send(());
+        });
+        // nothing waits yet
+        assert!(!server.poll(|_| unreachable!()).unwrap());
+        let client = std::thread::spawn(|| request(&ask()));
+        // the listener wakes the app; it does not have to poll on a timer
+        woken.recv_timeout(Duration::from_secs(2)).unwrap();
+        let mut seen = None;
+        assert!(server
+            .poll(|r| {
+                seen = Some(r);
+                ok()
+            })
+            .unwrap());
+        assert!(matches!(seen, Some(Request::Ask { .. })));
+        assert!(is_ok(&client.join().unwrap().unwrap()));
+        assert!(!server.poll(|_| unreachable!()).unwrap());
+    }
+
     #[cfg(unix)]
     #[test]
     fn delayed_request_after_accept_is_not_dropped() {
-        let _lock = TEST_LOCK.lock().unwrap();
-        let mut server = Server::bind_with_timeout(Duration::from_millis(300)).unwrap();
+        let _rt = runtime("delayed");
+        let mut server = Server::bind_with_timeout(Duration::from_millis(500)).unwrap();
         let client = std::thread::spawn(|| {
-            let mut stream = ConnectOptions::new()
-                .name(name().unwrap())
-                .wait_mode(ConnectWaitMode::Timeout(Duration::from_millis(300)))
-                .connect_sync()
-                .unwrap();
+            let mut stream = connect();
             std::thread::sleep(Duration::from_millis(50));
             stream
-                .write_all(
-                    &(serde_json::to_string(&Request::Ask {
-                        query: Query::Collections,
-                    })
-                    .unwrap()
-                        + "\n")
-                        .into_bytes(),
-                )
+                .write_all((serde_json::to_string(&ask()).unwrap() + "\n").as_bytes())
                 .unwrap();
             let mut line = String::new();
             BufReader::new(&mut stream).read_line(&mut line).unwrap();
             line
         });
-        let mut handled = false;
-        for _ in 0..100 {
-            server
-                .poll(|request| {
-                    handled = true;
-                    assert!(matches!(request, Request::Ask { .. }));
-                    Response::Error {
-                        message: "ok".into(),
-                    }
-                })
-                .unwrap();
-            if handled {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        assert!(handled);
+        assert!(answer_one(&mut server, |request| {
+            assert!(matches!(request, Request::Ask { .. }));
+            ok()
+        }));
         assert_eq!(
             client.join().unwrap(),
-            r#"{"response":"error","message":"ok"}
-"#
+            "{\"response\":\"error\",\"message\":\"ok\"}\n"
         );
     }
 
     #[cfg(unix)]
     #[test]
-    fn stalled_client_expires_and_listener_accepts_next_client() {
-        let _lock = TEST_LOCK.lock().unwrap();
-        let timeout = Duration::from_millis(20);
+    fn stalled_client_does_not_hold_up_the_next_one() {
+        let _rt = runtime("stalled");
+        let timeout = Duration::from_millis(300);
         let mut server = Server::bind_with_timeout(timeout).unwrap();
-        let stalled = ConnectOptions::new()
-            .name(name().unwrap())
-            .wait_mode(ConnectWaitMode::Timeout(timeout))
-            .connect_sync()
-            .unwrap();
-
-        assert!(!server.poll(|_| unreachable!()).unwrap());
-        std::thread::sleep(timeout + Duration::from_millis(5));
-        assert!(server.poll(|_| unreachable!()).unwrap());
-        drop(stalled);
-
-        let client = std::thread::spawn(|| {
-            request(&Request::Ask {
-                query: Query::Collections,
-            })
-        });
-        let mut handled = false;
-        for _ in 0..100 {
-            if server
-                .poll(|request| {
-                    handled = true;
-                    assert!(matches!(request, Request::Ask { .. }));
-                    Response::Error {
-                        message: "ok".into(),
-                    }
-                })
-                .unwrap()
-            {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        assert!(handled);
+        // connects and never writes
+        let mut stalled = connect();
+        let client = std::thread::spawn(|| request(&ask()));
+        let started = Instant::now();
+        assert!(answer_one(&mut server, |_| ok()));
+        assert!(is_ok(&client.join().unwrap().unwrap()));
         assert!(
-            matches!(client.join().unwrap().unwrap(), Response::Error { message } if message == "ok")
+            started.elapsed() < timeout,
+            "the second client waited for the stalled one"
         );
+        // the stalled one is let go once its time is up, with no answer
+        stalled.set_nonblocking(false).unwrap();
+        let mut rest = Vec::new();
+        let _ = stalled.read_to_end(&mut rest);
+        assert!(rest.is_empty());
+        assert!(!server.poll(|_| unreachable!()).unwrap());
     }
 
     #[cfg(unix)]
     #[test]
-    fn unix_round_trip() {
-        let _lock = TEST_LOCK.lock().unwrap();
+    fn oversized_request_is_refused_and_the_listener_carries_on() {
+        let _rt = runtime("oversized");
         let mut server = Server::bind_with_timeout(Duration::from_secs(1)).unwrap();
-        let t = std::thread::spawn(|| {
-            request(&Request::Ask {
-                query: Query::Collections,
-            })
+        let big = std::thread::spawn(|| {
+            let mut stream = connect();
+            // no newline: the line never ends within the limit
+            let _ = stream.write_all(&vec![b'x'; MAX_MESSAGE + 2]);
+            let mut line = String::new();
+            let _ = BufReader::new(&mut stream).read_line(&mut line);
+            line
         });
-        let mut handled = false;
-        for _ in 0..100 {
-            if server
-                .poll(|r| {
-                    handled = true;
-                    assert!(matches!(r, Request::Ask { .. }));
-                    Response::Error {
-                        message: "ok".into(),
-                    }
-                })
-                .unwrap()
-            {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(2));
+        let line = big.join().unwrap();
+        if !line.is_empty() {
+            let response: Response = serde_json::from_str(&line).unwrap();
+            assert!(matches!(response, Response::Error { .. }));
         }
-        assert!(handled);
-        assert!(
-            matches!(t.join().unwrap().unwrap(), Response::Error { message } if message == "ok")
-        );
+        assert!(!server.poll(|_| unreachable!()).unwrap());
+        let client = std::thread::spawn(|| request(&ask()));
+        assert!(answer_one(&mut server, |_| ok()));
+        assert!(is_ok(&client.join().unwrap().unwrap()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn malformed_request_is_answered_without_the_app() {
+        let _rt = runtime("malformed");
+        let mut server = Server::bind_with_timeout(Duration::from_secs(1)).unwrap();
+        let mut stream = connect();
+        stream.write_all(b"{\"request\":\"nope\"}\n").unwrap();
+        let mut line = String::new();
+        BufReader::new(&mut stream).read_line(&mut line).unwrap();
+        assert!(matches!(
+            serde_json::from_str::<Response>(&line).unwrap(),
+            Response::Error { .. }
+        ));
+        assert!(!server.poll(|_| unreachable!()).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_request_not_taken_up_in_time_is_refused_and_never_runs() {
+        let _rt = runtime("abandoned");
+        let mut server = Server::bind_with_timeout(Duration::from_millis(100)).unwrap();
+        let client = std::thread::spawn(|| {
+            request_with_timeout(
+                &Request::Run {
+                    command: Command::DeleteEvent { id: 1 },
+                    now: chrono::NaiveDate::from_ymd_opt(2026, 1, 1)
+                        .unwrap()
+                        .and_hms_opt(9, 0, 0)
+                        .unwrap(),
+                },
+                Duration::from_secs(1),
+            )
+        });
+        // the app is busy (or not running) past the timeout
+        let response = client.join().unwrap().unwrap();
+        assert!(matches!(response, Response::Error { .. }));
+        // what was given up is gone from the queue without running
+        assert!(!server.poll(|_| unreachable!()).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn socket_is_private_and_drop_removes_only_its_own() {
+        use std::os::unix::fs::PermissionsExt;
+        let rt = runtime("private");
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let first = Server::bind().unwrap();
+        let endpoint = endpoint_path();
+        assert_eq!(mode(&rt.dir), 0o700);
+        assert_eq!(mode(&endpoint), 0o600);
+        // another server takes the name over; the first one's Drop leaves it
+        let mut second = Server::bind().unwrap();
+        drop(first);
+        assert!(endpoint.exists());
+        let client = std::thread::spawn(|| request(&ask()));
+        assert!(answer_one(&mut second, |_| ok()));
+        assert!(is_ok(&client.join().unwrap().unwrap()));
+        drop(second);
+        assert!(!endpoint.exists());
+        assert!(matches!(
+            request(&ask()),
+            Err(Error::EndpointUnavailable(_))
+        ));
     }
 }

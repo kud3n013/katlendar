@@ -305,6 +305,9 @@ impl TaskEdit {
 
 pub struct Toast {
     pub text: String,
+    /// how long it shows, in seconds from its first draw
+    pub life: f64,
+    /// when it goes; set on first draw
     pub until: f64,
     pub undo: bool,
     pub move_due: Option<(u64, NaiveDate)>,
@@ -586,7 +589,7 @@ impl App {
             }
         };
         let ipc = if shot.is_none() {
-            match crate::ipc::Server::bind_with_timeout(std::time::Duration::from_millis(10)) {
+            match crate::ipc::Server::bind() {
                 Ok(server) => Some(server),
                 Err(error) => {
                     eprintln!("could not start Katlendar IPC server: {error:?}");
@@ -876,12 +879,13 @@ impl App {
         self.data.prefs.sidebar_open = now;
     }
 
-    pub fn say(&mut self, ctx: &egui::Context, text: impl Into<String>, undo: bool) {
+    pub fn say(&mut self, _ctx: &egui::Context, text: impl Into<String>, undo: bool) {
         let grace = self.data.prefs.undo_grace_s as f64;
         let undo = undo && grace > 0.0;
         self.toast = Some(Toast {
             text: text.into(),
-            until: ctx.input(|i| i.time) + if undo { grace } else { 4.0 },
+            life: if undo { grace } else { 4.0 },
+            until: f64::INFINITY,
             undo,
             move_due: None,
             warn: false,
@@ -890,10 +894,11 @@ impl App {
     }
 
     /// A toast for something refused or wrong, that should catch the eye.
-    pub fn warn(&mut self, ctx: &egui::Context, text: impl Into<String>) {
+    pub fn warn(&mut self, _ctx: &egui::Context, text: impl Into<String>) {
         self.toast = Some(Toast {
             text: text.into(),
-            until: ctx.input(|i| i.time) + 5.0,
+            life: 5.0,
+            until: f64::INFINITY,
             undo: false,
             move_due: None,
             warn: true,
@@ -1258,38 +1263,55 @@ impl App {
         r
     }
 
-    /// Handles at most one local IPC connection without waiting for another
-    /// one. The listener is temporarily taken so the request handler can
-    /// safely mutate the app.
+    /// Wakes the window's logic when a CLI or MCP request comes in, so it is
+    /// answered even while the window is not drawn. A window opened again
+    /// from the tray has a new context, so this is called for each.
+    pub fn wake_ipc_on(&self, ctx: &egui::Context) {
+        if let Some(server) = &self.ipc {
+            let ctx = ctx.clone();
+            server.set_wake(move || ctx.request_repaint());
+        }
+    }
+
+    /// Answers the CLI and MCP requests that are waiting. Called from
+    /// `logic`, which also runs while the window is hidden; the listener
+    /// thread wakes it, so nothing polls on a timer. The listener is taken
+    /// meanwhile so a request may change the app.
     pub fn poll_ipc(&mut self, ctx: &egui::Context) {
         let Some(mut server) = self.ipc.take() else {
             return;
         };
-        let ctx = ctx.clone();
-        let result = server.poll(|request| match request {
-            crate::ipc::Request::Run { command, now } => {
-                let result = self.act_at(command, now);
-                self.tell(&ctx, &result);
-                crate::ipc::Response::Run { result }
-            }
-            crate::ipc::Request::Ask { query } => crate::ipc::Response::Ask {
-                answer: self.data.ask(query),
-            },
-            crate::ipc::Request::Preview { command, now } => {
-                let mut preview = self.data.clone();
-                crate::ipc::Response::Preview {
-                    result: preview.run(command, now),
+        let mut changed = false;
+        let result = loop {
+            let handled = server.poll(|request| match request {
+                crate::ipc::Request::Run { command, now } => {
+                    let result = self.act_at(command, now);
+                    self.tell(ctx, &result);
+                    changed = true;
+                    crate::ipc::Response::Run { result }
                 }
+                crate::ipc::Request::Ask { query } => crate::ipc::Response::Ask {
+                    answer: self.data.ask(query),
+                },
+                crate::ipc::Request::Preview { command, now } => {
+                    let mut preview = self.data.clone();
+                    crate::ipc::Response::Preview {
+                        result: preview.run(command, now),
+                    }
+                }
+            });
+            match handled {
+                Ok(true) => continue,
+                other => break other,
             }
-        });
+        };
         match result {
-            Ok(_) => {
-                self.ipc = Some(server);
-                // IPC is polled from the UI thread, so an idle window must
-                // still wake up to receive a newly connected CLI/MCP client.
-                ctx.request_repaint_after(std::time::Duration::from_millis(16));
-            }
+            Ok(_) => self.ipc = Some(server),
             Err(error) => eprintln!("Katlendar IPC server stopped: {error:?}"),
+        }
+        // the change and its toast are drawn as soon as the window is
+        if changed {
+            ctx.request_repaint();
         }
     }
 
@@ -1370,11 +1392,12 @@ impl App {
     }
 
     /// Asks whether a task's due date moves to the later day it was put on.
-    fn ask_due(&mut self, ctx: &egui::Context, task_id: u64, day: Option<NaiveDate>) {
+    fn ask_due(&mut self, _ctx: &egui::Context, task_id: u64, day: Option<NaiveDate>) {
         let Some(day) = day else { return };
         self.toast = Some(Toast {
             text: tr("Scheduled after its due date.").into(),
-            until: ctx.input(|i| i.time) + 10.0,
+            life: 10.0,
+            until: f64::INFINITY,
             undo: false,
             move_due: Some((task_id, day)),
             warn: true,

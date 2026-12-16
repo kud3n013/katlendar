@@ -94,6 +94,17 @@ impl eframe::App for App {
         }
     }
 
+    /// What runs whether or not the window is drawn: eframe calls this
+    /// before each frame, and on its own while the window is hidden (another
+    /// workspace, minimised, covered) once something asked for a repaint.
+    /// A CLI or MCP request asks for one, so it is answered either way.
+    /// Nothing here may draw.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_ipc(ctx);
+        self.poll_sync(ctx);
+        self.auto_update_check(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &ui.ctx().clone();
         self.tray_frame(ctx);
@@ -162,9 +173,6 @@ impl eframe::App for App {
             s.visuals.text_edit_bg_color = Some(fill);
         });
 
-        self.poll_ipc(ctx);
-        self.poll_sync(ctx);
-        self.auto_update_check(ctx);
         if let Some(page) = &testaid::get().show_settings {
             // the settings fill the main window, so a picture can be taken
             use settings::Page;
@@ -391,5 +399,132 @@ impl eframe::App for App {
         // keep the clock line moving
         ctx.request_repaint_after(std::time::Duration::from_secs(CLOCK_REFRESH_S));
         self.screenshot(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::{Command, TaskRequest};
+    use crate::ipc::{Request, Response, Server};
+    use std::sync::mpsc;
+
+    /// A window that is never drawn (hidden on another workspace) still
+    /// answers a CLI or MCP command: the listener wakes it, eframe then runs
+    /// `logic` alone, and the toast waits for the window to be shown.
+    #[test]
+    fn a_hidden_window_answers_through_logic_alone() {
+        // a socket of its own, never that of a Katlendar that is open
+        let runtime =
+            std::env::temp_dir().join(format!("katlendar-app-ipc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&runtime);
+        std::fs::create_dir_all(&runtime).unwrap();
+        let old = std::env::var_os("XDG_RUNTIME_DIR");
+        std::env::set_var("XDG_RUNTIME_DIR", &runtime);
+
+        // a picture's app saves nothing
+        let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
+        app.ipc = Some(Server::bind().unwrap());
+        let ctx = egui::Context::default();
+        let (woke, woken) = mpsc::channel();
+        ctx.set_request_repaint_callback(move |info| {
+            let _ = woke.send(info.delay);
+        });
+        app.wake_ipc_on(&ctx);
+        let mut shell = crate::Shell {
+            app: Some(app),
+            back: std::rc::Rc::new(std::cell::RefCell::new(None)),
+        };
+
+        let mut frame = eframe::Frame::_new_kittest();
+        // one command from a client, with the window never drawn
+        let mut run_hidden = |shell: &mut crate::Shell, command: Command| {
+            let client = std::thread::spawn(move || {
+                crate::ipc::request(&Request::Run {
+                    command,
+                    now: App::now(),
+                })
+            });
+            woken
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .expect("the listener wakes the window");
+            // what eframe does for a window whose frame callbacks are
+            // withheld: a logic pass, and no ui pass
+            let _ = ctx.run_logic(&egui::RawInput::default(), |ctx| {
+                eframe::App::logic(shell, ctx, &mut frame)
+            });
+            // the change asks to be drawn at once, so it shows once the
+            // window is
+            assert!(woken.try_iter().any(|delay| delay.is_zero()));
+            // eframe runs logic again for that. A background job the first
+            // pass started may still finish and ask once; after that, with
+            // nothing waiting, a hidden or idle window asks for no frame
+            // soon (only the sync's push a while later): it does not spin
+            let _ = ctx.run_logic(&egui::RawInput::default(), |ctx| {
+                eframe::App::logic(shell, ctx, &mut frame)
+            });
+            let _ = woken.try_iter().count();
+            let _ = ctx.run_logic(&egui::RawInput::default(), |ctx| {
+                eframe::App::logic(shell, ctx, &mut frame)
+            });
+            assert!(woken
+                .try_iter()
+                .all(|delay| delay >= std::time::Duration::from_secs(1)));
+            match client.join().unwrap().unwrap() {
+                Response::Run { result } => result,
+                other => panic!("{other:?}"),
+            }
+        };
+
+        let title = "Asked for while hidden";
+        let made = run_hidden(
+            &mut shell,
+            Command::CreateTask {
+                request: TaskRequest {
+                    title: title.into(),
+                    ..Default::default()
+                },
+            },
+        );
+        assert!(made.is_ok(), "{made:?}");
+        let id = shell
+            .app
+            .as_ref()
+            .unwrap()
+            .data
+            .tasks
+            .iter()
+            .find(|t| t.title == title)
+            .unwrap()
+            .id;
+        let gone = run_hidden(&mut shell, Command::DeleteTask { id });
+        assert!(gone.is_ok(), "{gone:?}");
+        let mut app = shell.app.take().unwrap();
+        assert!(app.data.tasks.iter().all(|t| t.id != id));
+        assert!(app.undo.len() >= 2, "each command can be undone");
+
+        // shown much later than the time `logic` saw: the toast gets its
+        // full time on screen from then
+        let toast = app.toast.as_ref().expect("a toast waits");
+        assert!(toast.born < 0.0);
+        let shown_at = 10_000.0;
+        let mut drawn = ctx.run_ui(
+            egui::RawInput {
+                time: Some(shown_at),
+                ..Default::default()
+            },
+            |ui| app.dlg_toast_public(ui.ctx()),
+        );
+        drawn.textures_delta.clear();
+        let toast = app.toast.as_ref().expect("still shown on first draw");
+        assert_eq!(toast.born, shown_at);
+        assert_eq!(toast.until, shown_at + toast.life);
+
+        drop(app);
+        match old {
+            Some(old) => std::env::set_var("XDG_RUNTIME_DIR", old),
+            None => std::env::remove_var("XDG_RUNTIME_DIR"),
+        }
+        let _ = std::fs::remove_dir_all(&runtime);
     }
 }

@@ -247,6 +247,7 @@ fn main() {
                     app.tray = tray_in;
                 }
                 app.fresh_window = true;
+                app.wake_ipc_on(&cc.egui_ctx);
                 Ok(Box::new(Shell {
                     app: Some(app),
                     back: slot,
@@ -328,6 +329,12 @@ impl eframe::App for Shell {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         if let Some(a) = &mut self.app {
             a.raw_input_hook(ctx, raw_input);
+        }
+    }
+
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if let Some(a) = &mut self.app {
+            a.logic(ctx, frame);
         }
     }
 
