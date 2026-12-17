@@ -100,6 +100,7 @@ impl eframe::App for App {
     /// A CLI or MCP request asks for one, so it is answered either way.
     /// Nothing here may draw.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.tray_frame(ctx);
         self.poll_ipc(ctx);
         self.poll_sync(ctx);
         self.auto_update_check(ctx);
@@ -107,7 +108,6 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &ui.ctx().clone();
-        self.tray_frame(ctx);
         motion::ANIMATE.store(
             self.data.prefs.animations,
             std::sync::atomic::Ordering::Relaxed,
@@ -537,6 +537,69 @@ mod tests {
         assert_eq!(toast.until, shown_at + toast.life);
 
         drop(app);
+        match old {
+            Some(old) => std::env::set_var("XDG_RUNTIME_DIR", old),
+            None => std::env::remove_var("XDG_RUNTIME_DIR"),
+        }
+        let _ = std::fs::remove_dir_all(&runtime);
+    }
+
+    /// Katlendar opened again asks the copy that runs to make way. With
+    /// something being edited it stays and comes forward; with nothing, it
+    /// closes for the new copy, even while its window is hidden and only
+    /// `logic` runs (Windows draws no hidden window).
+    #[test]
+    fn opening_again_takes_over_unless_something_is_edited() {
+        use crate::ipc::Handover;
+        let _lock = RUNTIME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let runtime =
+            std::env::temp_dir().join(format!("katlendar-handover-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&runtime);
+        std::fs::create_dir_all(&runtime).unwrap();
+        let old = std::env::var_os("XDG_RUNTIME_DIR");
+        std::env::set_var("XDG_RUNTIME_DIR", &runtime);
+
+        // a picture's app saves nothing
+        let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
+        app.ipc = Some(Server::bind().unwrap());
+        let mut shell = crate::Shell {
+            app: Some(app),
+            back: std::rc::Rc::new(std::cell::RefCell::new(None)),
+        };
+        let ctx = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        // a second copy asks; the hidden window runs logic passes alone
+        let mut ask = |shell: &mut crate::Shell| {
+            let client = std::thread::spawn(|| crate::ipc::handover(None));
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            let mut closes = false;
+            while !client.is_finished() && std::time::Instant::now() < until {
+                let out = ctx.run_logic(&egui::RawInput::default(), |ctx| {
+                    eframe::App::logic(shell, ctx, &mut frame)
+                });
+                closes |= out
+                    .viewport_commands
+                    .get(&egui::ViewportId::ROOT)
+                    .is_some_and(|c| c.contains(&egui::ViewportCommand::Close));
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            (client.join().unwrap(), closes)
+        };
+
+        // a task half typed: the window stays and comes forward
+        shell.app.as_mut().unwrap().new_task_text = "Buy mil".into();
+        assert_eq!(ask(&mut shell), (Handover::Refused, false));
+        let app = shell.app.as_mut().unwrap();
+        assert!(!app.quitting);
+        assert_eq!(app.come_forward, Some(None));
+
+        // nothing being edited: it closes, to quit
+        app.new_task_text.clear();
+        app.come_forward = None;
+        assert_eq!(ask(&mut shell), (Handover::Granted, true));
+        assert!(shell.app.as_ref().unwrap().quitting);
+
+        drop(shell);
         match old {
             Some(old) => std::env::set_var("XDG_RUNTIME_DIR", old),
             None => std::env::remove_var("XDG_RUNTIME_DIR"),

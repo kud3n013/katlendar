@@ -68,8 +68,35 @@ fn app_icon() -> Option<egui::IconData> {
     })
 }
 
+/// Takes the lock on the data, or has the copy that holds it make way.
+/// Opening Katlendar again while it runs (often hidden in the tray) asks
+/// that copy to save and quit, and this one opens once it is gone. When
+/// something is being edited there, its window comes forward instead, and
+/// `None` says this copy is not needed.
+fn lock_or_take_over() -> Option<Option<std::fs::File>> {
+    if let Ok(lock) = model::lock_data() {
+        return Some(lock);
+    }
+    let token = std::env::var("XDG_ACTIVATION_TOKEN").ok();
+    let answer = ipc::handover(token);
+    if matches!(answer, ipc::Handover::Granted | ipc::Handover::Unclear) {
+        // it saves, closes and lets go of the lock as it exits
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < until {
+            match model::lock_data() {
+                Ok(lock) => return Some(lock),
+                Err(model::AlreadyOpen) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            }
+        }
+    }
+    already_open(answer == ipc::Handover::Refused);
+    None
+}
+
 /// A small window saying another copy is open, in place of the app.
-fn already_open() {
+/// `editing`: that copy kept its window because something is being edited
+/// there, and brought it to the front.
+fn already_open(editing: bool) {
     let vb = egui::ViewportBuilder::default()
         .with_title("Katlendar")
         .with_app_id(APP_ID)
@@ -79,7 +106,7 @@ fn already_open() {
         viewport: vb,
         ..Default::default()
     };
-    let _ = eframe::run_ui_native("Katlendar", options, |ui, _| {
+    let _ = eframe::run_ui_native("Katlendar", options, move |ui, _| {
         egui::CentralPanel::default().show(ui, |ui| {
             ui.add_space(theme::space::SNUG);
             ui.label(
@@ -88,9 +115,13 @@ fn already_open() {
             );
             ui.add_space(theme::space::TIGHT);
             ui.add(
-                egui::Label::new(strings::tr(
-                    "Use the window that is open. Two copies would overwrite each other's changes.",
-                ))
+                egui::Label::new(if editing {
+                    strings::tr("Something is being edited in the window that is open, so it stays. Finish there first.")
+                } else {
+                    strings::tr(
+                        "Use the window that is open. Two copies would overwrite each other's changes.",
+                    )
+                })
                 .wrap(),
             );
             ui.add_space(theme::space::INSET);
@@ -212,12 +243,9 @@ fn main() {
     }
     // two copies would overwrite each other's changes; a picture saves nothing
     let _lock = if shot.is_none() {
-        match model::lock_data() {
-            Ok(lock) => lock,
-            Err(model::AlreadyOpen) => {
-                already_open();
-                return;
-            }
+        match lock_or_take_over() {
+            Some(lock) => lock,
+            None => return,
         }
     } else {
         None
@@ -275,16 +303,23 @@ fn main() {
         if let Some(t) = &a.tray {
             a.wake_ipc_with(t.ipc_waker());
         }
-        // what came in while the window was closing
-        a.poll_ipc(&ctx);
         let (msg, token) = loop {
+            // what came in (first: while the window was closing)
+            a.poll_ipc(&ctx);
+            // Katlendar was opened again: it made way, saved, for the new copy
+            if a.quitting {
+                return;
+            }
+            // or, while something is being edited, it opens this one
+            if let Some(token) = a.come_forward.take() {
+                break (tray::Msg::Open, token);
+            }
             let Some((msg, token)) = a.tray.as_ref().and_then(|t| t.recv()) else {
                 return;
             };
             if msg != tray::Msg::Ipc {
                 break (msg, token);
             }
-            a.poll_ipc(&ctx);
         };
         match msg {
             tray::Msg::Quit => return,
