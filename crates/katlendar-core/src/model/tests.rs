@@ -712,7 +712,15 @@ fn a_change_that_moves_an_event_past_the_window_updates_it() {
     moved.start = far;
     moved.end = far + Duration::hours(1);
     moved.href = Some("/soon.ics".into());
-    d.apply(2, crate::sync::Delta { upserts: vec![moved], changed: vec!["/soon.ics".into()], window: Some(window), ..Default::default() });
+    d.apply(
+        2,
+        crate::sync::Delta {
+            upserts: vec![moved],
+            changed: vec!["/soon.ics".into()],
+            window: Some(window),
+            ..Default::default()
+        },
+    );
     let e = d.event(7).expect("moved past the window stays");
     assert_eq!((e.title.as_str(), e.start), ("Later", far));
 }
