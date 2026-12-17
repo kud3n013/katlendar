@@ -280,8 +280,8 @@ fn editor_notes(ui: &mut egui::Ui, notes: &mut String, hint: &str, focus: &mut b
     let save = ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter));
     if !notes.trim().is_empty() && !opened && !typing {
         *focus = false;
-        if let Some((i, done)) = notes_drawn(ui, notes, key) {
-            if let Some(t) = crate::notes::tick(notes, i, done) {
+        if let Some(act) = notes_drawn(ui, notes, key) {
+            if let Some(t) = act.apply(notes) {
                 *notes = t;
             }
         }
@@ -315,8 +315,8 @@ fn editor_notes(ui: &mut egui::Ui, notes: &mut String, hint: &str, focus: &mut b
 
 /// Notes drawn as Markdown in a box shaped like the text field they open
 /// into; a click on them, not on a box or a link, opens it (`key` is set).
-/// Gives back an item ticked.
-fn notes_drawn(ui: &mut egui::Ui, notes: &str, key: Id) -> Option<(usize, bool)> {
+/// Gives back an item ticked or dragged to another place.
+fn notes_drawn(ui: &mut egui::Ui, notes: &str, key: Id) -> Option<crate::markdown::NoteAct> {
     let pal = crate::Palette::new(ui.visuals().dark_mode);
     let v = ui.visuals().clone();
     let out = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
@@ -333,12 +333,14 @@ fn notes_drawn(ui: &mut egui::Ui, notes: &str, key: Id) -> Option<(usize, bool)>
             })
             .inner
     });
-    let ticked = out.inner;
+    let act = out.inner;
     let r = out.response.on_hover_cursor(egui::CursorIcon::Text);
-    if r.clicked() && ticked.is_none() {
+    // a click on the words, an item's too, opens the text
+    let words = act == Some(crate::markdown::NoteAct::Clicked);
+    if (r.clicked() && act.is_none()) || words {
         open_notes(ui, key);
     }
-    ticked
+    act.filter(|_| !words)
 }
 
 /// Under a task's notes: a button that starts a new subtask (a `- [ ]`
