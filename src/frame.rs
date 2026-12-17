@@ -527,4 +527,50 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&runtime);
     }
+
+    /// Linux closes the window to the tray and eframe stops, so nothing
+    /// wakes `logic`. Polling the listener, as the tray wait does, still
+    /// runs the command.
+    #[test]
+    fn a_parked_app_answers_without_a_frame_callback() {
+        let runtime =
+            std::env::temp_dir().join(format!("katlendar-parked-ipc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&runtime);
+        std::fs::create_dir_all(&runtime).unwrap();
+        let old = std::env::var_os("XDG_RUNTIME_DIR");
+        std::env::set_var("XDG_RUNTIME_DIR", &runtime);
+
+        let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
+        app.ipc = Some(Server::bind().unwrap());
+        let title = "Asked for from the tray";
+        let client = std::thread::spawn(|| {
+            crate::ipc::request(&Request::Run {
+                command: Command::CreateTask {
+                    request: TaskRequest {
+                        title: "Asked for from the tray".into(),
+                        ..Default::default()
+                    },
+                },
+                now: App::now(),
+            })
+        });
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while app.data.tasks.iter().all(|t| t.title != title) && std::time::Instant::now() < until
+        {
+            app.poll_ipc(&egui::Context::default());
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        match client.join().unwrap().unwrap() {
+            Response::Run { result } => assert!(result.is_ok(), "{result:?}"),
+            other => panic!("{other:?}"),
+        }
+        assert!(app.data.tasks.iter().any(|t| t.title == title));
+
+        drop(app);
+        match old {
+            Some(old) => std::env::set_var("XDG_RUNTIME_DIR", old),
+            None => std::env::remove_var("XDG_RUNTIME_DIR"),
+        }
+        let _ = std::fs::remove_dir_all(&runtime);
+    }
 }
