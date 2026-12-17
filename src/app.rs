@@ -1267,9 +1267,15 @@ impl App {
     /// answered even while the window is not drawn. A window opened again
     /// from the tray has a new context, so this is called for each.
     pub fn wake_ipc_on(&self, ctx: &egui::Context) {
+        let ctx = ctx.clone();
+        self.wake_ipc_with(move || ctx.request_repaint());
+    }
+
+    /// Calls `wake` when a CLI or MCP request comes in: the tray's channel
+    /// while the window is closed to the tray and main waits on it.
+    pub fn wake_ipc_with(&self, wake: impl Fn() + Send + Sync + 'static) {
         if let Some(server) = &self.ipc {
-            let ctx = ctx.clone();
-            server.set_wake(move || ctx.request_repaint());
+            server.set_wake(wake);
         }
     }
 
