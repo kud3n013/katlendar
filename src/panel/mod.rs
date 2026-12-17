@@ -36,16 +36,95 @@ const ROW_PAD: f32 = 2.0;
 /// row on each side.
 const ROW_WASH: f32 = 4.0;
 
+/// A name being changed in place in the task panel, after a double click:
+/// a task's, or the words of one of its subtasks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Renaming {
+    pub task: u64,
+    /// the subtask, counted from 0; None for the task's own name
+    pub sub: Option<usize>,
+    /// the section of the panel it was started in, as a task can show in
+    /// two (a pinned group and its list)
+    pub section: String,
+    pub text: String,
+    /// not focused yet: the next frame puts the cursor in, all selected
+    pub fresh: bool,
+}
+
+impl Renaming {
+    pub fn new(task: u64, sub: Option<usize>, section: &str, text: &str) -> Self {
+        Renaming {
+            task,
+            sub,
+            section: section.to_string(),
+            text: text.to_string(),
+            fresh: true,
+        }
+    }
+}
+
+/// The field a name is changed in, in place of the words, `size` like
+/// them. Enter or a click elsewhere keeps the change (Some(true)), Escape
+/// drops it (Some(false)).
+fn rename_field(ui: &mut egui::Ui, r: &mut Renaming, size: f32) -> Option<bool> {
+    let id = ui.make_persistent_id(("rename", r.task, r.sub));
+    let mut out = egui::TextEdit::singleline(&mut r.text)
+        .id(id)
+        .font(FontId::proportional(size))
+        .margin(Margin::symmetric(4, 0))
+        .desired_width(ui.available_width())
+        .show(ui);
+    if r.fresh {
+        r.fresh = false;
+        out.response.request_focus();
+        out.state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::select_all_str(&r.text)));
+        out.state.store(ui.ctx(), id);
+        return None;
+    }
+    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        return Some(false);
+    }
+    out.response.lost_focus().then_some(true)
+}
+
+/// What was done in a task's unfolded subtasks.
+enum SubAct {
+    Note(crate::markdown::NoteAct),
+    /// one was double-clicked, to rename it
+    Rename(usize),
+    /// the renaming ended: kept, or dropped
+    Renamed(bool),
+}
+
+/// 0..1 towards `on`, easing out over `motion::NORMAL`; at rest at once
+/// while animations are off.
+fn eased(ctx: &egui::Context, id: egui::Id, on: bool) -> f32 {
+    ctx.animate_bool_with_time_and_easing(
+        id,
+        on,
+        motion::NORMAL.secs(),
+        egui::emath::easing::cubic_out,
+    )
+}
+
+/// How long a task let go at its new place glows, in seconds.
+const SETTLE_S: f64 = 0.7;
+
 /// A task's subtasks unfolded under its row, from where its name starts:
 /// a box to tick and the item's words each, in rows that drag into another
-/// order. Gives back one ticked or moved.
+/// order; a double click on one changes its words in place, in `editing`.
+/// Gives back what was done.
 fn subtask_rows(
     ui: &mut egui::Ui,
     pal: &theme::Palette,
     subs: &[crate::notes::Subtask],
-) -> Option<crate::markdown::NoteAct> {
+    mut editing: Option<&mut Renaming>,
+) -> Option<SubAct> {
     use crate::markdown::{self, Look, NoteAct};
     let mut ticked = None;
+    let mut renamed = None;
     let mut order = crate::controls::Reorder::new(ui, ui.make_persistent_id("subtask order"));
     ui.horizontal_top(|ui| {
         ui.add_space(TASK_CHECK + ui.spacing().item_spacing.x);
@@ -69,24 +148,31 @@ fn subtask_rows(
                         // the words sit on the box's line
                         ui.vertical(|ui| {
                             ui.add_space(2.0);
-                            markdown::spans(
-                                ui,
-                                pal,
-                                &crate::notes::inline(&s.text),
-                                size,
-                                ink,
-                                look,
-                            );
+                            match editing.as_deref_mut().filter(|r| r.sub == Some(i)) {
+                                Some(r) => renamed = rename_field(ui, r, size).or(renamed),
+                                None => markdown::spans(
+                                    ui,
+                                    pal,
+                                    &crate::notes::inline(&s.text),
+                                    size,
+                                    ink,
+                                    look,
+                                ),
+                            }
                         });
                     });
                 });
             }
         });
     });
+    let twice = order.double_clicked;
     let moved = order
         .finish(ui, pal.accent)
         .map(|(from, to)| NoteAct::Move(from, to));
-    ticked.or(moved)
+    renamed
+        .map(SubAct::Renamed)
+        .or(ticked.or(moved).map(SubAct::Note))
+        .or(twice.map(SubAct::Rename))
 }
 
 /// The tick box in front of a task: a squircle (`controls::paint_tick_box`).
@@ -1277,44 +1363,85 @@ impl App {
         }
         let a =
             ctx.animate_bool_with_time(ids::section_open(key), !collapsed, motion::NORMAL.secs());
-        let mut rows: Vec<Rect> = vec![];
+        // A task held over the rows goes where it is let go, in the panel's
+        // own order: one of this section's, or one from another list, which
+        // moves to this one there. The row held lifts out of its place and a
+        // landing slot opens where it would go, the rows under it sliding
+        // down to make room. `target` is the row the slot is before (None:
+        // after the last), as worked out last frame.
+        let place = self.drag_task.filter(|t| {
+            self.sort_by == 0
+                && !collapsed
+                && !key.ends_with("done")
+                && (items.contains(t) || drop_task == Some(*t))
+        });
+        let slot_id = ids::drop_gap((key, "slot"));
+        let gen_id = ids::drop_gap((key, "gen"));
+        // a drop starts the rows' motion afresh, so nothing slides back
+        let gen: u32 = ctx.data(|d| d.get_temp(gen_id)).unwrap_or(0);
+        let target: Option<Option<u64>> = place.and_then(|_| ctx.data(|d| d.get_temp(slot_id)));
+        let row_h: f32 = ctx.data(|d| d.get_temp(ids::drag_row_h())).unwrap_or(40.0);
+        // the rows other than the one held, where they are drawn
+        let mut others: Vec<(u64, Rect)> = vec![];
+        let mut drawn: Vec<Rect> = vec![];
         if a > 0.0 {
             ui.scope(|ui| {
                 ui.set_opacity(a);
-                for id in items {
-                    rows.push(self.task_row(ui, ctx, *id, key, tint));
+                for &id in items {
+                    let open = target == Some(Some(id));
+                    if let Some(r) = self.landing(ui, ids::drop_gap((key, gen, id)), open, row_h) {
+                        drawn.push(r);
+                    }
+                    let held = place == Some(id);
+                    // out of the list while it is carried over it; a faint
+                    // placeholder while it is carried elsewhere
+                    let lift = eased(
+                        ctx,
+                        ids::drop_gap((key, gen, "lift", id)),
+                        held && target.is_some(),
+                    );
+                    let dim = eased(ctx, ids::drop_gap((key, gen, "dim", id)), held);
+                    let r = self.carried_row(ui, ctx, id, key, tint, lift, dim);
+                    drawn.push(r);
+                    if !held {
+                        others.push((id, r));
+                    }
+                }
+                let open = target == Some(None);
+                if let Some(r) = self.landing(ui, ids::drop_gap((key, gen, "end")), open, row_h) {
+                    drawn.push(r);
                 }
             });
             ui.add_space(theme::space::SNUG * a);
         }
-        // a task held over the rows goes where the line shows, in the
-        // panel's own order: one of this section's, or one from another
-        // list, which moves to this one there
-        let mut placed: Option<(u64, bool)> = None;
-        let place = self.drag_task.filter(|t| {
-            self.sort_by == 0
-                && !collapsed
-                && !rows.is_empty()
-                && !key.ends_with("done")
-                && (items.contains(t) || drop_task == Some(*t))
-        });
-        if let (Some(tid), Some(pos)) = (place, ctx.input(|i| i.pointer.latest_pos())) {
-            let span = rows
+        // where the slot goes next: before the first row whose middle is
+        // under the pointer, as the rows are drawn now
+        let mut now: Option<Option<u64>> = None;
+        if let (Some(_), Some(pos)) = (place, ctx.input(|i| i.pointer.latest_pos())) {
+            let span = drawn
                 .iter()
-                .fold(rows[0], |u, r| u.union(*r))
+                .fold(Rect::NOTHING, |u, r| u.union(*r))
                 .expand2(vec2(ROW_WASH, theme::space::SNUG));
-            if ui.rect_contains_pointer(span) {
-                let slot = crate::controls::drop_slot(&rows, pos.y);
-                let at = items.iter().position(|x| *x == tid);
-                if at.is_none_or(|k| slot != k && slot != k + 1) {
-                    crate::controls::paint_slot(ui.painter(), &rows, slot, self.pal.accent);
-                    placed = Some(match items.get(slot) {
-                        Some(next) => (*next, false),
-                        None => (items[items.len() - 1], true),
-                    });
-                }
+            if !others.is_empty() && ui.rect_contains_pointer(span) {
+                let rects: Vec<Rect> = others.iter().map(|o| o.1).collect();
+                let slot = crate::controls::drop_slot(&rects, pos.y);
+                now = Some(others.get(slot).map(|o| o.0));
+                // the card under the pointer shows it has found a place
+                ctx.data_mut(|d| d.insert_temp(ids::drag_over_slot(), true));
             }
         }
+        match now {
+            Some(t) => {
+                ctx.data_mut(|d| d.insert_temp(slot_id, t));
+            }
+            None => {
+                ctx.data_mut(|d| d.remove_temp::<Option<u64>>(slot_id));
+            }
+        }
+        let placed: Option<(u64, bool)> = now.map(|t| match t {
+            Some(next) => (next, false),
+            None => (others[others.len() - 1].0, true),
+        });
         let released = ctx.input(|i| i.pointer.any_released());
         if let (Some(tid), Some((next_to, after)), true) = (place, placed, released) {
             if items.contains(&tid) {
@@ -1324,7 +1451,7 @@ impl App {
                     after,
                     list: None,
                 });
-                self.drag_task = None;
+                self.landed(ctx, key, tid);
                 return;
             }
         }
@@ -1371,13 +1498,99 @@ impl App {
                             after,
                             list: Some(lid),
                         });
+                        self.landed(ctx, key, tid);
                     }
-                    None => self.move_to_list(tid, lid),
+                    None => {
+                        self.move_to_list(tid, lid);
+                        self.drag_task = None;
+                    }
                 }
-                self.drag_task = None;
                 self.say(ctx, trf("Moved to {}", &[&name]), true);
             }
         }
+    }
+
+    /// The gap a carried task would land in, opening (eased) where `open`
+    /// says, `h` tall when open: a squircle washed in the accent. Gives
+    /// where it is while it takes room.
+    fn landing(&self, ui: &mut egui::Ui, id: egui::Id, open: bool, h: f32) -> Option<Rect> {
+        let t = eased(ui.ctx(), id, open);
+        if t <= 0.0 {
+            return None;
+        }
+        let w = ui.available_width();
+        let (r, _) = ui.allocate_exact_size(vec2(w, h * t), Sense::hover());
+        let slot = r.shrink2(vec2(0.0, 1.0)).expand2(vec2(ROW_WASH, 0.0));
+        if slot.height() > 2.0 {
+            let accent = self.pal.accent;
+            fill_squircle(
+                ui.painter(),
+                slot,
+                theme::radius::BLOCK,
+                accent.gamma_multiply(0.10 * t),
+            );
+            crate::stroke_squircle(
+                ui.painter(),
+                slot.shrink(0.5),
+                theme::radius::BLOCK,
+                Stroke::new(theme::stroke::HAIR, accent.gamma_multiply(0.6 * t)),
+            );
+        }
+        Some(r)
+    }
+
+    /// A task's row while it may be carried: as usual at rest, faded to a
+    /// placeholder by `dim`, and folded away by `lift` (both 0..1), its
+    /// height closing from the bottom. Gives where it is drawn.
+    #[allow(clippy::too_many_arguments)]
+    fn carried_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        id: u64,
+        key: &str,
+        tint: Color32,
+        lift: f32,
+        dim: f32,
+    ) -> Rect {
+        if lift <= 0.0 {
+            return ui
+                .scope(|ui| {
+                    ui.multiply_opacity(1.0 - 0.65 * dim);
+                    self.task_row(ui, ctx, id, key, tint)
+                })
+                .inner;
+        }
+        let h: f32 = ctx.data(|d| d.get_temp(ids::drag_row_h())).unwrap_or(40.0);
+        let shown = (h * (1.0 - lift)).max(0.0);
+        let top = ui.cursor().min;
+        let w = ui.available_width();
+        let full = Rect::from_min_size(top, vec2(w, h));
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(full)
+                .layout(Layout::top_down(Align::Min)),
+        );
+        let clip = Rect::from_min_size(top - vec2(ROW_WASH, 0.0), vec2(w + 2.0 * ROW_WASH, shown));
+        child.set_clip_rect(clip.intersect(ui.clip_rect()));
+        child.multiply_opacity((1.0 - lift) * (1.0 - 0.65 * dim));
+        self.task_row(&mut child, ctx, id, key, tint);
+        ui.add_space(shown);
+        Rect::from_min_size(top, vec2(w, shown))
+    }
+
+    /// A carried task was let go at its new place: the rows start their
+    /// motion afresh there, so none slides back, and the row glows a moment.
+    fn landed(&mut self, ctx: &egui::Context, key: &str, task: u64) {
+        let gen_id = ids::drop_gap((key, "gen"));
+        let now = ctx.input(|i| i.time);
+        ctx.data_mut(|d| {
+            let gen = d.get_temp_mut_or_default::<u32>(gen_id);
+            *gen = gen.wrapping_add(1);
+            d.remove_temp::<Option<u64>>(ids::drop_gap((key, "slot")));
+            d.insert_temp(ids::just_moved(), (task, now));
+        });
+        self.drag_task = None;
     }
 
     /// The completed tasks not yet archived.
@@ -1549,9 +1762,13 @@ impl App {
         let (muted, text, border) = (self.pal.muted, self.pal.text, self.pal.border);
         let scheduled = self.data.task_is_scheduled(id);
         ui.push_id((salt, id), |ui| {
-            // one click opens the card of its details beside the row, two its editor
-            let (mut peeked, mut opened) = (false, false);
-            // the hover goes under the row, painted once its size is known
+            // one click opens the card of its details beside the row; two
+            // change its name in place
+            let (mut peeked, mut lifted) = (false, false);
+            let mut renamed: Option<bool> = None;
+            // the hover goes under the row, painted once its size is known,
+            // and the glow of a task just let go here under that
+            let settle = ui.painter().add(egui::Shape::Noop);
             let under = ui.painter().add(egui::Shape::Noop);
             let inner = egui::Frame::new()
                 .inner_margin(Margin {
@@ -1589,6 +1806,13 @@ impl App {
                                 let dots = dots.on_hover_text(tr("Edit"));
                                 ui.add_space(theme::space::TIGHT);
                                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                    // its name, double-clicked, is changed here
+                                    if let Some(r) = self.renaming.as_mut().filter(|r| {
+                                        r.task == id && r.sub.is_none() && r.section == salt
+                                    }) {
+                                        renamed = rename_field(ui, r, theme::size::BODY);
+                                        return;
+                                    }
                                     // tasks left without a name by an older version still show one
                                     let mut title = RichText::new(if t.title.trim().is_empty() {
                                         tr("New task")
@@ -1609,9 +1833,13 @@ impl App {
                                         .on_hover_cursor(egui::CursorIcon::Grab);
                                     if r.drag_started() {
                                         self.drag_task = Some(id);
+                                        lifted = true;
                                     }
                                     if r.double_clicked() {
-                                        opened = true;
+                                        // the card the first click opened gives way
+                                        self.peek = None;
+                                        self.renaming =
+                                            Some(Renaming::new(id, None, salt, &t.title));
                                     } else if r.clicked() {
                                         peeked = true;
                                     }
@@ -1762,10 +1990,31 @@ impl App {
                         });
                     }
                     if unfolded {
-                        if let Some(cmd) = subtask_rows(ui, &self.pal, &subs)
-                            .and_then(|act| act.command(NoteOf::Task(id)))
-                        {
-                            let _ = self.act(cmd);
+                        let editing = self
+                            .renaming
+                            .as_mut()
+                            .filter(|r| r.task == id && r.sub.is_some() && r.section == salt);
+                        match subtask_rows(ui, &self.pal, &subs, editing) {
+                            Some(SubAct::Note(act)) => {
+                                if let Some(cmd) = act.command(NoteOf::Task(id)) {
+                                    let _ = self.act(cmd);
+                                }
+                            }
+                            Some(SubAct::Rename(i)) => {
+                                self.peek = None;
+                                self.renaming =
+                                    Some(Renaming::new(id, Some(i), salt, &subs[i].text));
+                            }
+                            Some(SubAct::Renamed(keep)) => {
+                                if let Some(r) = self.renaming.take().filter(|_| keep) {
+                                    let _ = self.act(Command::RenameSubtask {
+                                        of: NoteOf::Task(id),
+                                        index: r.sub.unwrap_or(0),
+                                        text: r.text,
+                                    });
+                                }
+                            }
+                            None => {}
                         }
                     }
                     btns
@@ -1775,10 +2024,43 @@ impl App {
                 && self.frames == 30
                 && self.peek.is_none()
                 && crate::testaid::get().show_peek.as_deref() == Some("task");
-            if opened {
-                self.edit_task(id);
-            } else if peeked || aid {
+            if peeked || aid {
                 self.peek_task(id, inner.response.rect);
+            }
+            match renamed {
+                Some(true) => {
+                    if let Some(r) = self.renaming.take() {
+                        let _ = self.act(Command::RenameTask { id, title: r.text });
+                    }
+                }
+                Some(false) => self.renaming = None,
+                None => {}
+            }
+            if lifted {
+                // the landing slot it opens is as tall as the row
+                let h = inner.response.rect.height();
+                ctx.data_mut(|d| d.insert_temp(ids::drag_row_h(), h));
+            }
+            let just = ctx.data(|d| d.get_temp::<(u64, f64)>(ids::just_moved()));
+            if let Some((_, at)) = just.filter(|j| j.0 == id && motion::on()) {
+                let age = ctx.input(|i| i.time) - at;
+                if age < SETTLE_S {
+                    let k = 1.0 - (age / SETTLE_S) as f32;
+                    let k = k * k;
+                    let accent = self.pal.accent;
+                    ui.painter().set(
+                        settle,
+                        egui::Shape::convex_polygon(
+                            crate::squircle_points(
+                                inner.response.rect.expand2(vec2(ROW_WASH, 0.0)),
+                                theme::radius::BLOCK,
+                            ),
+                            accent.gamma_multiply(0.16 * k),
+                            Stroke::new(theme::stroke::HAIR, accent.gamma_multiply(0.7 * k)),
+                        ),
+                    );
+                    ctx.request_repaint();
+                }
             }
             let hovered = ui.rect_contains_pointer(inner.response.rect);
             let glow = ctx.animate_bool_with_time(

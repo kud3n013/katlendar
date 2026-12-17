@@ -352,6 +352,9 @@ pub struct App {
     pub peek: Option<Peek>,
     pub drag: Option<Drag>,
     pub drag_task: Option<u64>,
+    /// a task's name, or one of its subtasks, being changed in place in
+    /// the task panel
+    pub renaming: Option<crate::panel::Renaming>,
     /// the deadline lifted off the calendar's all-day rows, when that is
     /// what `drag_task` carries
     pub drag_due: Option<u64>,
@@ -654,6 +657,7 @@ impl App {
             peek: None,
             drag: None,
             drag_task: None,
+            renaming: None,
             drag_due: None,
             due_plan: None,
             due_chips: Default::default(),
@@ -773,6 +777,23 @@ impl App {
         if let Some(t) = &aid.quick {
             app.open_new_task(0);
             app.new_task_text = t.clone();
+        }
+        if let Some(v) = &aid.rename {
+            let (title, sub) = match v.rsplit_once('#') {
+                Some((t, n)) => (t, n.parse::<usize>().ok()),
+                None => (v.as_str(), None),
+            };
+            if let Some(t) = app.data.tasks.iter().find(|t| t.title == title) {
+                let words = match sub {
+                    Some(i) => crate::notes::subtasks(&t.notes)
+                        .get(i)
+                        .map(|s| s.text.clone())
+                        .unwrap_or_default(),
+                    None => t.title.clone(),
+                };
+                let section = format!("list{}", t.list);
+                app.renaming = Some(crate::panel::Renaming::new(t.id, sub, &section, &words));
+            }
         }
         if let Some(title) = &aid.show_task {
             if let Some(id) = app

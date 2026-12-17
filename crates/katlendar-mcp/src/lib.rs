@@ -64,6 +64,22 @@ pub struct MoveSubtaskArgs {
     pub to: usize,
 }
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+pub struct RenameTaskArgs {
+    /// The task id.
+    pub id: u64,
+    /// Its new name; blank or the same name changes nothing.
+    pub title: String,
+}
+#[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+pub struct RenameSubtaskArgs {
+    /// The task id.
+    pub task: u64,
+    /// Which subtask, counted from 0 as in tick_subtask.
+    pub index: usize,
+    /// Its new words, on one line; Markdown is kept. Blank words change nothing.
+    pub text: String,
+}
+#[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct MoveTaskArgs {
     /// The task to move.
     pub id: u64,
@@ -516,6 +532,41 @@ impl KatlendarMcp {
         )
     }
     #[tool(
+        name = "rename_task",
+        description = "Give a task a new name; its calendar blocks take it too. Mutating."
+    )]
+    pub async fn rename_task(
+        &self,
+        Parameters(args): Parameters<RenameTaskArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::mutation(
+            Command::RenameTask {
+                id: args.id,
+                title: args.title,
+            },
+            Local::now().naive_local(),
+            false,
+        )
+    }
+    #[tool(
+        name = "rename_subtask",
+        description = "Change the words of one subtask of a task, keeping its box (ticked or not) and indent. Mutating; returns not_found for an index past the last."
+    )]
+    pub async fn rename_subtask(
+        &self,
+        Parameters(args): Parameters<RenameSubtaskArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::mutation(
+            Command::RenameSubtask {
+                of: NoteOf::Task(args.task),
+                index: args.index,
+                text: args.text,
+            },
+            Local::now().naive_local(),
+            false,
+        )
+    }
+    #[tool(
         name = "move_task",
         description = "Put a task before or after another in the user's own task order (the panel's \"My order\"), optionally moving it to another task list too. Mutating; read-only lists are refused."
     )]
@@ -707,6 +758,8 @@ mod tests {
             "tick_subtask",
             "move_subtask",
             "move_task",
+            "rename_subtask",
+            "rename_task",
             "create_task",
             "create_event",
         ] {

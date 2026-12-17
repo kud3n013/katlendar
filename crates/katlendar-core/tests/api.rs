@@ -658,3 +658,54 @@ fn tasks_and_subtasks_take_the_order_they_are_dragged_into() {
     assert_eq!(d.run(sub(0, 1), at(9, 0)), Ok(Outcome::Unchanged));
     assert_eq!(d.run(sub(3, 0), at(9, 0)), Err(Refusal::NotFound));
 }
+
+/// A task is renamed in place, its blocks with it; a subtask's words are
+/// changed in its line of the notes.
+#[test]
+fn tasks_and_subtasks_are_renamed() {
+    let mut d = Data::sample(day());
+    let task = open_task(&d);
+    let Ok(Outcome::TaskScheduled { event, .. }) = d.run(
+        Command::ScheduleTask {
+            task,
+            start: at(15, 0),
+        },
+        at(9, 0),
+    ) else {
+        panic!()
+    };
+    let rename = |title: &str| Command::RenameTask {
+        id: task,
+        title: title.into(),
+    };
+    assert_eq!(
+        d.run(rename("  Call Anna "), at(9, 0)),
+        Ok(Outcome::TaskSaved)
+    );
+    assert_eq!(d.task(task).unwrap().title, "Call Anna");
+    assert_eq!(d.event(event).unwrap().title, "Call Anna");
+    assert_eq!(d.run(rename("Call Anna"), at(9, 0)), Ok(Outcome::Unchanged));
+    assert_eq!(d.run(rename(" "), at(9, 0)), Ok(Outcome::Unchanged));
+    assert_eq!(
+        d.run(
+            Command::RenameTask {
+                id: 999_999,
+                title: "x".into()
+            },
+            at(9, 0)
+        ),
+        Err(Refusal::NotFound)
+    );
+
+    d.task_mut(task).unwrap().notes = "- [x] one\n- [ ] two".into();
+    let sub = |index, text: &str| Command::RenameSubtask {
+        of: NoteOf::Task(task),
+        index,
+        text: text.into(),
+    };
+    assert_eq!(d.run(sub(1, "2nd"), at(9, 0)), Ok(Outcome::TaskSaved));
+    assert_eq!(d.task(task).unwrap().notes, "- [x] one\n- [ ] 2nd");
+    assert_eq!(d.event(event).unwrap().notes, "- [x] one\n- [ ] 2nd");
+    assert_eq!(d.run(sub(0, ""), at(9, 0)), Ok(Outcome::Unchanged));
+    assert_eq!(d.run(sub(2, "x"), at(9, 0)), Err(Refusal::NotFound));
+}
