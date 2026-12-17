@@ -37,15 +37,16 @@ const ROW_PAD: f32 = 2.0;
 const ROW_WASH: f32 = 4.0;
 
 /// A task's subtasks unfolded under its row, from where its name starts:
-/// a box to tick and the item's words each. Gives back one ticked, with
-/// whether it is to be done.
+/// a box to tick and the item's words each, in rows that drag into another
+/// order. Gives back one ticked or moved.
 fn subtask_rows(
     ui: &mut egui::Ui,
     pal: &theme::Palette,
     subs: &[crate::notes::Subtask],
-) -> Option<(usize, bool)> {
-    use crate::markdown::{self, Look};
+) -> Option<crate::markdown::NoteAct> {
+    use crate::markdown::{self, Look, NoteAct};
     let mut ticked = None;
+    let mut order = crate::controls::Reorder::new(ui, ui.make_persistent_id("subtask order"));
     ui.horizontal_top(|ui| {
         ui.add_space(TASK_CHECK + ui.spacing().item_spacing.x);
         ui.vertical(|ui| {
@@ -54,33 +55,45 @@ fn subtask_rows(
             let size = theme::size::LABEL;
             let line = ui.fonts_mut(|f| f.row_height(&FontId::proportional(size))) + 4.0;
             for (i, s) in subs.iter().enumerate() {
-                ui.horizontal_top(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    if markdown::sub_check(ui, pal, s.done, line, true).clicked() {
-                        ticked = Some((i, !s.done));
-                    }
-                    let (ink, look) = if s.done {
-                        (pal.muted, Look::Struck)
-                    } else {
-                        (pal.text, Look::Plain)
-                    };
-                    // the words sit on the box's line
-                    ui.vertical(|ui| {
-                        ui.add_space(2.0);
-                        markdown::spans(ui, pal, &crate::notes::inline(&s.text), size, ink, look);
+                order.row(ui, |ui| {
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        if markdown::sub_check(ui, pal, s.done, line, true).clicked() {
+                            ticked = Some(NoteAct::Tick(i, !s.done));
+                        }
+                        let (ink, look) = if s.done {
+                            (pal.muted, Look::Struck)
+                        } else {
+                            (pal.text, Look::Plain)
+                        };
+                        // the words sit on the box's line
+                        ui.vertical(|ui| {
+                            ui.add_space(2.0);
+                            markdown::spans(
+                                ui,
+                                pal,
+                                &crate::notes::inline(&s.text),
+                                size,
+                                ink,
+                                look,
+                            );
+                        });
                     });
                 });
             }
         });
     });
-    ticked
+    let moved = order
+        .finish(ui, pal.accent)
+        .map(|(from, to)| NoteAct::Move(from, to));
+    ticked.or(moved)
 }
 
-/// The round tick box in front of a task, painted by hand because egui's
-/// checkboxes are rounded squares. Open, it is a `control_edge` ring (3:1
-/// on `side` in both themes); hovered, the ring turns `accent` and shows
-/// a faint tick of what a click does; done, it is an `accent` disc with a
-/// white tick. The whole 24 px square takes the click.
+/// The tick box in front of a task: a squircle (`controls::paint_tick_box`).
+/// Open, its edge is `control_edge` (3:1 on `side` in both themes);
+/// hovered, it turns `accent` and shows a faint tick of what a click does;
+/// done, it is filled with `accent` under a white tick. The whole 24 px
+/// square takes the click.
 fn task_check(ui: &mut egui::Ui, pal: &theme::Palette, on: &mut bool) -> egui::Response {
     let (r, mut resp) = ui.allocate_exact_size(vec2(TASK_CHECK, TASK_CHECK), Sense::click());
     if resp.clicked() {
@@ -97,31 +110,18 @@ fn task_check(ui: &mut egui::Ui, pal: &theme::Palette, on: &mut bool) -> egui::R
 /// Paints a task's tick box centred on `c`. `hot` (0..1) is how far it
 /// is hovered.
 fn paint_task_check(p: &egui::Painter, pal: &theme::Palette, c: egui::Pos2, done: bool, hot: f32) {
-    let rad = TASK_CHECK_RING * 0.5;
-    let s = TASK_CHECK_RING;
-    let tick = vec![
-        c + vec2(-0.24 * s, 0.01 * s),
-        c + vec2(-0.07 * s, 0.18 * s),
-        c + vec2(0.25 * s, -0.16 * s),
-    ];
-    if done {
-        // a little lighter while hovered, so it still answers the pointer
-        p.circle_filled(c, rad, mix(pal.accent, pal.side, 0.15 * hot));
-        p.add(egui::Shape::line(
-            tick,
-            Stroke::new(theme::stroke::FOCUS, Color32::WHITE),
-        ));
-    } else {
-        let edge = mix(pal.control_edge, pal.accent, hot);
-        if hot > 0.0 {
-            p.circle_filled(c, rad, pal.accent.gamma_multiply(0.10 * hot));
-            p.add(egui::Shape::line(
-                tick,
-                Stroke::new(theme::stroke::FOCUS, pal.accent.gamma_multiply(0.55 * hot)),
-            ));
-        }
-        p.circle_stroke(c, rad - 0.75, Stroke::new(1.5, edge));
-    }
+    let r = Rect::from_center_size(c, vec2(TASK_CHECK_RING, TASK_CHECK_RING));
+    crate::controls::paint_tick_box(
+        p,
+        r,
+        done,
+        crate::controls::TickLook {
+            fill: pal.accent,
+            edge: pal.control_edge,
+            side: pal.side,
+            hot,
+        },
+    );
 }
 
 /// The rail's shelf a panel section stands for, from the section's key.
@@ -1277,14 +1277,56 @@ impl App {
         }
         let a =
             ctx.animate_bool_with_time(ids::section_open(key), !collapsed, motion::NORMAL.secs());
+        let mut rows: Vec<Rect> = vec![];
         if a > 0.0 {
             ui.scope(|ui| {
                 ui.set_opacity(a);
                 for id in items {
-                    self.task_row(ui, ctx, *id, key, tint);
+                    rows.push(self.task_row(ui, ctx, *id, key, tint));
                 }
             });
             ui.add_space(theme::space::SNUG * a);
+        }
+        // a task held over the rows goes where the line shows, in the
+        // panel's own order: one of this section's, or one from another
+        // list, which moves to this one there
+        let mut placed: Option<(u64, bool)> = None;
+        let place = self.drag_task.filter(|t| {
+            self.sort_by == 0
+                && !collapsed
+                && !rows.is_empty()
+                && !key.ends_with("done")
+                && (items.contains(t) || drop_task == Some(*t))
+        });
+        if let (Some(tid), Some(pos)) = (place, ctx.input(|i| i.pointer.latest_pos())) {
+            let span = rows
+                .iter()
+                .fold(rows[0], |u, r| u.union(*r))
+                .expand2(vec2(ROW_WASH, theme::space::SNUG));
+            if ui.rect_contains_pointer(span) {
+                let slot = crate::controls::drop_slot(&rows, pos.y);
+                let at = items.iter().position(|x| *x == tid);
+                if at.is_none_or(|k| slot != k && slot != k + 1) {
+                    crate::controls::paint_slot(ui.painter(), &rows, slot, self.pal.accent);
+                    placed = Some(match items.get(slot) {
+                        Some(next) => (*next, false),
+                        None => (items[items.len() - 1], true),
+                    });
+                }
+            }
+        }
+        let released = ctx.input(|i| i.pointer.any_released());
+        if let (Some(tid), Some((next_to, after)), true) = (place, placed, released) {
+            if items.contains(&tid) {
+                let _ = self.act(Command::MoveTask {
+                    id: tid,
+                    next_to,
+                    after,
+                    list: None,
+                });
+                self.drag_task = None;
+                return;
+            }
         }
         // a list is flat on the panel like every section; while a task from
         // another list is held, it shows as a card to drop it on, lit up
@@ -1319,8 +1361,19 @@ impl App {
             let Some(tid) = drop_task.filter(|_| over) else {
                 return;
             };
-            if ctx.input(|i| i.pointer.any_released()) {
-                self.move_to_list(tid, lid);
+            if released {
+                match placed {
+                    // among its tasks: there, in this list
+                    Some((next_to, after)) => {
+                        let _ = self.act(Command::MoveTask {
+                            id: tid,
+                            next_to,
+                            after,
+                            list: Some(lid),
+                        });
+                    }
+                    None => self.move_to_list(tid, lid),
+                }
                 self.drag_task = None;
                 self.say(ctx, trf("Moved to {}", &[&name]), true);
             }
@@ -1480,6 +1533,7 @@ impl App {
     }
 
     /// One task in a list. `tint` is the colour its hover is washed in.
+    /// Gives back where the row is.
     fn task_row(
         &mut self,
         ui: &mut egui::Ui,
@@ -1487,9 +1541,9 @@ impl App {
         id: u64,
         salt: &str,
         tint: Color32,
-    ) {
+    ) -> Rect {
         let Some(t) = self.data.task(id).cloned() else {
-            return;
+            return Rect::NOTHING;
         };
         let today = Local::now().date_naive();
         let (muted, text, border) = (self.pal.muted, self.pal.text, self.pal.border);
@@ -1708,12 +1762,10 @@ impl App {
                         });
                     }
                     if unfolded {
-                        if let Some((index, done)) = subtask_rows(ui, &self.pal, &subs) {
-                            let _ = self.act(Command::TickSubtask {
-                                of: NoteOf::Task(id),
-                                index,
-                                done,
-                            });
+                        if let Some(cmd) = subtask_rows(ui, &self.pal, &subs)
+                            .and_then(|act| act.command(NoteOf::Task(id)))
+                        {
+                            let _ = self.act(cmd);
                         }
                     }
                     btns
@@ -1754,6 +1806,8 @@ impl App {
             if bin.clicked() {
                 self.delete_task(ctx, id);
             }
-        });
+            inner.response.rect
+        })
+        .inner
     }
 }

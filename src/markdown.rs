@@ -1,11 +1,46 @@
 //! Notes drawn as Markdown (`notes::blocks`): headings, lists, quotes,
-//! code, links, and checklist items as boxes that tick. The task editor,
-//! the event editor and the cards of details draw notes with it; the task
-//! panel draws a task's subtasks with [`sub_check`] and [`spans`].
+//! code, links, and checklist items as boxes that tick and rows that drag
+//! into another order. The task editor, the event editor and the cards of
+//! details draw notes with it; the task panel draws a task's subtasks with
+//! [`sub_check`] and [`spans`].
 
 use crate::notes::{self, Block, Mark, Span};
 use crate::theme::{self, Palette};
 use eframe::egui::{self, vec2, Color32, FontId, RichText, Sense, Stroke};
+
+/// What was done to a note's checklist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteAct {
+    /// the item, and whether it is to be done
+    Tick(usize, bool),
+    /// the item dragged, and the one it now goes before (the number of
+    /// items for after the last)
+    Move(usize, usize),
+    /// an item's words were clicked
+    Clicked,
+}
+
+impl NoteAct {
+    /// The command that does this to the notes `of` names; None for a
+    /// click, which changes nothing.
+    pub fn command(self, of: crate::api::NoteOf) -> Option<crate::api::Command> {
+        use crate::api::Command;
+        match self {
+            NoteAct::Tick(index, done) => Some(Command::TickSubtask { of, index, done }),
+            NoteAct::Move(from, to) => Some(Command::MoveSubtask { of, from, to }),
+            NoteAct::Clicked => None,
+        }
+    }
+
+    /// The notes with this done to them; None when nothing changes.
+    pub fn apply(self, notes: &str) -> Option<String> {
+        match self {
+            NoteAct::Tick(i, done) => notes::tick(notes, i, done),
+            NoteAct::Move(from, to) => notes::move_subtask(notes, from, to),
+            NoteAct::Clicked => None,
+        }
+    }
+}
 
 /// The side of a checklist item's box.
 pub const BOX: f32 = 13.0;
@@ -13,16 +48,17 @@ pub const BOX: f32 = 13.0;
 const STEP: f32 = 16.0;
 
 /// Draws `text` as Markdown at `size`. With `tickable`, a click on an
-/// item's box gives back that item's index and whether it is to be done;
-/// else the boxes only show.
+/// item's box ticks it and an item can be dragged to another place in the
+/// checklist, which is given back; else the boxes only show.
 pub fn show(
     ui: &mut egui::Ui,
     pal: &Palette,
     text: &str,
     size: f32,
     tickable: bool,
-) -> Option<(usize, bool)> {
+) -> Option<NoteAct> {
     let mut ticked = None;
+    let mut order = crate::controls::Reorder::new(ui, ui.make_persistent_id("checklist order"));
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = theme::space::HAIR;
         for block in notes::blocks(text) {
@@ -43,45 +79,54 @@ pub fn show(
                     mark,
                     spans: s,
                 } => {
-                    ui.horizontal_top(|ui| {
-                        ui.spacing_mut().item_spacing.x = 0.0;
-                        ui.add_space(depth as f32 * STEP);
-                        let line = ui.fonts_mut(|f| f.row_height(&FontId::proportional(size)));
-                        match mark {
-                            Mark::Check { done, index } => {
-                                let r = sub_check(ui, pal, done, line, tickable);
-                                if r.clicked() {
-                                    ticked = Some((index, !done));
+                    let check = tickable && matches!(mark, Mark::Check { .. });
+                    let mut item = |ui: &mut egui::Ui| {
+                        ui.horizontal_top(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            ui.add_space(depth as f32 * STEP);
+                            let line = ui.fonts_mut(|f| f.row_height(&FontId::proportional(size)));
+                            match mark {
+                                Mark::Check { done, index } => {
+                                    let r = sub_check(ui, pal, done, line, tickable);
+                                    if r.clicked() {
+                                        ticked = Some(NoteAct::Tick(index, !done));
+                                    }
+                                    let (ink, look) = if done {
+                                        (pal.muted, Look::Struck)
+                                    } else {
+                                        (pal.text, Look::Plain)
+                                    };
+                                    spans(ui, pal, &s, size, ink, look);
                                 }
-                                let (ink, look) = if done {
-                                    (pal.muted, Look::Struck)
-                                } else {
-                                    (pal.text, Look::Plain)
-                                };
-                                spans(ui, pal, &s, size, ink, look);
+                                Mark::Bullet | Mark::Number(_) => {
+                                    let m = match &mark {
+                                        Mark::Number(n) => n.clone(),
+                                        _ => "•".into(),
+                                    };
+                                    let w = if matches!(mark, Mark::Bullet) {
+                                        STEP
+                                    } else {
+                                        STEP + 6.0
+                                    };
+                                    ui.allocate_ui_with_layout(
+                                        vec2(w, line),
+                                        egui::Layout::left_to_right(egui::Align::Min),
+                                        |ui| {
+                                            ui.set_min_size(vec2(w, line));
+                                            ui.label(RichText::new(m).size(size).color(pal.muted));
+                                        },
+                                    );
+                                    spans(ui, pal, &s, size, pal.text, Look::Plain);
+                                }
                             }
-                            Mark::Bullet | Mark::Number(_) => {
-                                let m = match &mark {
-                                    Mark::Number(n) => n.clone(),
-                                    _ => "•".into(),
-                                };
-                                let w = if matches!(mark, Mark::Bullet) {
-                                    STEP
-                                } else {
-                                    STEP + 6.0
-                                };
-                                ui.allocate_ui_with_layout(
-                                    vec2(w, line),
-                                    egui::Layout::left_to_right(egui::Align::Min),
-                                    |ui| {
-                                        ui.set_min_size(vec2(w, line));
-                                        ui.label(RichText::new(m).size(size).color(pal.muted));
-                                    },
-                                );
-                                spans(ui, pal, &s, size, pal.text, Look::Plain);
-                            }
-                        }
-                    });
+                        });
+                    };
+                    // a checklist item is a row that drags into another place
+                    if check {
+                        order.row(ui, item);
+                    } else {
+                        item(ui);
+                    }
                 }
                 Block::Quote(s) => {
                     let r = ui
@@ -122,7 +167,11 @@ pub fn show(
             }
         }
     });
-    ticked
+    let clicked = order.clicked.then_some(NoteAct::Clicked);
+    let moved = order
+        .finish(ui, pal.accent)
+        .map(|(from, to)| NoteAct::Move(from, to));
+    ticked.or(moved).or(clicked)
 }
 
 /// How a run of spans is set over its own marks.
@@ -179,9 +228,9 @@ fn safe_link(url: &str) -> bool {
     u.starts_with("https://") || u.starts_with("http://") || u.starts_with("mailto:")
 }
 
-/// A checklist item's box, in a slot as tall as a line of text. A rounded
-/// square, so it reads apart from a task's round tick: filled in the
-/// accent with a white tick when done. Clickable when `tickable`.
+/// A checklist item's box, in a slot as tall as a line of text: the same
+/// squircle as a task's tick (`controls::paint_tick_box`), smaller.
+/// Clickable when `tickable`.
 pub fn sub_check(
     ui: &mut egui::Ui,
     pal: &Palette,
@@ -199,29 +248,23 @@ pub fn sub_check(
         egui::pos2(slot.left() + BOX / 2.0, slot.center().y),
         vec2(BOX, BOX),
     );
-    let hot = tickable && resp.hovered();
-    let p = ui.painter();
-    if done {
-        let fill = if hot {
-            theme::mix(pal.accent, pal.side, 0.15)
-        } else {
-            pal.accent
-        };
-        p.rect_filled(r, 3.0, fill);
-        let s = BOX;
-        let c = r.center();
-        p.add(egui::Shape::line(
-            vec![
-                c + vec2(-0.26 * s, 0.0),
-                c + vec2(-0.08 * s, 0.2 * s),
-                c + vec2(0.27 * s, -0.2 * s),
-            ],
-            Stroke::new(1.6, Color32::WHITE),
-        ));
+    let hot = if tickable {
+        ui.ctx()
+            .animate_bool_with_time(resp.id, resp.hovered(), crate::motion::HOVER.secs())
     } else {
-        let edge = if hot { pal.accent } else { pal.muted };
-        p.rect_stroke(r, 3.0, Stroke::new(1.3, edge), egui::StrokeKind::Inside);
-    }
+        0.0
+    };
+    crate::controls::paint_tick_box(
+        ui.painter(),
+        r,
+        done,
+        crate::controls::TickLook {
+            fill: pal.accent,
+            edge: pal.control_edge,
+            side: pal.side,
+            hot,
+        },
+    );
     if tickable {
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {

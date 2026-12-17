@@ -586,3 +586,75 @@ fn subtasks_are_ticked_in_the_notes() {
     );
     assert_eq!(d.event(ev).unwrap().notes, "[x] Bring slides");
 }
+
+/// Tasks keep the order they are dragged into, and dropping one among
+/// another list's tasks moves it to that list; subtasks are moved as
+/// lines of the notes.
+#[test]
+fn tasks_and_subtasks_take_the_order_they_are_dragged_into() {
+    let mut d = Data::sample(day());
+    let order = |d: &Data| d.tasks.iter().map(|t| t.id).collect::<Vec<_>>();
+    let ids = order(&d);
+    let (a, b, c) = (ids[0], ids[1], ids[2]);
+    let mv = |id, next_to, after, list| Command::MoveTask {
+        id,
+        next_to,
+        after,
+        list,
+    };
+    assert_eq!(
+        d.run(mv(c, a, false, None), at(9, 0)),
+        Ok(Outcome::TaskSaved)
+    );
+    assert_eq!(order(&d)[..3], [c, a, b]);
+    assert_eq!(
+        d.run(mv(c, b, true, None), at(9, 0)),
+        Ok(Outcome::TaskSaved)
+    );
+    assert_eq!(order(&d)[..3], [a, b, c]);
+    // where it is already
+    assert_eq!(
+        d.run(mv(b, c, false, None), at(9, 0)),
+        Ok(Outcome::Unchanged)
+    );
+    assert_eq!(
+        d.run(mv(b, b, true, None), at(9, 0)),
+        Ok(Outcome::Unchanged)
+    );
+    // into another list, beside one of its tasks
+    let other = d
+        .tasks
+        .iter()
+        .find(|t| t.list != d.task(a).unwrap().list)
+        .unwrap();
+    let (o, list) = (other.id, other.list);
+    assert_eq!(
+        d.run(mv(a, o, true, Some(list)), at(9, 0)),
+        Ok(Outcome::TaskSaved)
+    );
+    assert_eq!(d.task(a).unwrap().list, list);
+    let pos = |d: &Data, id| d.tasks.iter().position(|t| t.id == id).unwrap();
+    assert_eq!(pos(&d, a), pos(&d, o) + 1);
+    assert_eq!(
+        d.run(mv(a, o, true, Some(999_999)), at(9, 0)),
+        Err(Refusal::InvalidList)
+    );
+    assert_eq!(
+        d.run(mv(a, 999_999, true, None), at(9, 0)),
+        Err(Refusal::NotFound)
+    );
+
+    d.task_mut(b).unwrap().notes = "- [ ] one\n- [ ] two\n- [ ] three".into();
+    let sub = |from, to| Command::MoveSubtask {
+        of: NoteOf::Task(b),
+        from,
+        to,
+    };
+    assert_eq!(d.run(sub(2, 0), at(9, 0)), Ok(Outcome::TaskSaved));
+    assert_eq!(
+        d.task(b).unwrap().notes,
+        "- [ ] three\n- [ ] one\n- [ ] two"
+    );
+    assert_eq!(d.run(sub(0, 1), at(9, 0)), Ok(Outcome::Unchanged));
+    assert_eq!(d.run(sub(3, 0), at(9, 0)), Err(Refusal::NotFound));
+}

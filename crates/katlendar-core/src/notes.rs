@@ -207,6 +207,52 @@ pub fn untick_all(notes: &str) -> String {
     out
 }
 
+/// How far a line is indented, in columns, a tab counting two.
+fn indent_cols(line: &str) -> usize {
+    line.chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .map(|c| if c == '\t' { 2 } else { 1 })
+        .sum()
+}
+
+/// The line after the item on line `start` and the lines indented under it.
+fn block_end(lines: &[&str], start: usize) -> usize {
+    let depth = indent_cols(lines[start]);
+    let mut i = start + 1;
+    while i < lines.len() && !lines[i].trim().is_empty() && indent_cols(lines[i]) > depth {
+        i += 1;
+    }
+    i
+}
+
+/// The note with its `from`th checklist item, and the lines indented under
+/// it, moved to stand before the item that is `to`th now; a `to` past the
+/// last puts it after the last item and what is indented under that. None
+/// when nothing moves, or `to` is inside the item moved.
+pub fn move_subtask(notes: &str, from: usize, to: usize) -> Option<String> {
+    let items = subtasks(notes);
+    let src = items.get(from)?.line;
+    let lines: Vec<&str> = notes.split('\n').collect();
+    let end = block_end(&lines, src);
+    let dest = match items.get(to) {
+        Some(t) => t.line,
+        None => block_end(&lines, items.last()?.line),
+    };
+    if dest > src && dest < end {
+        return None;
+    }
+    let block: Vec<&str> = lines[src..end].to_vec();
+    let mut out: Vec<&str> = lines[..src].iter().chain(&lines[end..]).copied().collect();
+    let at = if dest >= end {
+        dest - block.len()
+    } else {
+        dest
+    };
+    out.splice(at..at, block);
+    let out = out.join("\n");
+    (out != notes).then_some(out)
+}
+
 /// The note with a new, unticked checklist item at its end, or after its
 /// last item when the checklist is at the end already.
 pub fn add_subtask(notes: &str, text: &str) -> String {
@@ -574,6 +620,31 @@ mod tests {
             tick("- [ ] a\r\n- [ ] b\r\n", 1, true).unwrap(),
             "- [ ] a\r\n- [x] b\r\n"
         );
+    }
+
+    #[test]
+    fn a_subtask_moves_with_what_is_under_it() {
+        let n = "Plan\n- [ ] a\n  - [ ] a1\n  note\n- [x] b\n- [ ] c\nend";
+        // c before a
+        assert_eq!(
+            move_subtask(n, 3, 0).unwrap(),
+            "Plan\n- [ ] c\n- [ ] a\n  - [ ] a1\n  note\n- [x] b\nend"
+        );
+        // a, with a1 and its note, to the end of the checklist
+        assert_eq!(
+            move_subtask(n, 0, 9).unwrap(),
+            "Plan\n- [x] b\n- [ ] c\n- [ ] a\n  - [ ] a1\n  note\nend"
+        );
+        // a before c
+        assert_eq!(
+            move_subtask(n, 0, 3).unwrap(),
+            "Plan\n- [x] b\n- [ ] a\n  - [ ] a1\n  note\n- [ ] c\nend"
+        );
+        // nowhere new, or into itself
+        assert_eq!(move_subtask(n, 0, 0), None);
+        assert_eq!(move_subtask(n, 2, 3), None);
+        assert_eq!(move_subtask(n, 0, 1), None);
+        assert_eq!(move_subtask(n, 7, 0), None);
     }
 
     #[test]

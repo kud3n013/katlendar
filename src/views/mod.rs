@@ -223,25 +223,18 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
     let mut tx = x;
     if is_task {
         let c = Rect::from_min_size(pos2(x, ty + 1.5), vec2(12.0, 12.0));
-        if done {
-            clip.rect_filled(c, 3.5, it.color);
-            let mid = c.center_bottom() + vec2(-1.0, -3.0);
-            clip.line_segment(
-                [c.left_center() + vec2(2.5, 0.5), mid],
-                Stroke::new(1.5, Color32::WHITE),
-            );
-            clip.line_segment(
-                [mid, c.right_top() + vec2(-2.5, 3.0)],
-                Stroke::new(1.5, Color32::WHITE),
-            );
-        } else {
-            clip.rect_stroke(
-                c,
-                3.5,
-                Stroke::new(1.3, mix(pal.muted, pal.text, 0.5)),
-                StrokeKind::Inside,
-            );
-        }
+        // the same squircle as the task panel's tick, in the block's colour
+        crate::controls::paint_tick_box(
+            &clip,
+            c,
+            done,
+            crate::controls::TickLook {
+                fill: it.color,
+                edge: mix(pal.muted, pal.text, 0.5),
+                side: pal.bg,
+                hot: 0.0,
+            },
+        );
         tx = c.right() + 7.0;
     }
     let font = if !tall && r.height() < 20.0 {

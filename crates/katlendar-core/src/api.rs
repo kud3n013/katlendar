@@ -87,6 +87,24 @@ pub enum Command {
         index: usize,
         done: bool,
     },
+    /// Moves the `from`th checklist item of the notes (with the lines
+    /// indented under it) to stand before the item that is `to`th now;
+    /// `to` past the last puts it at the end of the checklist.
+    MoveSubtask {
+        of: NoteOf,
+        from: usize,
+        to: usize,
+    },
+    /// Puts a task in the panel's own order ("My order") just before the
+    /// task `next_to`, or just after it with `after`. A `list` moves it to
+    /// that list too, as dropping it among another list's tasks does.
+    MoveTask {
+        id: u64,
+        next_to: u64,
+        after: bool,
+        #[serde(default)]
+        list: Option<u64>,
+    },
     /// Deletes a task and its blocks on the calendar.
     DeleteTask {
         id: u64,
@@ -479,6 +497,17 @@ impl Data {
             Command::CreateTask { request } => self.create_task(request, now),
             Command::ToggleTask { id } => self.toggle_task(id),
             Command::TickSubtask { of, index, done } => self.tick_subtask(of, index, done),
+            Command::MoveSubtask { of, from, to } => {
+                let moved =
+                    self.change_notes(of, from, |n| crate::notes::move_subtask(n, from, to))?;
+                Ok(moved.map_or(Outcome::Unchanged, |_| Outcome::TaskSaved))
+            }
+            Command::MoveTask {
+                id,
+                next_to,
+                after,
+                list,
+            } => self.move_task(id, next_to, after, list),
             Command::DeleteTask { id } => {
                 self.tasks.retain(|t| t.id != id);
                 self.events.retain(|e| e.task_id != Some(id));
@@ -714,9 +743,61 @@ impl Data {
         Ok(Outcome::TaskToggled { done, next })
     }
 
-    /// Ticks a checklist item of a task's or an event's notes. A task's
-    /// blocks take its notes with it.
-    fn tick_subtask(&mut self, of: NoteOf, index: usize, done: bool) -> Result<Outcome, Refusal> {
+    /// Puts the task `id` beside `next_to` in the order of `tasks`, which is
+    /// the panel's own order, and in `list` when one is given.
+    fn move_task(
+        &mut self,
+        id: u64,
+        next_to: u64,
+        after: bool,
+        list: Option<u64>,
+    ) -> Result<Outcome, Refusal> {
+        if let Some(l) = list {
+            if l != 0 && !self.lists.iter().any(|x| x.id == l && !x.read_only) {
+                return Err(Refusal::InvalidList);
+            }
+        }
+        let from = self
+            .tasks
+            .iter()
+            .position(|t| t.id == id)
+            .ok_or(Refusal::NotFound)?;
+        if !self.tasks.iter().any(|t| t.id == next_to) {
+            return Err(Refusal::NotFound);
+        }
+        let moves_list = list.is_some_and(|l| self.tasks[from].list != l);
+        if id == next_to && !moves_list {
+            return Ok(Outcome::Unchanged);
+        }
+        let task = self.tasks.remove(from);
+        let at = self
+            .tasks
+            .iter()
+            .position(|t| t.id == next_to)
+            .map_or(from, |i| i + after as usize);
+        let same_place = at == from;
+        self.tasks.insert(at, task);
+        if let Some(l) = list {
+            self.tasks[at].list = l;
+        }
+        if same_place && !moves_list {
+            return Ok(Outcome::Unchanged);
+        }
+        Ok(Outcome::TaskSaved)
+    }
+
+    /// Changes the notes `of` names with `change`, which gives None when it
+    /// leaves them as they are. A session's notes are its task's, and a
+    /// task's blocks take its notes along; an event on a calendar that can't
+    /// be changed here is refused. `index` must name one of their checklist
+    /// items, or nothing is found. Gives how many items are done of how
+    /// many, or None when nothing changed.
+    fn change_notes(
+        &mut self,
+        of: NoteOf,
+        index: usize,
+        change: impl FnOnce(&str) -> Option<String>,
+    ) -> Result<Option<(usize, usize)>, Refusal> {
         let task = match of {
             NoteOf::Task(id) => Some(id),
             NoteOf::Event(id) => {
@@ -735,19 +816,28 @@ impl Data {
             (None, NoteOf::Event(id)) => &mut self.event_mut(id).ok_or(Refusal::NotFound)?.notes,
             (None, NoteOf::Task(_)) => return Err(Refusal::NotFound),
         };
-        let Some(ticked) = crate::notes::tick(notes, index, done) else {
-            return if crate::notes::subtasks(notes).len() > index {
-                Ok(Outcome::Unchanged)
-            } else {
-                Err(Refusal::NotFound)
-            };
+        if crate::notes::subtasks(notes).len() <= index {
+            return Err(Refusal::NotFound);
+        }
+        let Some(changed) = change(notes) else {
+            return Ok(None);
         };
-        *notes = ticked;
-        let (done, total) = crate::notes::progress(notes).unwrap_or_default();
+        *notes = changed;
+        let progress = crate::notes::progress(notes).unwrap_or_default();
         if let Some(t) = task {
             self.sync_blocks(t);
         }
-        Ok(Outcome::SubtaskTicked { done, total })
+        Ok(Some(progress))
+    }
+
+    /// Ticks a checklist item of a task's or an event's notes.
+    fn tick_subtask(&mut self, of: NoteOf, index: usize, done: bool) -> Result<Outcome, Refusal> {
+        Ok(
+            match self.change_notes(of, index, |n| crate::notes::tick(n, index, done))? {
+                None => Outcome::Unchanged,
+                Some((done, total)) => Outcome::SubtaskTicked { done, total },
+            },
+        )
     }
 
     /// Adds the calendar block for a task and applies the due-date rules.

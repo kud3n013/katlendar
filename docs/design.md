@@ -160,11 +160,17 @@ edge when off), not a Yes/No combo. A yes/no inside a dialog or list is a checkb
 `ui.checkbox` or `TextEdit` gets them. Day pickers (Mo … Su) are toggle chips: `fill` when off,
 `accent` when on.
 
-A task's tick box is round, so it reads as “tick this” and not as a bullet or a radio. Open, it is
-a 16 px ring with a 1.5 px `control_edge` edge (3.2:1 on `side` in light, 3.4:1 in dark) and no
-fill. Under the pointer the edge turns `accent` and a faint `accent` tick shows what a click does.
-Done, it is an `accent` disc with a white tick. The whole 24 px square around it takes the click.
-`panel::task_check` draws it.
+A task's tick box is a squircle, like every other box in the app. Open, it is a 16 px box with a
+1.5 px `control_edge` edge (3.2:1 on `side` in light, 3.4:1 in dark) and no fill. Under the
+pointer the edge turns `accent` and a faint `accent` tick shows what a click does. Done, it is
+filled with `accent` under a white tick. The whole 24 px square around it takes the click.
+`controls::paint_tick_box` draws it, and the same box smaller for a subtask (13 px) and in a
+task's block (12 px, in the block's colour).
+
+Rows that drag into another order (tasks in the panel, subtasks in the panel, the editor and the
+card) show a 2 px `accent` line in the gap where the row would land; the row held stays lit with
+a faint wash. `controls::Reorder` does this for a list of rows; the panel's tasks use
+`controls::drop_slot` and `paint_slot` with the drag that also reaches the calendar.
 
 ### The task panel
 

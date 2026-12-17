@@ -35,7 +35,7 @@ A text a person reads goes through `tr`, or `trf` when values are filled in. A t
 
 ## Notes
 
-Notes are Markdown. `notes` in the core reads them (`blocks`, `inline`) and owns the checklist: a `- [ ]` line is a subtask, ticked through `Command::TickSubtask`. `src/markdown.rs` draws them; editors take their notes field from `editor_notes`, which shows them drawn until clicked, so the event and task editors stay alike.
+Notes are Markdown. `notes` in the core reads them (`blocks`, `inline`) and owns the checklist: a `- [ ]` line is a subtask, ticked through `Command::TickSubtask` and moved through `Command::MoveSubtask`. Tasks keep the order they are dragged into (`Command::MoveTask`): the order of `Data::tasks` is the panel's "My order". `src/markdown.rs` draws them; editors take their notes field from `editor_notes`, which shows them drawn until clicked, so the event and task editors stay alike.
 
 ## Guide
 
