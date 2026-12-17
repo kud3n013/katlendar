@@ -478,6 +478,10 @@ pub struct App {
     pub fresh_window: bool,
     /// a command to run once the window opens again from the tray
     pub after_open: Option<Cmd>,
+    /// Katlendar was opened again while something here was being edited,
+    /// so this window comes to the front instead of making way; with the
+    /// new copy's leave to come forward (Wayland's activation token)
+    pub come_forward: Option<Option<String>>,
     /// the window's size, so it opens again from the tray as it was
     pub window_size: Option<egui::Vec2>,
     /// The local IPC endpoint, owned by the GUI process while it is running.
@@ -735,6 +739,7 @@ impl App {
             quitting: false,
             fresh_window: true,
             after_open: None,
+            come_forward: None,
             window_size: None,
             ipc,
         };
@@ -1386,6 +1391,29 @@ impl App {
         }
     }
 
+    /// Whether something is being edited that quitting would lose: an
+    /// editor or the new block window, a name being typed, a feedback
+    /// report, a sign-in under way. Katlendar opened again makes way for
+    /// the new copy only when nothing is.
+    pub fn editing(&self) -> bool {
+        self.editor.is_some()
+            || self.task_editor.is_some()
+            || self.create.is_some()
+            || self.frame_editor.is_some()
+            || self.list_edit.is_some()
+            || self.new_list_draft.is_some()
+            || self.feedback.is_some()
+            || self.recording.is_some()
+            || self.due_plan.is_some()
+            || self.nextcloud_wait.is_some()
+            || self.pr_busy
+            || !self.new_task_text.trim().is_empty()
+            || self
+                .command_bar
+                .as_ref()
+                .is_some_and(|t| !t.trim().is_empty())
+    }
+
     /// Answers the CLI and MCP requests that are waiting. Called from
     /// `logic`, which also runs while the window is hidden; the listener
     /// thread wakes it, so nothing polls on a timer. The listener is taken
@@ -1395,8 +1423,14 @@ impl App {
             return;
         };
         let mut changed = false;
+        let mut handover = None;
         let result = loop {
             let handled = server.poll(|request| match request {
+                crate::ipc::Request::Handover { token } => {
+                    let granted = !self.editing();
+                    handover = Some((granted, token));
+                    crate::ipc::Response::Handover { granted }
+                }
                 crate::ipc::Request::Run { command, now } => {
                     let result = self.act_at(command, now);
                     self.tell(ctx, &result);
@@ -1421,6 +1455,18 @@ impl App {
         match result {
             Ok(_) => self.ipc = Some(server),
             Err(error) => eprintln!("Katlendar IPC server stopped: {error:?}"),
+        }
+        match handover {
+            // Katlendar was opened again: this copy saves and makes way
+            Some((true, _)) => {
+                self.save();
+                self.quit(ctx);
+            }
+            Some((false, token)) => {
+                self.come_forward = Some(token);
+                ctx.request_repaint();
+            }
+            None => {}
         }
         // the change and its toast are drawn as soon as the window is
         if changed {

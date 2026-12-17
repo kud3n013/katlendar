@@ -300,7 +300,10 @@ pub const CLOSES_TO_HIDE: bool = cfg!(not(any(windows, target_os = "macos")));
 
 impl crate::App {
     /// Each frame, first: takes in what the tray asked, and a close that
-    /// should hide the window rather than quit.
+    /// should hide the window rather than quit. Called from `logic`, which
+    /// also runs while the window is hidden: on Windows and macOS a hidden
+    /// window is not drawn, so a click on the icon or its Quit would
+    /// otherwise wait for a frame that never comes.
     pub fn tray_frame(&mut self, ctx: &egui::Context) {
         if self.shot.is_some() {
             return;
@@ -352,6 +355,13 @@ impl crate::App {
                 Msg::Ipc => {}
             }
         }
+        // Katlendar was opened again while something here is being edited
+        if self.come_forward.take().is_some() {
+            self.show_window(ctx);
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                egui::UserAttentionType::Informational,
+            ));
+        }
         if ctx.input(|i| i.viewport().close_requested())
             && !self.quitting
             && self.data.prefs.close_to_tray
@@ -396,5 +406,7 @@ impl crate::App {
     pub fn quit(&mut self, ctx: &egui::Context) {
         self.quitting = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        // a hidden window runs no pass of its own to see the close
+        ctx.request_repaint();
     }
 }

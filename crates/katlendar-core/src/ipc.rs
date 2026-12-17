@@ -82,6 +82,15 @@ pub enum Request {
         command: Command,
         now: NaiveDateTime,
     },
+    /// Katlendar was opened again while this copy runs: make way for the
+    /// new one (save and quit), unless something is being edited, in which
+    /// case the window comes to the front instead. `token` is the new
+    /// copy's leave to bring a window to the front (Wayland's activation
+    /// token), for when it is this one's window that comes.
+    Handover {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<String>,
+    },
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "response", rename_all = "snake_case")]
@@ -98,6 +107,10 @@ pub enum Response {
     },
     Preview {
         result: Result<Outcome, Refusal>,
+    },
+    /// whether the copy that runs quits for the new one
+    Handover {
+        granted: bool,
     },
     Error {
         message: String,
@@ -323,6 +336,12 @@ impl Drop for Server {
                 let _ = thread.join();
             }
         }
+        // an answer given just before the app quits (a handover) is still
+        // on its way to the client: let it go out before the process ends
+        let until = Instant::now() + Duration::from_millis(500);
+        while self.shared.clients.load(Ordering::SeqCst) > 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         #[cfg(unix)]
         if self.file.is_some() && file_id(&self.endpoint) == self.file {
             let _ = std::fs::remove_file(&self.endpoint);
@@ -531,6 +550,31 @@ fn read_line<S: Read>(stream: &mut S, deadline: Instant) -> Result<String, Error
 
 pub fn request(request: &Request) -> Result<Response, Error> {
     request_with_timeout(request, DEFAULT_TIMEOUT)
+}
+
+/// What the copy that runs said when a new one asked it to make way.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Handover {
+    /// it saves and quits; the new copy opens once it is gone
+    Granted,
+    /// something is being edited there: its window comes to the front
+    Refused,
+    /// the answer was lost, perhaps because it quit as it gave it
+    Unclear,
+    /// none listens, or one that does not know the request (an older
+    /// version): it stays
+    NoAnswer,
+}
+
+/// Asks the copy of the app that runs to make way for this one; see
+/// [`Request::Handover`].
+pub fn handover(token: Option<String>) -> Handover {
+    match request(&Request::Handover { token }) {
+        Ok(Response::Handover { granted: true }) => Handover::Granted,
+        Ok(Response::Handover { granted: false }) => Handover::Refused,
+        Err(Error::Io(_) | Error::Json(_)) => Handover::Unclear,
+        Ok(_) | Err(_) => Handover::NoAnswer,
+    }
 }
 pub fn request_with_timeout(request: &Request, timeout: Duration) -> Result<Response, Error> {
     let mut stream = ConnectOptions::new()
@@ -800,6 +844,42 @@ pub(crate) mod tests {
             request(&ask()),
             Err(Error::EndpointUnavailable(_))
         ));
+    }
+
+    /// Katlendar opened again asks the copy that runs to make way, and
+    /// hears its answer even when that copy quits right after giving it.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_copy_hears_whether_the_open_one_makes_way() {
+        let _rt = runtime("handover");
+        assert_eq!(handover(None), Handover::NoAnswer);
+        let mut server = Server::bind_with_timeout(Duration::from_secs(1)).unwrap();
+        for granted in [false, true] {
+            let client = std::thread::spawn(|| handover(Some("token".into())));
+            assert!(answer_one(&mut server, |request| {
+                assert!(
+                    matches!(request, Request::Handover { token: Some(ref t) } if t == "token")
+                );
+                Response::Handover { granted }
+            }));
+            let want = if granted {
+                Handover::Granted
+            } else {
+                Handover::Refused
+            };
+            assert_eq!(client.join().unwrap(), want);
+        }
+        // an older copy, which knows no handover, stays
+        let client = std::thread::spawn(|| handover(None));
+        assert!(answer_one(&mut server, |_| ok()));
+        assert_eq!(client.join().unwrap(), Handover::NoAnswer);
+        // one that quits as soon as it said yes still gets its answer out
+        let client = std::thread::spawn(|| handover(None));
+        assert!(answer_one(&mut server, |_| Response::Handover {
+            granted: true
+        }));
+        drop(server);
+        assert_eq!(client.join().unwrap(), Handover::Granted);
     }
 
     /// An MCP server started with a bare environment (no XDG_RUNTIME_DIR)
