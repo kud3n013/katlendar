@@ -21,6 +21,7 @@ Known pairs:
 - Default calendar ↔ Default task list
 - Event editor (`src/dialogs/event_form.rs`) ↔ task editor (`src/dialogs/task_form.rs`)
 - The Event tab ↔ the Task tab of the new block window (`dlg_create`, `src/dialogs/create.rs`)
+- An event's card of details ↔ a task's, opened by one click on a block or a task (`dlg_peek`, `src/dialogs/peek.rs`); both are one `Card`, and `dialogs::tests::the_event_and_task_cards_line_up` checks them
 
 A new feature that has an events half and a tasks half gets both, built alike, and a line here.
 
@@ -31,6 +32,10 @@ Build settings rows from the helpers in `src/settings/mod.rs`: `heading`, `row` 
 ## Text
 
 A text a person reads goes through `tr`, or `trf` when values are filled in. A text that counts something goes through `trn`, so 1 reads as one ("1 open task", not "1 open tasks").
+
+## Notes
+
+Notes are Markdown. `notes` in the core reads them (`blocks`, `inline`) and owns the checklist: a `- [ ]` line is a subtask, ticked through `Command::TickSubtask`. `src/markdown.rs` draws them; editors take their notes field from `editor_notes`, which shows them drawn until clicked, so the event and task editors stay alike.
 
 ## Guide
 

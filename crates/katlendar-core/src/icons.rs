@@ -56,6 +56,13 @@ pub const MAP_PIN: &str = "\u{e111}"; // map-pin
 pub const EXTERNAL_LINK: &str = "\u{e0b9}"; // external-link
 pub const BOOK_OPEN: &str = "\u{e05f}"; // book-open
 pub const LAYERS: &str = "\u{e529}"; // layers-3
+pub const COPY_PLUS: &str = "\u{e3fd}"; // copy-plus
+pub const CALENDAR_X: &str = "\u{e2bf}"; // calendar-x-2
+pub const LOCK: &str = "\u{e10b}"; // lock
+pub const NOTEBOOK_PEN: &str = "\u{e596}"; // notebook-pen
+pub const ALIGN_LEFT: &str = "\u{e185}"; // align-left
+pub const GAUGE: &str = "\u{e1bf}"; // gauge
+pub const LIST_CHECKS: &str = "\u{e1d0}"; // list-checks
 
 /// What a task list can show in place of its ring.
 pub const LIST_ICONS: [&str; 19] = [

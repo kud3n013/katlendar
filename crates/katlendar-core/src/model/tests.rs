@@ -1392,6 +1392,22 @@ fn old_settings_keep_tasks_out_of_buffers() {
     assert!(p.buffers_keep_out);
 }
 
+/// Scheduled tasks stay in their lists now, also for settings saved when
+/// they left by default; turning it off is kept under the new name.
+#[test]
+fn scheduled_tasks_stay_in_their_lists() {
+    let old: Prefs = serde_json::from_str("{\"show_scheduled_tasks\": false}").unwrap();
+    assert!(old.show_scheduled_tasks);
+    let saved = serde_json::to_value(&old).unwrap();
+    assert_eq!(saved["keep_scheduled_tasks"], true);
+    assert!(
+        saved.get("show_scheduled_tasks").is_none(),
+        "the old name goes"
+    );
+    let off: Prefs = serde_json::from_str("{\"keep_scheduled_tasks\": false}").unwrap();
+    assert!(!off.show_scheduled_tasks);
+}
+
 #[test]
 fn an_event_may_have_its_own_buffer() {
     let mut d = empty();

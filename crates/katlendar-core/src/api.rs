@@ -55,6 +55,15 @@ pub struct EventRequest {
     pub notes: String,
 }
 
+/// Whose notes a checklist item is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteOf {
+    Task(u64),
+    /// an event's own notes; a task's session stands for its task's
+    Event(u64),
+}
+
 /// A change to the data.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case")]
@@ -70,6 +79,13 @@ pub enum Command {
     /// Ticks or unticks a task; a repeating one leaves its next copy behind.
     ToggleTask {
         id: u64,
+    },
+    /// Ticks or unticks the `index`th checklist item (a `- [ ] …` line) of
+    /// the notes: a task's subtask, counted from 0.
+    TickSubtask {
+        of: NoteOf,
+        index: usize,
+        done: bool,
     },
     /// Deletes a task and its blocks on the calendar.
     DeleteTask {
@@ -201,6 +217,11 @@ pub enum Outcome {
     TaskToggled {
         done: bool,
         next: Option<u64>,
+    },
+    /// `done` of the note's `total` checklist items are ticked now.
+    SubtaskTicked {
+        done: usize,
+        total: usize,
     },
     TaskDeleted,
     /// `session`: the event was a task's block, so the task lost a session.
@@ -357,6 +378,7 @@ impl Outcome {
         Some(match self {
             Outcome::TaskAdded { .. }
             | Outcome::TaskToggled { .. }
+            | Outcome::SubtaskTicked { .. }
             | Outcome::TaskScheduled { .. }
             | Outcome::SideNotesSaved
             | Outcome::TaskSaved
@@ -456,6 +478,7 @@ impl Data {
             Command::CreateEvent { request } => self.create_event(request),
             Command::CreateTask { request } => self.create_task(request, now),
             Command::ToggleTask { id } => self.toggle_task(id),
+            Command::TickSubtask { of, index, done } => self.tick_subtask(of, index, done),
             Command::DeleteTask { id } => {
                 self.tasks.retain(|t| t.id != id);
                 self.events.retain(|e| e.task_id != Some(id));
@@ -681,12 +704,50 @@ impl Data {
             }
         }
         let next = next.map(|mut n| {
+            // the next time starts with its checklist unticked
+            n.notes = crate::notes::untick_all(&n.notes);
             n.id = self.new_id();
             let id = n.id;
             self.tasks.insert(0, n);
             id
         });
         Ok(Outcome::TaskToggled { done, next })
+    }
+
+    /// Ticks a checklist item of a task's or an event's notes. A task's
+    /// blocks take its notes with it.
+    fn tick_subtask(&mut self, of: NoteOf, index: usize, done: bool) -> Result<Outcome, Refusal> {
+        let task = match of {
+            NoteOf::Task(id) => Some(id),
+            NoteOf::Event(id) => {
+                let e = self.event(id).ok_or(Refusal::NotFound)?;
+                match e.task_id {
+                    Some(t) => Some(t),
+                    None => {
+                        self.refuse_locked(e)?;
+                        None
+                    }
+                }
+            }
+        };
+        let notes = match (task, of) {
+            (Some(t), _) => &mut self.task_mut(t).ok_or(Refusal::NotFound)?.notes,
+            (None, NoteOf::Event(id)) => &mut self.event_mut(id).ok_or(Refusal::NotFound)?.notes,
+            (None, NoteOf::Task(_)) => return Err(Refusal::NotFound),
+        };
+        let Some(ticked) = crate::notes::tick(notes, index, done) else {
+            return if crate::notes::subtasks(notes).len() > index {
+                Ok(Outcome::Unchanged)
+            } else {
+                Err(Refusal::NotFound)
+            };
+        };
+        *notes = ticked;
+        let (done, total) = crate::notes::progress(notes).unwrap_or_default();
+        if let Some(t) = task {
+            self.sync_blocks(t);
+        }
+        Ok(Outcome::SubtaskTicked { done, total })
     }
 
     /// Adds the calendar block for a task and applies the due-date rules.

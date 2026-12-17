@@ -521,3 +521,68 @@ fn tags_are_renamed_merged_and_removed_on_every_task() {
     );
     assert!(tag(&d, a).is_empty() && tag(&d, b).is_empty());
 }
+
+/// A task's subtasks are the `- [ ]` lines of its notes: ticking one
+/// changes that line, its blocks take the notes along, and the next time
+/// of a repeating task starts with its checklist unticked.
+#[test]
+fn subtasks_are_ticked_in_the_notes() {
+    let mut d = Data::sample(day());
+    let task = open_task(&d);
+    let t = d.task_mut(task).unwrap();
+    t.notes = "Steps:\n- [ ] Draft\n- [x] Sources\n```\n- [ ] code\n```".into();
+    t.due = Some(day());
+    t.repeat = Repeat::Daily;
+    let Ok(Outcome::TaskScheduled { event, .. }) = d.run(
+        Command::ScheduleTask {
+            task,
+            start: at(15, 0),
+        },
+        at(9, 0),
+    ) else {
+        panic!()
+    };
+    let tick = |of, index, done| Command::TickSubtask { of, index, done };
+    assert_eq!(
+        d.run(tick(NoteOf::Task(task), 0, true), at(9, 0)),
+        Ok(Outcome::SubtaskTicked { done: 2, total: 2 })
+    );
+    assert!(d.task(task).unwrap().notes.contains("- [x] Draft"));
+    assert_eq!(d.event(event).unwrap().notes, d.task(task).unwrap().notes);
+    // from the session, as its card does
+    assert_eq!(
+        d.run(tick(NoteOf::Event(event), 1, false), at(9, 0)),
+        Ok(Outcome::SubtaskTicked { done: 1, total: 2 })
+    );
+    assert!(d.task(task).unwrap().notes.contains("- [ ] Sources"));
+    // already so; no such item
+    assert_eq!(
+        d.run(tick(NoteOf::Task(task), 0, true), at(9, 0)),
+        Ok(Outcome::Unchanged)
+    );
+    assert_eq!(
+        d.run(tick(NoteOf::Task(task), 2, true), at(9, 0)),
+        Err(Refusal::NotFound)
+    );
+    // the next time of the repeat starts over
+    let Ok(Outcome::TaskToggled {
+        next: Some(next), ..
+    }) = d.run(Command::ToggleTask { id: task }, at(9, 0))
+    else {
+        panic!()
+    };
+    assert!(d.task(task).unwrap().notes.contains("- [x] Draft"));
+    assert_eq!(
+        katlendar_core::notes::progress(&d.task(next).unwrap().notes),
+        Some((0, 2))
+    );
+
+    // an event's own checklist
+    let ev = d.events.iter().find(|e| e.task_id.is_none()).unwrap().id;
+    d.event_mut(ev).unwrap().notes = "[ ] Bring slides".into();
+    assert_eq!(
+        d.run(tick(NoteOf::Event(ev), 0, true), at(9, 0)),
+        Ok(Outcome::SubtaskTicked { done: 1, total: 1 })
+    );
+    assert_eq!(d.event(ev).unwrap().notes, "[x] Bring slides");
+}

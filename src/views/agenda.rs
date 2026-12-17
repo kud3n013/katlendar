@@ -141,7 +141,7 @@ impl App {
                                     };
                                     let r = ui.selectable_label(sel, title);
                                     if r.clicked() {
-                                        self.selected = Some(e.id);
+                                        self.peek_event(e.id, r.rect);
                                     }
                                     if r.double_clicked() {
                                         self.edit_event_at(e.id, Some(r.rect));

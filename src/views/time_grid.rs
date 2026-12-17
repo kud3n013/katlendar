@@ -717,13 +717,15 @@ impl App {
         }
         if hresp.clicked() {
             if let Some(pos) = hresp.interact_pointer_pos() {
-                if let Some((tid, _)) = due_chips.iter().find(|(_, r)| r.contains(pos)) {
-                    self.edit_task(*tid);
-                } else if let Some((id, _)) = chips.iter().find(|(_, r)| r.contains(pos)) {
-                    self.selected = Some(*id);
+                if let Some((tid, r)) = due_chips.iter().find(|(_, r)| r.contains(pos)) {
+                    self.peek_task(*tid, *r);
+                } else if let Some((id, r)) = chips.iter().find(|(_, r)| r.contains(pos)) {
+                    self.peek_event(*id, *r);
                 } else if let Some((d, _)) = more.iter().find(|(_, r)| r.contains(pos)) {
                     self.anchor = *d;
                     self.view = View::Days(1);
+                } else if self.peek.take().is_some() {
+                    // a click beside an open card only closes it
                 } else if pos.x >= x0 && pos.y > hrect.top() + 44.0 {
                     let di = (((pos.x - x0) / col_w) as usize).min(n - 1);
                     self.open_new_event(midnight(days[di]), 1440, true);
@@ -732,7 +734,9 @@ impl App {
         }
         if hresp.double_clicked() {
             if let Some(pos) = hresp.interact_pointer_pos() {
-                if let Some((id, r)) = chips.iter().find(|(_, r)| r.contains(pos)) {
+                if let Some((tid, _)) = due_chips.iter().find(|(_, r)| r.contains(pos)) {
+                    self.edit_task(*tid);
+                } else if let Some((id, r)) = chips.iter().find(|(_, r)| r.contains(pos)) {
                     self.edit_event_at(*id, Some(*r));
                 }
             }
@@ -1474,6 +1478,27 @@ impl App {
                     self.edit_event_at(id, Some(r));
                 }
             }
+            // and the card of details of the Nth block, as a click opens it
+            // (KATLENDAR_SHOW_PEEK=N)
+            if let Some(n) = crate::testaid::get()
+                .show_peek
+                .as_deref()
+                .and_then(|s| s.parse::<usize>().ok())
+            {
+                let mut real: Vec<_> = items
+                    .iter()
+                    .filter(|it| !it.draft)
+                    .map(|it| (it.id, it.rect))
+                    .collect();
+                real.sort_by(|a, b| {
+                    a.1.left()
+                        .total_cmp(&b.1.left())
+                        .then(a.1.top().total_cmp(&b.1.top()))
+                });
+                if let Some((id, r)) = real.get(n.min(real.len().saturating_sub(1))).copied() {
+                    self.peek_event(id, r);
+                }
+            }
         }
         if resp.clicked() {
             if let Some(pos) = resp.interact_pointer_pos() {
@@ -1486,11 +1511,14 @@ impl App {
                         {
                             self.toggle_task(tid)
                         }
-                        _ => self.selected = Some(id),
+                        _ => self.peek_event(id, r),
                     }
                 } else if (self.editor.is_some() && !self.own_windows) || self.block_window_open() {
                     self.close_inline_editor();
                     self.close_block_window();
+                } else if self.peek.take().is_some() {
+                    // a click beside an open card only closes it
+                    self.selected = None;
                 } else if self.selected.is_some() {
                     self.selected = None;
                 } else if pos.x >= x0 {

@@ -60,6 +60,7 @@ pub fn apply(ctx: &egui::Context, family: &str) {
         .cloned()
         .unwrap_or_default();
     let mut text: Vec<String> = vec![];
+    let mut strong: Vec<String> = vec![];
 
     let chosen = if family.is_empty() {
         None
@@ -73,6 +74,12 @@ pub fn apply(ctx: &egui::Context, family: &str) {
         if let Some((regular, _)) = face(fam, FontWeight::NORMAL) {
             fonts.font_data.insert("text".into(), Arc::new(regular));
             text.push("text".into());
+        }
+        // bold words in notes need a bold face; one the family lacks is
+        // left out, and they fall back to the regular one
+        if let Some((bold, true)) = face(fam, FontWeight::BOLD) {
+            fonts.font_data.insert("strong".into(), Arc::new(bold));
+            strong.push("strong".into());
         }
     }
     // colour emoji come before the built-in fonts, which have none
@@ -102,6 +109,10 @@ pub fn apply(ctx: &egui::Context, family: &str) {
     fonts
         .families
         .insert(FontFamily::Name("bold".into()), text.clone());
+    strong.extend(text.iter().cloned());
+    fonts
+        .families
+        .insert(FontFamily::Name("strong".into()), strong);
     fonts.families.insert(FontFamily::Proportional, text);
     for fam in fonts.families.values_mut() {
         fam.push("lucide".to_string());

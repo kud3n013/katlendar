@@ -1,6 +1,6 @@
 //! The task panel (left or right) and the bar above the calendar.
 
-use crate::api::{Command, Outcome};
+use crate::api::{Command, NoteOf, Outcome};
 use crate::icons;
 use crate::ids;
 use crate::model::*;
@@ -33,6 +33,46 @@ const ROW_PAD: f32 = 2.0;
 /// How far a row's hover wash (and a list's drop card) reaches past the
 /// row on each side.
 const ROW_WASH: f32 = 4.0;
+
+/// A task's subtasks unfolded under its row, from where its name starts:
+/// a box to tick and the item's words each. Gives back one ticked, with
+/// whether it is to be done.
+fn subtask_rows(
+    ui: &mut egui::Ui,
+    pal: &theme::Palette,
+    subs: &[crate::notes::Subtask],
+) -> Option<(usize, bool)> {
+    use crate::markdown::{self, Look};
+    let mut ticked = None;
+    ui.horizontal_top(|ui| {
+        ui.add_space(TASK_CHECK + ui.spacing().item_spacing.x);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.style_mut().interaction.selectable_labels = false;
+            let size = theme::size::LABEL;
+            let line = ui.fonts_mut(|f| f.row_height(&FontId::proportional(size))) + 4.0;
+            for (i, s) in subs.iter().enumerate() {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    if markdown::sub_check(ui, pal, s.done, line, true).clicked() {
+                        ticked = Some((i, !s.done));
+                    }
+                    let (ink, look) = if s.done {
+                        (pal.muted, Look::Struck)
+                    } else {
+                        (pal.text, Look::Plain)
+                    };
+                    // the words sit on the box's line
+                    ui.vertical(|ui| {
+                        ui.add_space(2.0);
+                        markdown::spans(ui, pal, &crate::notes::inline(&s.text), size, ink, look);
+                    });
+                });
+            }
+        });
+    });
+    ticked
+}
 
 /// The round tick box in front of a task, painted by hand because egui's
 /// checkboxes are rounded squares. Open, it is a `control_edge` ring (3:1
@@ -1275,6 +1315,8 @@ impl App {
         let (muted, text, border) = (self.pal.muted, self.pal.text, self.pal.border);
         let scheduled = self.data.task_is_scheduled(id);
         ui.push_id((salt, id), |ui| {
+            // one click opens the card of its details beside the row, two its editor
+            let (mut peeked, mut opened) = (false, false);
             // the hover goes under the row, painted once its size is known
             let under = ui.painter().add(egui::Shape::Noop);
             let inner = egui::Frame::new()
@@ -1334,8 +1376,10 @@ impl App {
                                     if r.drag_started() {
                                         self.drag_task = Some(id);
                                     }
-                                    if r.clicked() {
-                                        self.edit_task(id);
+                                    if r.double_clicked() {
+                                        opened = true;
+                                    } else if r.clicked() {
+                                        peeked = true;
                                     }
                                     context_menu(&r, |ui| {
                                         let mut m = Menu::start(ui);
@@ -1382,8 +1426,13 @@ impl App {
                             .inner
                         })
                         .inner;
-                    // small labels under the title
+                    // small labels under the title; the subtasks' one unfolds them
                     let mut chips: Vec<(String, Color32)> = vec![];
+                    let subs = crate::notes::subtasks(&t.notes);
+                    let unfold = ids::subtasks(id);
+                    let unfolded = !subs.is_empty()
+                        && (ui.data(|d| d.get_temp::<bool>(unfold)).unwrap_or(false)
+                            || crate::testaid::get().subtasks.as_deref() == Some(t.title.as_str()));
                     if scheduled {
                         chips.push(("scheduled".into(), muted));
                     }
@@ -1417,6 +1466,18 @@ impl App {
                     for g in &t.tags {
                         chips.push((format!("#{g}"), muted));
                     }
+                    // the subtasks' chip leads, as it is the one to click
+                    let sub_chip = !subs.is_empty();
+                    if sub_chip {
+                        let done = subs.iter().filter(|s| s.done).count();
+                        chips.insert(
+                            0,
+                            (
+                                format!("{} {done}/{}", icons::LIST_CHECKS, subs.len()),
+                                muted,
+                            ),
+                        );
+                    }
                     if !chips.is_empty() {
                         // each pill is measured first, so one that does not fit
                         // starts the next line, under the title
@@ -1427,23 +1488,66 @@ impl App {
                             ui.horizontal_wrapped(|ui| {
                                 ui.spacing_mut().item_spacing = vec2(5.0, 3.0);
                                 let font = FontId::proportional(theme::size::SMALL);
-                                for (label, c) in chips {
+                                for (i, (label, c)) in chips.into_iter().enumerate() {
                                     let g = ui.painter().layout_no_wrap(label, font.clone(), c);
                                     let size = g.size() + vec2(10.0, 2.0);
-                                    let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+                                    let toggle = sub_chip && i == 0;
+                                    let sense = if toggle {
+                                        Sense::click()
+                                    } else {
+                                        Sense::hover()
+                                    };
+                                    let (r, resp) = ui.allocate_exact_size(size, sense);
+                                    let edge = if toggle && (resp.hovered() || unfolded) {
+                                        mix(border, text, 0.4)
+                                    } else {
+                                        border
+                                    };
                                     ui.painter().rect_stroke(
                                         r,
                                         theme::radius::CHIP,
-                                        Stroke::new(theme::stroke::HAIR, border),
+                                        Stroke::new(theme::stroke::HAIR, edge),
                                         egui::StrokeKind::Inside,
                                     );
                                     ui.painter().galley(r.center() - g.size() / 2.0, g, c);
+                                    if toggle {
+                                        let tip = if unfolded {
+                                            tr("Hide subtasks")
+                                        } else {
+                                            tr("Show subtasks")
+                                        };
+                                        let resp = resp
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .on_hover_text(tip);
+                                        if resp.clicked() {
+                                            ui.data_mut(|d| d.insert_temp(unfold, !unfolded));
+                                        }
+                                    }
                                 }
                             });
                         });
                     }
+                    if unfolded {
+                        if let Some((index, done)) = subtask_rows(ui, &self.pal, &subs) {
+                            let _ = self.act(Command::TickSubtask {
+                                of: NoteOf::Task(id),
+                                index,
+                                done,
+                            });
+                        }
+                    }
                     btns
                 });
+            // test aid: the first task's card open (KATLENDAR_SHOW_PEEK=task)
+            let aid = self.shot.is_some()
+                && self.frames == 30
+                && self.peek.is_none()
+                && crate::testaid::get().show_peek.as_deref() == Some("task");
+            if opened {
+                self.edit_task(id);
+            } else if peeked || aid {
+                self.peek_task(id, inner.response.rect);
+            }
             let hovered = ui.rect_contains_pointer(inner.response.rect);
             let glow = ctx.animate_bool_with_time(
                 ids::task_row((salt, id)),

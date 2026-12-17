@@ -6,7 +6,7 @@
 // the core: data, rules, planner and sync, with no egui; re-exported so
 // `crate::model::Task` and the like read the same as before the split
 pub use katlendar_core::{
-    api, edits, icons, ics, model, platform, secrets, store, strings, sync, tz, worker,
+    api, edits, icons, ics, model, notes, platform, secrets, store, strings, sync, tz, worker,
 };
 pub use katlendar_core::{ipc, later, tr, trf, trn};
 mod ids;
@@ -38,6 +38,7 @@ mod app;
 mod commands;
 mod controls;
 mod frame;
+mod markdown;
 mod syncing;
 pub use app::*;
 pub use commands::*;

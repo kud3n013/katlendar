@@ -184,6 +184,12 @@ pub fn bold(size: f32) -> FontId {
     FontId::new(size, egui::FontFamily::Name("bold".into()))
 }
 
+/// Text that is really bold, as `**this**` in notes: the family's bold
+/// face, where [`bold`] keeps the weight of the rest.
+pub fn strong(size: f32) -> FontId {
+    FontId::new(size, egui::FontFamily::Name("strong".into()))
+}
+
 // ---- space ----
 
 /// Gaps between things. The ramp is 2, 4, 6, 8, 12, 16, 24 and 32.

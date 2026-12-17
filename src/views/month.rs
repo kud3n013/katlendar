@@ -191,15 +191,18 @@ impl App {
         };
         if resp.clicked() {
             if let Some(pos) = resp.interact_pointer_pos() {
-                match hit_at(pos) {
-                    Some(Hit::Ev(id)) => self.selected = Some(id),
-                    Some(Hit::Day(d)) => {
+                match hit_rect(pos) {
+                    Some((r, Hit::Ev(id))) => self.peek_event(id, r),
+                    Some((_, Hit::Day(d))) => {
                         self.anchor = d;
                         self.view = View::Days(1);
                     }
                     None => {
                         if self.editor.is_some() && !self.own_windows {
                             self.editor = None;
+                        } else if self.peek.take().is_some() {
+                            // a click beside an open card only closes it
+                            self.selected = None;
                         } else if self.selected.is_some() {
                             self.selected = None;
                         } else if let Some(d) = cell_at(pos) {

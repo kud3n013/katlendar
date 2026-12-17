@@ -146,9 +146,14 @@ impl App {
                 switch(ui, &mut p.show_completed_tasks, accent);
             },
         );
-        row(ui, tr("Show scheduled tasks in the list"), "", |ui| {
-            switch(ui, &mut p.show_scheduled_tasks, accent);
-        });
+        row(
+            ui,
+            tr("Show scheduled tasks in the list"),
+            tr("A task put on the calendar stays in its list, marked scheduled. Off, it leaves the list until its sessions are gone."),
+            |ui| {
+                switch(ui, &mut p.show_scheduled_tasks, accent);
+            },
+        );
         row(ui, tr("Due dates on the calendar"), "", |ui| {
             switch(ui, &mut p.due_on_calendar, accent);
         });
