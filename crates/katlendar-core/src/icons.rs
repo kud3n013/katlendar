@@ -56,6 +56,14 @@ pub const MAP_PIN: &str = "\u{e111}"; // map-pin
 pub const EXTERNAL_LINK: &str = "\u{e0b9}"; // external-link
 pub const BOOK_OPEN: &str = "\u{e05f}"; // book-open
 pub const LAYERS: &str = "\u{e529}"; // layers-3
+pub const LIST_PLUS: &str = "\u{e23f}"; // list-plus
+pub const FILTER_X: &str = "\u{e3b5}"; // filter-x
+pub const PANEL_LEFT: &str = "\u{e12a}"; // panel-left
+pub const PANEL_RIGHT: &str = "\u{e431}"; // panel-right
+pub const PANEL_LEFT_CLOSE: &str = "\u{e21c}"; // panel-left-close
+pub const PANEL_LEFT_OPEN: &str = "\u{e21d}"; // panel-left-open
+pub const PANEL_RIGHT_CLOSE: &str = "\u{e432}"; // panel-right-close
+pub const PANEL_RIGHT_OPEN: &str = "\u{e434}"; // panel-right-open
 
 /// What a task list can show in place of its ring.
 pub const LIST_ICONS: [&str; 19] = [

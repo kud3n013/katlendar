@@ -16,6 +16,8 @@ use eframe::egui::{
 
 mod lists;
 mod rail;
+#[cfg(test)]
+mod tests;
 mod toolbar;
 
 /// A flat button that only shows its label.
@@ -172,6 +174,23 @@ fn row_btn(
         FontId::proportional(size),
         c,
     );
+}
+
+/// The empty space of `ui`, which takes a right click for the panel's
+/// menu. Made before anything else in `ui`, so every row and button drawn
+/// after it is on top and keeps its own clicks. It takes no focus, as
+/// there is nothing to see.
+fn panel_space(ui: &egui::Ui, key: &str) -> egui::Response {
+    ui.interact(ui.max_rect(), ids::panel_space(key), Sense::CLICK)
+}
+
+/// [`panel_space`] behind the content of a scroll area. On a touch screen
+/// the area drags to scroll, and its drag sits on top of the space made
+/// outside it, which would then get no click. This one is the part on
+/// screen: the content's `max_rect` starts at its top and is only as tall
+/// as the view, so it leaves the screen as the list scrolls.
+fn scroll_space(ui: &egui::Ui, key: &str) -> egui::Response {
+    ui.interact(ui.clip_rect(), ids::panel_space(key), Sense::CLICK)
 }
 
 /// How wide the folded task panel is, and its list buttons.
@@ -341,6 +360,8 @@ impl App {
         c: (Color32, Color32, Color32),
     ) {
         let side = self.pal.side;
+        // the moving copy of the morph takes no clicks
+        let space = (!self.morph.moving).then(|| panel_space(ui, "panel"));
         egui::Panel::bottom(ids::panel_bottom())
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(side).inner_margin(Margin {
@@ -358,6 +379,9 @@ impl App {
                 bottom: 0,
             }))
             .show(ui, |ui| self.panel_main(ui, ctx, right, today, c));
+        if let Some(s) = space {
+            context_menu(&s, |ui| self.panel_menu(ui, false));
+        }
     }
 
     /// Keeps where the icons seen this frame sit, from the outer edge and
@@ -648,6 +672,158 @@ impl App {
         }
     }
 
+    /// Folds every list the panel shows (`shut`), or opens them all.
+    pub(crate) fn fold_all(&mut self, today: NaiveDate, shut: bool) {
+        let keys = self.section_keys(today);
+        if shut {
+            self.collapsed.extend(keys);
+        } else {
+            for k in &keys {
+                self.collapsed.remove(k);
+            }
+        }
+        self.save();
+    }
+
+    /// The task panel's right-click menu, on its empty space, its title and
+    /// the headings that have no menu of their own; `rail` when the panel
+    /// is folded to its strip, where there are no lists to fold.
+    pub(crate) fn panel_menu(&mut self, ui: &mut egui::Ui, rail: bool) {
+        let ctx = ui.ctx().clone();
+        let today = Local::now().date_naive();
+        let mut m = Menu::start(ui);
+        if m.item_keys(
+            ui,
+            icons::PLUS,
+            tr("New task"),
+            &self.menu_keys(Cmd::NewTask),
+            false,
+        )
+        .clicked()
+        {
+            self.run(&ctx, Cmd::NewTask);
+            ui.close();
+        }
+        if m.item(ui, icons::LIST_PLUS, tr("New task list"), false)
+            .clicked()
+        {
+            // opens from the + button, where it always does
+            self.click_new_list = true;
+            ui.close();
+        }
+        let open = self.data.tasks.iter().any(|t| !t.done && !t.archived);
+        if m.row(
+            ui,
+            open,
+            icons::SHUFFLE,
+            tr("Plan my tasks"),
+            &self.menu_keys(Cmd::Plan),
+            false,
+        )
+        .on_disabled_hover_text(tr("No open tasks"))
+        .clicked()
+        {
+            self.run(&ctx, Cmd::Plan);
+            ui.close();
+        }
+        m.line(ui);
+        if !rail {
+            let keys = self.section_keys(today);
+            let any_open = keys.iter().any(|k| !self.collapsed.contains(k));
+            let any_shut = keys.iter().any(|k| self.collapsed.contains(k));
+            if m.item_if(
+                ui,
+                any_shut,
+                icons::CHEVRONS_UP_DOWN,
+                tr("Expand all lists"),
+                false,
+            )
+            .clicked()
+            {
+                self.fold_all(today, false);
+                ui.close();
+            }
+            if m.item_if(
+                ui,
+                any_open,
+                icons::CHEVRONS_DOWN_UP,
+                tr("Collapse all lists"),
+                false,
+            )
+            .clicked()
+            {
+                self.fold_all(today, true);
+                ui.close();
+            }
+        }
+        m.sub(ui, icons::SLIDERS, tr("List options"), |ui| {
+            self.list_options(ui)
+        });
+        if !rail {
+            if let Some(tag) = self.filter_tag.clone() {
+                if m.item(
+                    ui,
+                    icons::FILTER_X,
+                    &trf("Stop filtering by #{}", &[&tag]),
+                    false,
+                )
+                .clicked()
+                {
+                    self.filter_tag = None;
+                    ui.close();
+                }
+            }
+        }
+        let done = self.done_ids().len();
+        if m.item_if(
+            ui,
+            done > 0,
+            icons::ARCHIVE,
+            tr("Archive completed tasks"),
+            false,
+        )
+        .on_disabled_hover_text(tr("No completed tasks"))
+        .clicked()
+        {
+            let n = self.archive_done();
+            self.say(
+                &ctx,
+                trn(n, "Archived 1 task", "Archived {} tasks", &[&n]),
+                true,
+            );
+            ui.close();
+        }
+        m.line(ui);
+        let right = self.data.prefs.sidebar_side == PanelSide::Right;
+        let (icon, label) = if right {
+            (icons::PANEL_LEFT, tr("Move the panel to the left"))
+        } else {
+            (icons::PANEL_RIGHT, tr("Move the panel to the right"))
+        };
+        if m.item(ui, icon, label, false).clicked() {
+            self.data.prefs.sidebar_side = if right {
+                PanelSide::Left
+            } else {
+                PanelSide::Right
+            };
+            self.save();
+            ui.close();
+        }
+        let (icon, label) = match (rail, right) {
+            (false, false) => (icons::PANEL_LEFT_CLOSE, tr("Hide the task panel")),
+            (false, true) => (icons::PANEL_RIGHT_CLOSE, tr("Hide the task panel")),
+            (true, false) => (icons::PANEL_LEFT_OPEN, tr("Show the task panel")),
+            (true, true) => (icons::PANEL_RIGHT_OPEN, tr("Show the task panel")),
+        };
+        if m.item_keys(ui, icon, label, &self.menu_keys(Cmd::ToggleTasks), false)
+            .clicked()
+        {
+            self.run(&ctx, Cmd::ToggleTasks);
+            ui.close();
+        }
+        m.end(ui);
+    }
+
     /// Everything above the bottom row: the title with the panel's toggle
     /// and list options, the tag filter and the task lists.
     fn panel_main(
@@ -689,7 +865,11 @@ impl App {
                 toggle(&mut b, self);
                 ui.add_space(theme::space::SNUG);
             }
-            ui.label(RichText::new(tr("Tasks")).font(theme::bold(theme::size::TITLE)));
+            // not selectable, so a right click on it opens the panel's menu
+            ui.add(
+                egui::Label::new(RichText::new(tr("Tasks")).font(theme::bold(theme::size::TITLE)))
+                    .selectable(false),
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if right {
                     toggle(ui, self);
@@ -713,14 +893,7 @@ impl App {
                     (icons::CHEVRONS_DOWN_UP, tr("Collapse all lists"))
                 };
                 if icon_btn(ui, glyph, 16.0, tip, c).clicked() {
-                    if all_shut {
-                        for k in &keys {
-                            self.collapsed.remove(k);
-                        }
-                    } else {
-                        self.collapsed.extend(keys);
-                    }
-                    self.save();
+                    self.fold_all(today, !all_shut);
                 }
             });
         });
@@ -795,6 +968,7 @@ impl App {
             area = area.vertical_scroll_offset(self.morph.scroll);
         }
         let out = area.show(ui, |ui| {
+            let space = (!self.morph.moving).then(|| scroll_space(ui, "lists"));
             // every section is drawn alike: a header row (icon, name,
             // count, then its actions) and its tasks, flat on the
             // panel. A thin line parts the pinned groups, the lists
@@ -853,6 +1027,9 @@ impl App {
             }
             ui.add_space(theme::space::INSET);
             ui.add_space(theme::space::SECTION);
+            if let Some(s) = space {
+                context_menu(&s, |ui| self.panel_menu(ui, false));
+            }
         });
         if !self.morph.moving {
             self.morph.scroll = out.state.clamped_offset().y;
@@ -1054,6 +1231,9 @@ impl App {
             );
             menu.show(|ui| self.list_menu(ui, lid, at));
             context_menu(&resp, |ui| self.list_menu(ui, lid, at));
+        } else if !key.starts_with("fly") {
+            // a pinned group or Completed has no menu of its own
+            context_menu(&resp, |ui| self.panel_menu(ui, false));
         }
         let a =
             ctx.animate_bool_with_time(ids::section_open(key), !collapsed, motion::NORMAL.secs());
