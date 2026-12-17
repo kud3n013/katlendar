@@ -206,6 +206,10 @@ Pages are built from the helpers in `src/settings/mod.rs` only.
   the main window where the system can't open one; a window of its own keeps the system's edges.
 - Tabs (Task / Event / Frame) are a segmented control: one `fill` track, with the selected tab
   raised on `bg`, not an accent pill.
+- A card of details (one click on a block or a task) sits beside what was clicked, with no title
+  bar: icon buttons at the top right (Edit, Duplicate, Delete, a short line, then Close), the
+  title in `TITLE` beside a 6 px bar of the item's colour with its time under it, then one row per
+  fact: a `muted` icon in a 28 px column and `BODY` text. Events and tasks share one `Card`.
 
 ### Menus
 

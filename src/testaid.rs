@@ -76,8 +76,16 @@ pub struct Aids {
     pub show_frame: bool,
     /// `KATLENDAR_SHOW_EDIT=<n>`: the editor of the nth block is open *(picture)*
     pub show_edit: Option<usize>,
+    /// `KATLENDAR_SHOW_PEEK=<n>|task`: the card of details of the nth block,
+    /// or of the first task in the panel, is open, as one click opens it *(picture)*
+    pub show_peek: Option<String>,
     /// `KATLENDAR_SHOW_NEWTASK=<list>`: a new task opened as that list's + does
     pub show_newtask: Option<String>,
+    /// `KATLENDAR_SHOW_TASK=<title>`: the editor of the task of that name is open
+    pub show_task: Option<String>,
+    /// `KATLENDAR_SUBTASKS=<title>`: the task of that name has its subtasks
+    /// unfolded in the panel
+    pub subtasks: Option<String>,
     /// `KATLENDAR_QUICK=<text>`: the new task bar (Ctrl+T) open with that typed in
     pub quick: Option<String>,
     /// `KATLENDAR_LIST_EDIT=<list>`: that list has an icon and its editor is open
@@ -160,7 +168,10 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
             .unwrap_or(10),
         show_frame: on("SHOW_FRAME"),
         show_edit: set("SHOW_EDIT").and_then(|v| v.parse().ok()),
+        show_peek: set("SHOW_PEEK"),
         show_newtask: set("SHOW_NEWTASK"),
+        show_task: set("SHOW_TASK"),
+        subtasks: set("SUBTASKS"),
         quick: set("QUICK"),
         list_edit: set("LIST_EDIT"),
         new_list: on("NEW_LIST"),

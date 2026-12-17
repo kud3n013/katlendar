@@ -11,6 +11,7 @@ pub mod icons;
 pub mod ics;
 pub mod ipc;
 pub mod model;
+pub mod notes;
 pub mod platform;
 pub mod secrets;
 pub mod store;

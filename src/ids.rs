@@ -72,6 +72,8 @@ fixed! {
     flyer = "flyer";
     list_edit = "list_edit";
     new_list = "new_list";
+    /// the card of details beside a clicked block or task
+    peek = "peek";
     /// the layer the dragged block's ghost is painted on
     ghost = "ghost";
 
@@ -122,6 +124,8 @@ keyed! {
     rail_icon = "railicon";
     /// a task row of the panel
     task_row = "row";
+    /// whether a task's subtasks are unfolded under its row, by its id
+    subtasks = "subtasks";
     /// the small name field under a "+" beside a dropdown
     add_text = "add_text";
     /// the month a date picker shows

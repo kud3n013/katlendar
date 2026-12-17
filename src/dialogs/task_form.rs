@@ -70,6 +70,7 @@ impl App {
         let save = editor_title(ui, &mut ed.task.title, tr("New task"), &mut to_title);
         self.task_fields(ui, ed);
         let save = save | editor_notes(ui, &mut ed.task.notes, tr("Notes"), &mut to_notes);
+        subtask_row(ui, &mut ed.task.notes, tr("Notes"), self.pal.muted);
         ed.focus = to_title || to_notes;
         save
     }

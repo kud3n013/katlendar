@@ -144,7 +144,7 @@ impl Data {
             });
             id
         };
-        task(
+        let invoice = task(
             &mut d,
             "Send the invoice",
             Some(-1),
@@ -153,6 +153,14 @@ impl Data {
             1,
             "admin",
         );
+        // notes are Markdown, and their checklist is the task's subtasks
+        if let Some(t) = d.task_mut(invoice) {
+            t.notes = "Bill the **new rate** from the contract.\n\n\
+                - [x] Count the hours\n\
+                - [ ] Fill in the template\n\
+                - [ ] Send it to `billing@example.com`"
+                .into();
+        }
         task(
             &mut d,
             "Write the monthly report",
@@ -182,7 +190,19 @@ impl Data {
             "deep-work",
         );
         task(&mut d, "Read chapter 4", Some(5), 5, Some(75), 3, "");
-        task(&mut d, "Tidy up the notes", None, 0, None, 0, "");
+        let tidy = task(&mut d, "Tidy up the notes", None, 0, None, 0, "");
+        if let Some(t) = d.task_mut(tidy) {
+            t.notes = "## Where\n\
+                - The desk drawer\n\
+                - The *blue* folder\n\n\
+                > Keep only what is still needed.\n\n\
+                1. Sort\n\
+                2. Scan, see [the guide](https://example.com/scan)\n\n\
+                ```\n\
+                scan --all\n\
+                ```"
+            .into();
+        }
         task(&mut d, "Renew library card", None, 9, Some(15), 2, "admin");
         let quick = FrameFilter {
             max_min: Some(30),

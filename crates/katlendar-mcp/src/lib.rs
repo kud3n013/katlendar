@@ -1,7 +1,7 @@
 use chrono::{Local, NaiveDate, NaiveDateTime};
 use katlendar_core::{
     agent::{Client as AgentClient, Error as AgentError},
-    api::{Command, EventRequest, Outcome, Query, Refusal, TaskRequest},
+    api::{Command, EventRequest, NoteOf, Outcome, Query, Refusal, TaskRequest},
     ipc::{self, Request as IpcRequest, Response as IpcResponse},
     store::{OpenError, Store},
 };
@@ -46,6 +46,15 @@ pub struct DueArgs {
     pub due: Option<String>,
 }
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+pub struct SubtaskArgs {
+    /// The task id.
+    pub task: u64,
+    /// Which subtask, counted from 0: the task's subtasks are the checklist lines (`- [ ] ...`) of its notes, in order, outside code blocks.
+    pub index: usize,
+    /// True to tick it, false to untick it.
+    pub done: bool,
+}
+#[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct NameArgs {
     /// Name to add.
     pub name: String,
@@ -70,7 +79,7 @@ pub struct FreeTimeArgs {
 pub struct CreateTaskArgs {
     /// Task title.
     pub title: String,
-    /// Optional notes.
+    /// Optional notes, in Markdown. Each checklist line (`- [ ] ...`) is a subtask.
     pub notes: Option<String>,
     /// ISO due date.
     pub due: Option<String>,
@@ -445,6 +454,24 @@ impl KatlendarMcp {
         )
     }
     #[tool(
+        name = "tick_subtask",
+        description = "Tick or untick one subtask of a task. Subtasks are the Markdown checklist lines (`- [ ] ...`, `- [x] ...`) of the task's notes; add or reword them by writing the notes. Mutating; returns how many of the task's subtasks are done, or a not_found refusal for an index past the last."
+    )]
+    pub async fn tick_subtask(
+        &self,
+        Parameters(args): Parameters<SubtaskArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::mutation(
+            Command::TickSubtask {
+                of: NoteOf::Task(args.task),
+                index: args.index,
+                done: args.done,
+            },
+            Local::now().naive_local(),
+            false,
+        )
+    }
+    #[tool(
         name = "create_task",
         description = "Create a task through the GUI-first agent client, falling back to the direct store only when no GUI endpoint exists. This mutates data and returns structured outcome/refusal fields plus created event_id/task_id. earliest prevents planning before a date; priority uses 0 for none, 1-3 high, 4-5 medium, and 6-9 low; tags attach searchable labels. The current core API creates a first scheduled block; omit start to use now."
     )]
@@ -614,6 +641,7 @@ mod tests {
             "follow_up",
             "split_session",
             "delete_event",
+            "tick_subtask",
             "create_task",
             "create_event",
         ] {

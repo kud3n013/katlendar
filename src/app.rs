@@ -42,6 +42,25 @@ pub enum ScopeFor {
     Delete,
 }
 
+/// What a card of details shows: an event (a task session too) or a task.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PeekOf {
+    Event(u64),
+    Task(u64),
+}
+
+/// The small card of details one click on a block or a task opens beside
+/// it; a double click opens the editor instead.
+pub struct Peek {
+    pub of: PeekOf,
+    /// the block or row it came from, in screen points; the card sits beside it
+    pub anchor: egui::Rect,
+    /// the view and day it was opened on: turning the page closes it
+    pub shown: (View, NaiveDate),
+    /// opened in this frame: the click that opened it is not a click elsewhere
+    pub fresh: bool,
+}
+
 /// What a block drawn on the calendar becomes.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum CreateKind {
@@ -329,6 +348,8 @@ pub struct App {
     pub own_windows: bool,
     pub create: Option<CreateEdit>,
     pub frame_editor: Option<FrameEdit>,
+    /// the card of details of a clicked block or task
+    pub peek: Option<Peek>,
     pub drag: Option<Drag>,
     pub drag_task: Option<u64>,
     /// the deadline lifted off the calendar's all-day rows, when that is
@@ -609,6 +630,7 @@ impl App {
             own_windows: true,
             create: None,
             frame_editor: None,
+            peek: None,
             drag: None,
             drag_task: None,
             drag_due: None,
@@ -729,6 +751,17 @@ impl App {
         if let Some(t) = &aid.quick {
             app.open_new_task(0);
             app.new_task_text = t.clone();
+        }
+        if let Some(title) = &aid.show_task {
+            if let Some(id) = app
+                .data
+                .tasks
+                .iter()
+                .find(|t| &t.title == title)
+                .map(|t| t.id)
+            {
+                app.edit_task(id);
+            }
         }
         if aid.grey {
             // scheduled tasks are done and every frame skips the day after today
@@ -1013,6 +1046,7 @@ impl App {
         ));
         self.close_inline_editor();
         self.selected = None;
+        self.peek = None;
     }
 
     /// Opens the frame editor on a new frame for `start_min..end_min` of a
@@ -1150,6 +1184,7 @@ impl App {
             scope_ask: None,
         });
         self.selected = None;
+        self.peek = None;
     }
 
     /// Opens the editor on a new task with a block at `start`; the task is
@@ -1183,6 +1218,7 @@ impl App {
         self.create = None;
         self.close_inline_editor();
         self.selected = None;
+        self.peek = None;
     }
 
     pub fn edit_event(&mut self, id: u64) {
@@ -1206,8 +1242,61 @@ impl App {
                 scope_ask: None,
             });
             self.create = None;
+            self.peek = None;
             self.selected = Some(id);
         }
+    }
+
+    /// Opens the card of an event's details beside its block, and selects it.
+    pub fn peek_event(&mut self, id: u64, anchor: egui::Rect) {
+        self.selected = Some(id);
+        self.open_peek(PeekOf::Event(id), anchor);
+    }
+
+    /// Opens the card of a task's details beside its row or deadline.
+    pub fn peek_task(&mut self, id: u64, anchor: egui::Rect) {
+        self.open_peek(PeekOf::Task(id), anchor);
+    }
+
+    fn open_peek(&mut self, of: PeekOf, anchor: egui::Rect) {
+        // a block window being filled in keeps the place beside its block
+        if self.block_window_open() {
+            self.close_block_window();
+        }
+        self.peek = Some(Peek {
+            of,
+            anchor,
+            shown: (self.view, self.anchor),
+            fresh: true,
+        });
+    }
+
+    /// Opens the editor on a new event that copies `id`: its own calendar
+    /// if it came from one that can't be written, and no repeat.
+    pub fn duplicate_event(&mut self, id: u64, anchor_rect: Option<egui::Rect>) {
+        let Some(src) = self.data.event(id).filter(|e| e.task_id.is_none()) else {
+            return;
+        };
+        let mut ev = src.clone();
+        ev.id = self.data.new_id();
+        // a copy of a synced or subscribed event is a new event of one's own
+        ev.detach();
+        ev.skipped = false;
+        ev.series = None;
+        ev.calendar = self.data.writable_or_own(ev.calendar);
+        self.editor = Some(EventEdit {
+            ev,
+            is_new: true,
+            focus: true,
+            anchor_rect,
+            base: None,
+            task: None,
+            repeat: Repeat::None,
+            ends: Ends::Never,
+            scope_ask: None,
+        });
+        self.create = None;
+        self.peek = None;
     }
 
     /// An event as its editor shows it: a block carries its task's name,
@@ -1231,6 +1320,7 @@ impl App {
     pub fn edit_task(&mut self, id: u64) {
         if let Some(t) = self.data.task(id) {
             self.task_editor = Some(TaskEdit::of(t));
+            self.peek = None;
         }
     }
 

@@ -128,7 +128,14 @@ pub struct Prefs {
     pub inbox_name: String,
     pub inbox_color: Option<[u8; 3]>,
     pub inbox_icon: String,
+    /// a task stays in its list once it is on the calendar. Kept under a
+    /// new name: the old one was off by default, and staying became the
+    /// default for everyone.
+    #[serde(rename = "keep_scheduled_tasks")]
     pub show_scheduled_tasks: bool,
+    /// the old switch, read so it is not kept among the unknown settings
+    #[serde(rename = "show_scheduled_tasks", default, skip_serializing)]
+    pub old_show_scheduled: Option<bool>,
     pub undo_grace_s: u32,
     pub auto_due: bool,
     pub due_move: DueMove,
@@ -217,7 +224,8 @@ impl Default for Prefs {
             inbox_color: None,
             // the inbox tray
             inbox_icon: crate::icons::LIST_ICONS[0].to_string(),
-            show_scheduled_tasks: false,
+            show_scheduled_tasks: true,
+            old_show_scheduled: None,
             undo_grace_s: 10,
             auto_due: true,
             due_move: DueMove::Ask,

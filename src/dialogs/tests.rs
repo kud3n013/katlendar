@@ -1,4 +1,6 @@
+use super::peek::{when_text, Act};
 use super::*;
+use crate::PeekOf;
 use std::path::PathBuf;
 
 fn app_with_event() -> App {
@@ -564,4 +566,212 @@ fn folded_lists_stay_folded_through_the_rail() {
         frame(&mut app, &mut t);
     }
     assert_eq!(before, app.collapsed);
+}
+
+/// An app with the Talk event and a task "Report" in a new list "Work",
+/// due tomorrow, with a session on the calendar.
+fn app_with_task() -> (App, u64, u64) {
+    let mut app = app_with_event();
+    let work = app.new_list("Work");
+    let tid = app.data.new_id();
+    app.data.tasks.push(Task {
+        id: tid,
+        title: "Report".into(),
+        list: work,
+        due: Some(App::now().date() + Duration::days(1)),
+        priority: 1,
+        tags: vec!["admin".into()],
+        notes: "First line\nsecond line".into(),
+        place: Place::named("Library"),
+        ..Default::default()
+    });
+    let start = App::now() + Duration::hours(3);
+    let sid = app.data.new_id();
+    app.data.events.push(Event {
+        id: sid,
+        start,
+        end: start + Duration::minutes(30),
+        calendar: app.data.task_calendar(),
+        task_id: Some(tid),
+        ..Default::default()
+    });
+    (app, tid, sid)
+}
+
+/// The icons of a card's rows, in order.
+fn row_icons(app: &App, of: PeekOf) -> Vec<&'static str> {
+    app.peek_card(of)
+        .unwrap()
+        .rows
+        .iter()
+        .map(|r| r.icon)
+        .collect()
+}
+
+/// One click shows the details of an event, a task session and a task in
+/// the same order: place, calendar or list, the task's facts, notes last.
+#[test]
+fn a_card_of_details_shows_events_and_tasks_alike() {
+    let (mut app, tid, sid) = app_with_task();
+    if let Some(e) = app.data.event_mut(700) {
+        e.place = Place::named("Room 4");
+        e.notes = "Bring slides".into();
+    }
+    let ev = app.peek_card(PeekOf::Event(700)).unwrap();
+    assert_eq!(ev.title, "Talk");
+    assert_eq!(
+        row_icons(&app, PeekOf::Event(700)),
+        [icons::MAP_PIN, icons::CALENDAR, icons::ALIGN_LEFT]
+    );
+    assert_eq!(ev.acts, [Act::Edit, Act::Duplicate, Act::Delete]);
+
+    // a session carries its task's name, place and note, and its due date
+    let session = app.peek_card(PeekOf::Event(sid)).unwrap();
+    assert_eq!(session.title, "Report");
+    assert_eq!(
+        row_icons(&app, PeekOf::Event(sid)),
+        [
+            icons::MAP_PIN,
+            icons::LIST_TODO,
+            icons::FLAG,
+            icons::GAUGE,
+            icons::TAG,
+            icons::ALIGN_LEFT
+        ]
+    );
+    assert_eq!(session.acts, [Act::Edit, Act::Unschedule, Act::DeleteTask]);
+
+    // a task's card leads with its due date, and tells when it is planned
+    let task = app.peek_card(PeekOf::Task(tid)).unwrap();
+    assert!(task.when.starts_with("Due "), "{}", task.when);
+    assert_eq!(
+        row_icons(&app, PeekOf::Task(tid)),
+        [
+            icons::MAP_PIN,
+            icons::LIST_TODO,
+            icons::CALENDAR_CHECK,
+            icons::GAUGE,
+            icons::TAG,
+            icons::ALIGN_LEFT
+        ]
+    );
+    assert_eq!(task.acts, [Act::Edit, Act::DeleteTask]);
+
+    // gone, the card closes
+    app.data.tasks.clear();
+    assert!(app.peek_card(PeekOf::Task(tid)).is_none());
+}
+
+#[test]
+fn an_event_card_says_when_in_one_line() {
+    let p = Prefs::default();
+    let day = NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
+    let at = |h, m| day.and_hms_opt(h, m, 0).unwrap();
+    let mut e = Event {
+        start: at(11, 30),
+        end: at(16, 0),
+        ..Default::default()
+    };
+    assert_eq!(when_text(&e, &p, day), "Sat, Dec 19, 11:30 – 16:00");
+    // another year shows it
+    assert_eq!(
+        when_text(&e, &p, day + Duration::days(30)),
+        "Sat, Dec 19, 2026, 11:30 – 16:00"
+    );
+    e.end = at(23, 0) + Duration::hours(2);
+    assert_eq!(
+        when_text(&e, &p, day),
+        "Sat, Dec 19, 11:30 – Sun, Dec 20, 01:00"
+    );
+    // all day, to the midnight after its last day
+    e.all_day = true;
+    e.start = midnight(day);
+    e.end = midnight(day) + Duration::days(1);
+    assert_eq!(when_text(&e, &p, day), "Sat, Dec 19");
+    e.end = midnight(day) + Duration::days(3);
+    assert_eq!(when_text(&e, &p, day), "Sat, Dec 19 – Mon, Dec 21");
+}
+
+/// One click opens the card and selects; two open the editor, which
+/// closes it. Duplicate opens a new event that copies it.
+#[test]
+fn a_click_peeks_and_the_editor_takes_over() {
+    let (mut app, tid, _) = app_with_task();
+    let r = egui::Rect::from_min_size(egui::pos2(300.0, 200.0), egui::vec2(120.0, 40.0));
+    app.peek_event(700, r);
+    assert_eq!(app.selected, Some(700));
+    assert_eq!(app.peek.as_ref().map(|p| p.of), Some(PeekOf::Event(700)));
+    app.edit_event_at(700, Some(r));
+    assert!(app.peek.is_none());
+
+    app.editor = None;
+    app.peek_task(tid, r);
+    app.edit_task(tid);
+    assert!(app.peek.is_none() && app.task_editor.is_some());
+
+    app.peek_event(700, r);
+    app.duplicate_event(700, Some(r));
+    let ed = app.editor.as_ref().unwrap();
+    assert!(ed.is_new && ed.ev.id != 700 && ed.ev.title == "Talk");
+    assert!(app.peek.is_none());
+}
+
+/// The card drawn headless for `of`, beside a block at the same place.
+fn peek_window(app: App, of: PeekOf) -> egui_kittest::Harness<'static, App> {
+    let mut app = app;
+    let r = egui::Rect::from_min_size(egui::pos2(300.0, 200.0), egui::vec2(120.0, 40.0));
+    match of {
+        PeekOf::Event(id) => app.peek_event(id, r),
+        PeekOf::Task(id) => app.peek_task(id, r),
+    }
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1100.0, 900.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut App| app.dlg_peek(ui.ctx()), app);
+    h.run_steps(3);
+    h
+}
+
+/// The event's and the task's cards are siblings: the title, its time and
+/// the calendar or list row sit at the same heights.
+#[test]
+fn the_event_and_task_cards_line_up() {
+    use egui_kittest::kittest::Queryable;
+    let (mut app, tid, _) = app_with_task();
+    // both cards with a place and a note, the task with nothing else
+    let cal = app.data.event(700).unwrap().calendar;
+    let cal_name = app.data.calendar(cal).unwrap().name.clone();
+    if let Some(e) = app.data.event_mut(700) {
+        e.place = Place::named("Room 4");
+        e.notes = "Bring slides".into();
+    }
+    app.data.events.retain(|e| e.task_id.is_none());
+    if let Some(t) = app.data.task_mut(tid) {
+        (t.priority, t.tags) = (0, vec![]);
+    }
+    let when = app.peek_card(PeekOf::Event(700)).unwrap().when;
+    let due = app.peek_card(PeekOf::Task(tid)).unwrap().when;
+    let ys = |of, labels: [&str; 4]| -> Vec<f32> {
+        let h = peek_window(app_clone(&app), of);
+        assert!(h.state().peek.is_some(), "the card stays open");
+        labels
+            .iter()
+            .map(|l| h.get_by_label(l).rect().min.y)
+            .collect()
+    };
+    let event = ys(PeekOf::Event(700), ["Talk", &when, "Room 4", &cal_name]);
+    let task = ys(PeekOf::Task(tid), ["Report", &due, "Library", "Work"]);
+    for (a, b) in event.iter().zip(&task) {
+        assert!(
+            (a - b).abs() < 1.0,
+            "the cards don't line up: {event:?} against {task:?}"
+        );
+    }
+}
+
+fn app_clone(app: &App) -> App {
+    let mut copy = App::new(Some(PathBuf::from("unused.png")));
+    copy.data = app.data.clone();
+    copy
 }

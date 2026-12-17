@@ -346,6 +346,9 @@ impl App {
         }
         if locked.is_none() {
             save |= editor_notes(ui, &mut notes, tr("Notes"), &mut to_notes);
+            if is_task {
+                subtask_row(ui, &mut notes, tr("Notes"), muted);
+            }
             ed.ev.notes = notes;
         } else if !ed.ev.notes.trim().is_empty() {
             // its own notes, to read and copy from

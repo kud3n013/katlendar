@@ -18,6 +18,7 @@ mod colour;
 mod create;
 mod event_form;
 mod frame_form;
+mod peek;
 mod pickers;
 mod task_form;
 mod toast;
@@ -265,17 +266,122 @@ fn block_kinds_info(ui: &mut egui::Ui) {
     );
 }
 
-/// The editor's notes, at the end of its fields; Ctrl+Enter saves.
+/// The editor's notes, at the end of its fields; Ctrl+Enter saves. Notes
+/// are Markdown: while the text is not being typed in they are drawn so,
+/// with the boxes of their checklist to tick, and a click on them opens
+/// the text. An editor that would open on its notes shows them drawn when
+/// there are some. Enter after a list item starts the next one.
 fn editor_notes(ui: &mut egui::Ui, notes: &mut String, hint: &str, focus: &mut bool) -> bool {
     ui.add_space(theme::space::TIGHT);
-    let r = ui.add(
-        egui::TextEdit::multiline(notes)
-            .hint_text(hint)
-            .desired_rows(3)
-            .desired_width(f32::INFINITY),
-    );
-    grab_focus(ui, &r, notes.chars().count(), focus);
-    ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter))
+    let key = notes_key(ui, hint);
+    let text_id = key.with("text");
+    let opened = ui.data_mut(|d| d.remove_temp::<bool>(key).unwrap_or(false));
+    let typing = ui.memory(|m| m.has_focus(text_id));
+    let save = ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter));
+    if !notes.trim().is_empty() && !opened && !typing {
+        *focus = false;
+        if let Some((i, done)) = notes_drawn(ui, notes, key) {
+            if let Some(t) = crate::notes::tick(notes, i, done) {
+                *notes = t;
+            }
+        }
+        return save;
+    }
+    let mut out = egui::TextEdit::multiline(notes)
+        .id(text_id)
+        .hint_text(hint)
+        .desired_rows(3)
+        .desired_width(f32::INFINITY)
+        .show(ui);
+    let r = out.response.response.clone();
+    // a list goes on past Enter; Shift+Enter is a plain new line
+    if r.changed() && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.any()) {
+        let at = out.cursor_range.map(|c| c.primary.index.0);
+        if let Some((text, cursor)) = at.and_then(|at| crate::notes::continue_list(notes, at)) {
+            *notes = text;
+            out.state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::one(
+                    egui::text::CCursor::new(cursor),
+                )));
+            out.state.store(ui.ctx(), text_id);
+        }
+    }
+    let mut pending = *focus || opened;
+    grab_focus(ui, &r, notes.chars().count(), &mut pending);
+    *focus = *focus && pending;
+    save
+}
+
+/// Notes drawn as Markdown in a box shaped like the text field they open
+/// into; a click on them, not on a box or a link, opens it (`key` is set).
+/// Gives back an item ticked.
+fn notes_drawn(ui: &mut egui::Ui, notes: &str, key: Id) -> Option<(usize, bool)> {
+    let pal = crate::Palette::new(ui.visuals().dark_mode);
+    let v = ui.visuals().clone();
+    let out = ui.scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
+        egui::Frame::new()
+            .fill(v.text_edit_bg_color())
+            .stroke(crate::controls::edge(v.dark_mode))
+            .corner_radius(v.widgets.inactive.corner_radius)
+            .inner_margin(Margin::symmetric(4, 4))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                // the words take no clicks, so a click on them opens the text
+                ui.style_mut().interaction.selectable_labels = false;
+                crate::markdown::show(ui, &pal, notes, theme::size::BODY, true)
+            })
+            .inner
+    });
+    let ticked = out.inner;
+    let r = out.response.on_hover_cursor(egui::CursorIcon::Text);
+    if r.clicked() && ticked.is_none() {
+        open_notes(ui, key);
+    }
+    ticked
+}
+
+/// Under a task's notes: a button that starts a new subtask (a `- [ ]`
+/// line) at the end of the notes and opens them to type it, with how many
+/// subtasks are done. `hint` names the notes field.
+fn subtask_row(ui: &mut egui::Ui, notes: &mut String, hint: &str, muted: egui::Color32) {
+    ui.add_space(theme::space::HAIR);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::space::TIGHT;
+        let add = ui
+            .small_button(format!("{} {}", icons::PLUS, tr("Add subtask")))
+            .on_hover_text(tr("Adds a - [ ] line to the notes"));
+        if add.clicked() {
+            *notes = crate::notes::add_subtask(notes, "");
+            open_notes(ui, notes_key(ui, hint));
+        }
+        crate::guide::info_sized(
+            ui,
+            tr("Each line of the notes written - [ ] is a subtask, with a box to tick. Notes are Markdown."),
+            crate::guide::page::TASKS,
+            "Subtasks",
+            theme::size::SMALL,
+        );
+        if let Some((done, total)) = crate::notes::progress(notes) {
+            ui.label(
+                RichText::new(trf("{} of {} done", &[&done, &total]))
+                    .size(theme::size::SMALL)
+                    .color(muted),
+            );
+        }
+    });
+}
+
+/// Where the notes field with the hint `hint`, drawn in `ui`, keeps
+/// whether it was asked to open.
+fn notes_key(ui: &egui::Ui, hint: &str) -> Id {
+    ui.make_persistent_id(("notes", hint))
+}
+
+/// Opens the notes field of `key` for typing, the cursor at its end.
+fn open_notes(ui: &egui::Ui, key: Id) {
+    ui.data_mut(|d| d.insert_temp(key, true));
+    ui.ctx().request_repaint();
 }
 
 /// What was pressed at the foot of an editor window.
@@ -761,6 +867,7 @@ impl App {
 
     pub fn ui_dialogs(&mut self, ctx: &egui::Context) {
         let had_frame = self.frame_editor.is_some();
+        self.dlg_peek(ctx);
         self.dlg_create(ctx);
         self.dlg_event(ctx);
         self.dlg_task(ctx);

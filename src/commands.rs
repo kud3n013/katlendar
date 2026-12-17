@@ -604,6 +604,8 @@ impl App {
                 crate::dialogs::ask_discard(ctx, "task_editor");
             } else if inline && (self.editor.take().is_some() || self.task_editor.take().is_some())
             {
+            } else if self.peek.take().is_some() {
+                self.selected = None;
             } else if self.show_prefs {
                 self.show_prefs = false;
             } else {
