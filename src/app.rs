@@ -566,6 +566,23 @@ impl App {
                 remote_id: Some("6Jf8VQXxpwv56VQ7".into()),
                 ..Default::default()
             });
+            // and a ClickUp one, whose List shows ClickUp's logo
+            data.accounts.push(Account {
+                id: 930,
+                server: crate::sync::clickup::API.into(),
+                username: "ClickUp".into(),
+                home: Some(crate::sync::clickup::API.into()),
+                clickup: true,
+                ..Default::default()
+            });
+            data.lists.push(TaskList {
+                id: 931,
+                name: tr("Launch").into(),
+                color: [0x7b, 0x68, 0xee],
+                account: Some(930),
+                remote_id: Some("901234567890".into()),
+                ..Default::default()
+            });
         }
         if let (Some(_), Some((color, name))) = (&shot, &testaid::get().label) {
             if let Some(e) = data

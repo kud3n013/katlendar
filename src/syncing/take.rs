@@ -234,11 +234,11 @@ impl App {
             sync::Taken::SignInFailed {
                 server,
                 user,
-                todoist,
+                tasks,
                 error,
             } => {
                 // nothing was kept: the form shows what went wrong
-                if !todoist {
+                if !tasks {
                     (self.acct_server, self.acct_user) = (server, user);
                 }
                 self.acct_error = Some(error);

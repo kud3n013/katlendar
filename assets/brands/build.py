@@ -22,7 +22,7 @@ from fontTools.svgLib.path import parse_path
 
 HERE = Path(__file__).parent
 # the logos, by the code point they get; add new ones at the end
-LOGOS = [(0xF8E0, "todoist"), (0xF8E1, "nextcloud")]
+LOGOS = [(0xF8E0, "todoist"), (0xF8E1, "nextcloud"), (0xF8E2, "clickup")]
 EM = 1000
 # Lucide's strokes reach the edges of its em; a filled logo the same size
 # looks heavier, so it is drawn a little smaller and centred

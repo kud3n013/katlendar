@@ -166,7 +166,7 @@ fn an_accounts_calendars_and_lists_follow_the_server() {
             account,
             first: true,
             count: 3,
-            todoist: false
+            tasks: false
         }
     );
     assert_eq!(taken.message().as_deref(), Some("Connected: 3 calendars"));
@@ -228,7 +228,30 @@ fn an_accounts_calendars_and_lists_follow_the_server() {
         0.0,
     );
     assert!(
-        matches!(&taken, Taken::SignInFailed { todoist: true, error, .. } if error.contains("Todoist"))
+        matches!(&taken, Taken::SignInFailed { tasks: true, error, .. } if error.contains("Todoist"))
+    );
+    assert!(d.account(other).is_none());
+    // ClickUp likewise, and its refusal says where the personal token is
+    let other = d.new_id();
+    d.accounts.push(Account {
+        id: other,
+        clickup: true,
+        ..Default::default()
+    });
+    let taken = engine.take(
+        &mut d,
+        Report::Listed {
+            account: other,
+            first: true,
+            home: None,
+            res: Err(sync::SyncError::Auth),
+        },
+        now(),
+        0.0,
+    );
+    assert!(
+        matches!(&taken, Taken::SignInFailed { tasks: true, error, .. }
+            if error.contains("ClickUp") && error.contains("Settings > Apps"))
     );
     assert!(d.account(other).is_none());
     // a later failure is kept on the account, and waits
@@ -245,6 +268,87 @@ fn an_accounts_calendars_and_lists_follow_the_server() {
     );
     assert!(d.account(account).unwrap().error.is_some());
     assert!(engine.due(&d, 1.0).1.is_empty());
+}
+
+#[test]
+fn a_task_service_says_it_connected_task_lists() {
+    let mut d = data();
+    let account = d.new_id();
+    d.accounts.push(Account {
+        id: account,
+        server: sync::clickup::API.into(),
+        username: "ClickUp".into(),
+        clickup: true,
+        ..Default::default()
+    });
+    let list = |id: &str| sync::RemoteCalendar {
+        id: id.into(),
+        name: id.into(),
+        tasks: true,
+        events: false,
+        ..Default::default()
+    };
+    let mut engine = SyncEngine::default();
+    let taken = engine.take(
+        &mut d,
+        Report::Listed {
+            account,
+            first: true,
+            home: Some(sync::clickup::API.into()),
+            res: Ok(vec![list("Work / Launch"), list("Home / Errands")]),
+        },
+        now(),
+        0.0,
+    );
+    assert_eq!(
+        taken,
+        Taken::Listed {
+            account,
+            first: true,
+            count: 2,
+            tasks: true
+        }
+    );
+    assert_eq!(taken.message().as_deref(), Some("Connected: 2 task lists"));
+    assert_eq!(
+        d.lists
+            .iter()
+            .filter(|l| l.account == Some(account))
+            .count(),
+        2,
+        "each List is a task list"
+    );
+    assert!(d.calendars.iter().all(|c| c.account != Some(account)));
+    // one reads as one
+    let one = Taken::Listed {
+        account,
+        first: true,
+        count: 1,
+        tasks: true,
+    };
+    assert_eq!(one.message().as_deref(), Some("Connected: 1 task list"));
+    // a later failure says what to do about the token
+    engine.take(
+        &mut d,
+        Report::Listed {
+            account,
+            first: false,
+            home: None,
+            res: Err(sync::SyncError::Auth),
+        },
+        now(),
+        0.0,
+    );
+    let error = d
+        .account(account)
+        .unwrap()
+        .error
+        .clone()
+        .unwrap_or_default();
+    assert!(
+        error.starts_with("ClickUp refused the API token"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -351,4 +455,61 @@ fn a_conflict_keeps_the_edit_as_a_copy_and_a_lost_write_is_undone() {
         .unwrap()
         .starts_with("A change could not be sent"));
     assert!(d.calendar(cal).unwrap().error.is_some());
+}
+
+#[test]
+fn a_saved_task_keeps_the_servers_copy_while_it_is_edited_again() {
+    let mut d = data();
+    let account = d.new_id();
+    d.accounts.push(Account {
+        id: account,
+        clickup: true,
+        ..Default::default()
+    });
+    let list = d.new_id();
+    d.lists.push(TaskList {
+        id: list,
+        name: "Launch".into(),
+        account: Some(account),
+        remote_id: Some("901".into()),
+        ..Default::default()
+    });
+    let t = d.new_id();
+    d.tasks.push(Task {
+        id: t,
+        title: "Ship".into(),
+        list,
+        uid: Some("abc".into()),
+        href: Some("abc".into()),
+        raw: Some(r#"{"date_updated":"1"}"#.into()),
+        dirty: true,
+        ..Default::default()
+    });
+    let sent = d.task(t).unwrap().clone();
+    // edited again here while the write was on its way
+    d.task_mut(t).unwrap().title = "Ship it".into();
+    let mut engine = SyncEngine::default();
+    engine.take(
+        &mut d,
+        Report::Pushed {
+            cal: list,
+            results: vec![sync::PushResult::TaskSaved {
+                sent: Task {
+                    raw: Some(r#"{"date_updated":"2"}"#.into()),
+                    ..sent
+                },
+                uid: "abc".into(),
+                href: "abc".into(),
+                etag: None,
+            }],
+        },
+        now(),
+        0.0,
+    );
+    let task = d.task(t).unwrap();
+    assert!(task.dirty, "the second edit is still to be sent");
+    assert_eq!(task.title, "Ship it");
+    // the next write is compared with what the first one left on the
+    // server, not with the copy read before it
+    assert_eq!(task.raw.as_deref(), Some(r#"{"date_updated":"2"}"#));
 }
