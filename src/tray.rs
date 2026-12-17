@@ -105,6 +105,21 @@ impl Tray {
     pub fn recv(&self) -> Option<(Msg, Option<String>)> {
         self.rx.recv().ok()
     }
+
+    /// The next message, or `None` when none arrived within `wait`. `Err`
+    /// once the tray is gone for good. The window-less wait on Linux uses
+    /// this so it can keep answering CLI and MCP requests between looks.
+    #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
+    pub fn recv_timeout(
+        &self,
+        wait: std::time::Duration,
+    ) -> Result<Option<(Msg, Option<String>)>, ()> {
+        match self.rx.recv_timeout(wait) {
+            Ok(msg) => Ok(Some(msg)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Ok(None),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(()),
+        }
+    }
 }
 
 /// The app icon at `size` pixels square, as RGBA.

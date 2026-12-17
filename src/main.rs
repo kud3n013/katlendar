@@ -268,8 +268,19 @@ fn main() {
         if !tray::CLOSES_TO_HIDE || !a.hidden || a.quitting {
             return;
         }
-        let Some((msg, token)) = a.tray.as_ref().and_then(|t| t.recv()) else {
-            return;
+        // the window is gone, so eframe is not running `logic`. The listener
+        // still takes CLI and MCP requests; they have to be answered here or
+        // they time out and are never run.
+        let (msg, token) = loop {
+            a.poll_ipc(&egui::Context::default());
+            let Some(tray) = a.tray.as_ref() else {
+                return;
+            };
+            match tray.recv_timeout(std::time::Duration::from_millis(50)) {
+                Ok(Some(msg)) => break msg,
+                Ok(None) => continue,
+                Err(()) => return,
+            }
         };
         match msg {
             tray::Msg::Quit => return,
