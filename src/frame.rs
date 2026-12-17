@@ -420,11 +420,16 @@ mod tests {
     use crate::ipc::{Request, Response, Server};
     use std::sync::mpsc;
 
+    /// Keeps the tests that point XDG_RUNTIME_DIR at a socket of their own
+    /// apart: `cargo test` runs them side by side in one process.
+    static RUNTIME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// A window that is never drawn (hidden on another workspace) still
     /// answers a CLI or MCP command: the listener wakes it, eframe then runs
     /// `logic` alone, and the toast waits for the window to be shown.
     #[test]
     fn a_hidden_window_answers_through_logic_alone() {
+        let _lock = RUNTIME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         // a socket of its own, never that of a Katlendar that is open
         let runtime =
             std::env::temp_dir().join(format!("katlendar-app-ipc-{}", std::process::id()));
@@ -544,6 +549,7 @@ mod tests {
     /// runs the command.
     #[test]
     fn a_parked_app_answers_without_a_frame_callback() {
+        let _lock = RUNTIME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let runtime =
             std::env::temp_dir().join(format!("katlendar-parked-ipc-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&runtime);

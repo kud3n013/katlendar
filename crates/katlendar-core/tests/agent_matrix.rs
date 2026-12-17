@@ -27,7 +27,8 @@ fn temp_dir(label: &str) -> PathBuf {
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn env_guard() -> std::sync::MutexGuard<'static, ()> {
-    ENV_LOCK.lock().unwrap()
+    // one failed test must not fail every test after it
+    ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 #[cfg(unix)]
@@ -394,6 +395,7 @@ fn invalid_create_inputs_return_structured_validation_errors() {
 
 #[test]
 fn create_task_metadata_survives_direct_store_round_trip_and_bad_metadata_is_atomic() {
+    let _env = env_guard();
     let root = temp_dir("metadata-fallback");
     let runtime = root.join("runtime");
     let data_home = root.join("data");
