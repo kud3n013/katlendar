@@ -566,8 +566,7 @@ mod tests {
             })
         });
         let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        while app.data.tasks.iter().all(|t| t.title != title) && std::time::Instant::now() < until
-        {
+        while app.data.tasks.iter().all(|t| t.title != title) && std::time::Instant::now() < until {
             app.poll_ipc(&egui::Context::default());
             std::thread::sleep(std::time::Duration::from_millis(10));
         }

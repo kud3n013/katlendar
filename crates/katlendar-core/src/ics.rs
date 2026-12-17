@@ -1385,17 +1385,26 @@ mod tests {
 
     #[test]
     fn a_moved_event_past_the_window_is_kept_on_a_change() {
-        let now = NaiveDate::from_ymd_opt(2026, 11, 16).unwrap().and_hms_opt(12, 0, 0).unwrap();
+        let now = NaiveDate::from_ymd_opt(2026, 11, 16)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap();
         let day = now + Duration::days(PAST_DAYS + AHEAD_DAYS + 30);
         let text = format!(
             "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:soon\r\nSUMMARY:Later\r\nDTSTART:{start}\r\nDTEND:{end}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
             start = day.format("%Y%m%dT100000Z"),
             end = day.format("%Y%m%dT110000Z"),
         );
-        assert!(parse(&text, now).unwrap().events.is_empty(), "a full pull does not read that far");
+        assert!(
+            parse(&text, now).unwrap().events.is_empty(),
+            "a full pull does not read that far"
+        );
         let kept = parse_keeping_outliers(&text, now).unwrap().events;
         assert_eq!(kept.len(), 1);
-        assert_eq!((kept[0].uid.as_str(), kept[0].title.as_str()), ("soon", "Later"));
+        assert_eq!(
+            (kept[0].uid.as_str(), kept[0].title.as_str()),
+            ("soon", "Later")
+        );
     }
 
     /// Places as real servers send them: Google over CalDAV, iCloud from an
