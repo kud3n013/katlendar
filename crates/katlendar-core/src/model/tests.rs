@@ -1538,6 +1538,11 @@ fn a_synced_list_shows_its_services_logo_until_another_icon_is_picked() {
             server: "https://dav.example.org".into(),
             ..Default::default()
         },
+        Account {
+            id: 52,
+            clickup: true,
+            ..Default::default()
+        },
     ];
     d.lists = vec![
         TaskList {
@@ -1557,8 +1562,15 @@ fn a_synced_list_shows_its_services_logo_until_another_icon_is_picked() {
             name: "Mine".into(),
             ..Default::default()
         },
+        TaskList {
+            id: 4,
+            name: "Launch".into(),
+            account: Some(52),
+            ..Default::default()
+        },
     ];
     assert_eq!(d.list_look(1).2, crate::icons::TODOIST);
+    assert_eq!(d.list_look(4).2, crate::icons::CLICKUP);
     assert_eq!(d.list_look(2).2, crate::icons::SERVER);
     assert_eq!(d.list_look(3).2, "");
     // picking another icon keeps it; picking the logo again goes back to none
@@ -1574,6 +1586,36 @@ fn a_synced_list_shows_its_services_logo_until_another_icon_is_picked() {
     assert_eq!(d.list_look(1).2, crate::icons::LIST_ICONS[2]);
     d.set_list_look(1, (look.0, look.1, crate::icons::TODOIST.to_string()));
     assert!(d.lists[0].icon.is_empty());
+}
+
+#[test]
+fn a_clickup_account_survives_a_round_trip_and_old_files_have_none() {
+    // data.json from before ClickUp: no field, so no ClickUp
+    let old: Account = serde_json::from_str(
+        r#"{"id":7,"server":"https://api.todoist.com/api/v1","username":"Todoist","todoist":true}"#,
+    )
+    .unwrap();
+    assert!(old.todoist && !old.clickup);
+    assert!(old.tasks_only());
+    let a = Account {
+        id: 8,
+        server: crate::sync::clickup::API.into(),
+        username: "ClickUp".into(),
+        home: Some(crate::sync::clickup::API.into()),
+        clickup: true,
+        ..Default::default()
+    };
+    let back: Account = serde_json::from_str(&serde_json::to_string(&a).unwrap()).unwrap();
+    assert!(back.clickup && !back.todoist);
+    assert!(back.tasks_only());
+    assert_eq!(back.service(), "ClickUp");
+    assert_eq!(back.icon(), crate::icons::CLICKUP);
+    assert_eq!(
+        back.label(),
+        "ClickUp",
+        "a token account shows its service, not a server"
+    );
+    assert!(!Account::default().tasks_only());
 }
 
 #[test]
@@ -1611,6 +1653,18 @@ fn a_synced_lists_title_starts_with_its_service() {
         },
     ];
     assert_eq!(d.list_title(1), "Todoist - Inbox");
+    d.accounts.push(Account {
+        id: 52,
+        clickup: true,
+        ..Default::default()
+    });
+    d.lists.push(TaskList {
+        id: 4,
+        name: "Work / Launch".into(),
+        account: Some(52),
+        ..Default::default()
+    });
+    assert_eq!(d.list_title(4), "ClickUp - Work / Launch");
     assert_eq!(d.list_title(2), "CalDAV - Home");
     assert_eq!(d.list_title(3), "Mine");
     // the name itself is kept as it was, for the editor and the server

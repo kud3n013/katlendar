@@ -56,6 +56,9 @@ pub fn open_account(
     if a.todoist {
         return Ok(Box::new(sync::todoist::Todoist::new(secret)));
     }
+    if a.clickup {
+        return Ok(Box::new(sync::clickup::ClickUp::new(secret.to_string())));
+    }
     if !a.google && !a.microsoft {
         return Ok(Box::new(CalDav::new(
             &a.server,
@@ -114,6 +117,7 @@ pub fn open_account(
 pub fn account_error(a: Option<&Account>, e: &sync::SyncError) -> String {
     match (a, e) {
         (Some(a), sync::SyncError::Auth) if a.todoist => "Todoist refused the API token; it may have been reset. Sign out of this account here, then connect again with the new token.".into(),
+        (Some(a), sync::SyncError::Auth) if a.clickup => tr("ClickUp refused the API token; it may have been regenerated. Sign out of this account here, then connect again with the new token.").into(),
         (Some(a), sync::SyncError::Auth) if a.proton => "Proton wants you to sign in again (the session ended or the password changed): sign out of this account here, then sign in once more.".into(),
         (Some(a), sync::SyncError::Auth) if a.microsoft => "Microsoft wants you to sign in again: sign out of this account here, then sign in once more.".into(),
         (Some(a), sync::SyncError::Auth) if a.google => "Google wants you to sign in again: sign out of this account here, then sign in once more. While a Google Cloud project is in Testing, a sign-in lasts 7 days.".into(),
@@ -175,13 +179,17 @@ pub enum Taken {
         account: u64,
         first: bool,
         count: usize,
-        todoist: bool,
+        /// a service of tasks alone (Todoist, ClickUp): what came are
+        /// task lists, not calendars
+        tasks: bool,
     },
     /// a first sign-in did not go through, and the account was not kept
     SignInFailed {
         server: String,
         user: String,
-        todoist: bool,
+        /// a service of tasks alone, signed in to with a pasted token, so
+        /// there is no server or user name to put back in the form
+        tasks: bool,
         error: String,
     },
     /// changes sent to a server were taken in. `own` is the calendar a
@@ -202,10 +210,11 @@ impl Taken {
         match self {
             Taken::FeedPulled { name, count } => Some(trn(*count, "{}: 1 event", "{}: {} events", &[name, count])),
             Taken::FeedFailed { name, error } => Some(trf("{}: {}", &[name, error])),
-            Taken::Listed { first: true, count, todoist, .. } => {
-                let s = if *count == 1 { "" } else { "s" };
-                Some(if *todoist { trf("Connected: {} task list{}", &[count, &s]) } else { trf("Connected: {} calendar{}", &[count, &s]) })
-            }
+            Taken::Listed { first: true, count, tasks, .. } => Some(if *tasks {
+                trn(*count, "Connected: 1 task list", "Connected: {} task lists", &[count])
+            } else {
+                trn(*count, "Connected: 1 calendar", "Connected: {} calendars", &[count])
+            }),
             Taken::Pushed { conflicts, own, .. } if *conflicts > 0 => {
                 Some(trf("Conflict: the event was changed on the server, whose copy was kept. Your edit was saved as a copy in {}.", &[own]))
             }
@@ -522,7 +531,7 @@ impl SyncEngine {
                 let Some(a) = data.account(account) else {
                     return Taken::Gone;
                 };
-                let todoist = a.todoist;
+                let (tasks, todoist, clickup) = (a.tasks_only(), a.todoist, a.clickup);
                 match res {
                     Ok(list) => {
                         data.take_calendar_list(account, home, &list, now);
@@ -531,7 +540,7 @@ impl SyncEngine {
                             account,
                             first,
                             count: list.len(),
-                            todoist,
+                            tasks,
                         }
                     }
                     Err(e) if first => {
@@ -540,12 +549,13 @@ impl SyncEngine {
                         data.remove_account(account);
                         let error = match e {
                             sync::SyncError::Auth if todoist => tr("Todoist refused the API token. Copy it again from Todoist's settings and paste it here.").into(),
+                            sync::SyncError::Auth if clickup => tr("ClickUp refused the API token. Copy your personal token, which starts with pk_, again from ClickUp's Settings > Apps and paste it here.").into(),
                             e => e.text(),
                         };
                         Taken::SignInFailed {
                             server,
                             user,
-                            todoist,
+                            tasks,
                             error,
                         }
                     }
@@ -804,6 +814,12 @@ impl Data {
                     };
                     t.dirty = !t.same_content(&sent);
                     (t.uid, t.href, t.etag) = (Some(uid), Some(href), etag);
+                    // the server's copy as the write left it, for services
+                    // that diff and spot conflicts against it (ClickUp);
+                    // the pull skips a task edited again meanwhile
+                    if sent.raw.is_some() {
+                        t.raw = sent.raw;
+                    }
                 }
                 TaskConflict { task } => {
                     // the server's copy wins; the edit made here is kept in the Inbox
