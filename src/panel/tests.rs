@@ -134,6 +134,25 @@ fn the_rail_has_the_menu_too() {
     assert!(h.state().data.prefs.sidebar_open);
 }
 
+/// Holds the left button at `from` and carries it to `to` in steps, as a
+/// hand does, still holding it.
+fn carry(h: &mut Harness<'static, App>, from: egui::Pos2, to: egui::Pos2) {
+    h.input_mut().events.push(egui::Event::PointerMoved(from));
+    h.run();
+    h.input_mut().events.push(egui::Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: Default::default(),
+    });
+    h.run();
+    for i in 1..=8 {
+        let at = from + (to - from) * (i as f32 / 8.0);
+        h.input_mut().events.push(egui::Event::PointerMoved(at));
+        h.run();
+    }
+}
+
 /// Holds the left button at `from` and lets go at `to`, moving there in
 /// steps as a hand does.
 fn drag(h: &mut Harness<'static, App>, from: egui::Pos2, to: egui::Pos2) {
@@ -229,5 +248,179 @@ fn subtasks_tick_and_drag_into_another_order() {
             "- [x] Count the hours"
         ],
         "{lines:?}"
+    );
+}
+
+/// While a task is carried over its list, it lifts out of its place and a
+/// slot opens where it would land, the rows under it sliding down; let go,
+/// it takes the slot's place and glows there a moment.
+#[test]
+fn a_carried_task_opens_a_slot_where_it_would_land() {
+    let mut h = panel(vec2(500.0, 1800.0), true);
+    // the rows of the Work list, the last section each task is in
+    let last = |h: &Harness<'static, App>, t: &str| {
+        h.query_all_by_label(t)
+            .map(|n| n.rect())
+            .max_by(|a, b| a.top().total_cmp(&b.top()))
+            .unwrap()
+    };
+    let slides = last(&h, "Prepare slides");
+    let first = last(&h, "Send the invoice");
+    assert!(first.top() < slides.top());
+    // carried up to above the list's first task, and held there
+    let to = pos2(slides.center().x, first.top() + 2.0);
+    carry(&mut h, slides.center(), to);
+    for _ in 0..30 {
+        h.step();
+    }
+    assert!(h.state().drag_task.is_some());
+    let moved = last(&h, "Send the invoice").top() - first.top();
+    assert!(moved > 20.0, "the rows under the slot slide down: {moved}");
+    h.input_mut().events.push(egui::Event::PointerButton {
+        pos: to,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Default::default(),
+    });
+    h.run_steps(2);
+    assert!(place(&h, "Prepare slides") < place(&h, "Send the invoice"));
+    let id = h
+        .state()
+        .data
+        .tasks
+        .iter()
+        .find(|t| t.title == "Prepare slides")
+        .unwrap()
+        .id;
+    let just = h.ctx.data(|d| d.get_temp::<(u64, f64)>(ids::just_moved()));
+    assert_eq!(just.map(|j| j.0), Some(id), "it glows where it landed");
+    // once settled, the rows are back where they rest, the task in the slot's place
+    h.run_steps(30);
+    assert!((last(&h, "Prepare slides").top() - first.top()).abs() < 2.0);
+}
+
+/// Let go among another list's tasks, a task moves to that list, there.
+#[test]
+fn a_task_let_go_in_another_list_lands_where_it_was_let_go() {
+    let mut h = panel(vec2(500.0, 1600.0), true);
+    let to = h
+        .state()
+        .data
+        .tasks
+        .iter()
+        .find(|t| t.title == "Renew library card")
+        .unwrap()
+        .list;
+    // Inbox's task, to between the two tasks of the train's list
+    let renew = h
+        .query_all_by_label("Renew library card")
+        .map(|n| n.rect())
+        .max_by(|a, b| a.top().total_cmp(&b.top()))
+        .unwrap();
+    let tidy = label(&h, "Tidy up the notes").center();
+    drag(&mut h, tidy, pos2(tidy.x, renew.top() + 2.0));
+    let t = h
+        .state()
+        .data
+        .tasks
+        .iter()
+        .find(|t| t.title == "Tidy up the notes")
+        .unwrap();
+    assert_eq!(t.list, to);
+    assert_eq!(
+        place(&h, "Tidy up the notes") + 1,
+        place(&h, "Renew library card")
+    );
+}
+
+fn double_click(h: &mut Harness<'static, App>, at: egui::Pos2) {
+    // a step of the harness is a quarter second, past egui's 0.3 s
+    h.ctx
+        .options_mut(|o| o.input_options.max_double_click_delay = 2.0);
+    h.input_mut().events.push(egui::Event::PointerMoved(at));
+    h.run();
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            h.input_mut().events.push(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+            h.step();
+        }
+    }
+    h.run_steps(2);
+}
+
+fn type_and(h: &mut Harness<'static, App>, text: &str, key: egui::Key) {
+    // all of it selected, so the typing replaces it
+    h.input_mut().events.push(egui::Event::Key {
+        key: egui::Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    });
+    h.input_mut().events.push(egui::Event::Text(text.into()));
+    h.run();
+    h.input_mut().events.push(egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    });
+    h.run_steps(3);
+}
+
+/// A double click on a task's name, or a subtask's words, changes them in
+/// place: Enter keeps the new words, Escape the old.
+#[test]
+fn a_double_click_renames_a_task_or_a_subtask_in_place() {
+    let mut h = panel(vec2(500.0, 1600.0), true);
+    let title = |h: &Harness<'static, App>, id| h.state().data.task(id).unwrap().title.clone();
+    let id = h
+        .state()
+        .data
+        .tasks
+        .iter()
+        .find(|t| t.title == "Book train tickets")
+        .unwrap()
+        .id;
+    let at = label(&h, "Book train tickets").center();
+    double_click(&mut h, at);
+    let r = h.state().renaming.clone().expect("a field to rename it in");
+    assert_eq!((r.task, r.sub), (id, None));
+    assert!(h.state().peek.is_none(), "no card over the field");
+    type_and(&mut h, "Book the night train", egui::Key::Enter);
+    assert_eq!(title(&h, id), "Book the night train");
+    assert!(h.state().renaming.is_none());
+    // Escape keeps the name
+    let at = label(&h, "Book the night train").center();
+    double_click(&mut h, at);
+    type_and(&mut h, "Something else", egui::Key::Escape);
+    assert_eq!(title(&h, id), "Book the night train");
+    assert!(h.state().renaming.is_none());
+
+    // a subtask, unfolded under its task
+    let inv = h
+        .state()
+        .data
+        .tasks
+        .iter()
+        .find(|t| t.title == "Send the invoice")
+        .unwrap()
+        .id;
+    h.ctx.data_mut(|d| d.insert_temp(ids::subtasks(inv), true));
+    h.run_steps(3);
+    let at = label(&h, "Fill in the template").center();
+    double_click(&mut h, at);
+    assert_eq!(h.state().renaming.as_ref().map(|r| r.sub), Some(Some(1)));
+    type_and(&mut h, "Use the **new** template", egui::Key::Enter);
+    let notes = h.state().data.task(inv).unwrap().notes.clone();
+    assert!(
+        notes.contains("\n- [ ] Use the **new** template\n"),
+        "{notes}"
     );
 }

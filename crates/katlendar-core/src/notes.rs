@@ -207,6 +207,31 @@ pub fn untick_all(notes: &str) -> String {
     out
 }
 
+/// The note with the words of its `index`th checklist item changed to
+/// `text`, its box and indent kept. None when there is no such item, the
+/// words are the same, or `text` is blank (an item needs words).
+pub fn rename_subtask(notes: &str, index: usize, text: &str) -> Option<String> {
+    let text = text.trim();
+    if text.is_empty() || text.contains('\n') {
+        return None;
+    }
+    let mut lines: Vec<String> = notes.split('\n').map(str::to_string).collect();
+    let (line, keep) = lines_outside_code(notes)
+        .filter(|(_, _, code)| !code)
+        .filter_map(|(i, l, _)| check_line(l).map(|c| (i, c)))
+        .nth(index)
+        .filter(|(_, c)| c.text != text)
+        // the box ends one past the mark inside it
+        .map(|(i, c)| (i, c.tick_at + 2))?;
+    let cr = if lines[line].ends_with('\r') {
+        "\r"
+    } else {
+        ""
+    };
+    lines[line] = format!("{} {text}{cr}", &lines[line][..keep]);
+    Some(lines.join("\n"))
+}
+
 /// How far a line is indented, in columns, a tab counting two.
 fn indent_cols(line: &str) -> usize {
     line.chars()
@@ -620,6 +645,24 @@ mod tests {
             tick("- [ ] a\r\n- [ ] b\r\n", 1, true).unwrap(),
             "- [ ] a\r\n- [x] b\r\n"
         );
+    }
+
+    #[test]
+    fn a_subtask_is_renamed_in_its_line() {
+        let n = "Plan\n  - [x] Old words\r\n1. [ ] two\n```\n- [ ] code\n```";
+        assert_eq!(
+            rename_subtask(n, 0, "  New words ").unwrap(),
+            "Plan\n  - [x] New words\r\n1. [ ] two\n```\n- [ ] code\n```"
+        );
+        assert!(rename_subtask(n, 1, "deux")
+            .unwrap()
+            .contains("\n1. [ ] deux\n"));
+        assert_eq!(rename_subtask("[ ] a", 0, "b").unwrap(), "[ ] b");
+        // the same words, none, a line break, or no such item
+        assert_eq!(rename_subtask(n, 1, "two"), None);
+        assert_eq!(rename_subtask(n, 1, "  "), None);
+        assert_eq!(rename_subtask(n, 1, "a\nb"), None);
+        assert_eq!(rename_subtask(n, 2, "x"), None);
     }
 
     #[test]

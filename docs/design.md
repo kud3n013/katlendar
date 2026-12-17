@@ -167,10 +167,24 @@ filled with `accent` under a white tick. The whole 24 px square around it takes 
 `controls::paint_tick_box` draws it, and the same box smaller for a subtask (13 px) and in a
 task's block (12 px, in the block's colour).
 
-Rows that drag into another order (tasks in the panel, subtasks in the panel, the editor and the
-card) show a 2 px `accent` line in the gap where the row would land; the row held stays lit with
-a faint wash. `controls::Reorder` does this for a list of rows; the panel's tasks use
-`controls::drop_slot` and `paint_slot` with the drag that also reaches the calendar.
+A task carried in the panel (the drag that also reaches the calendar) moves the list around it,
+all over `motion::NORMAL`, easing out:
+
+- **Lift.** Its row fades to a placeholder (35 %) where it was. Once it is over a list's rows it
+  folds out of the list, its height closing from the bottom.
+- **Landing slot.** Where it would land, a gap as tall as its row opens and the rows under it
+  slide down: a `BLOCK` squircle washed in `accent` at 10 % with a hairline `accent` edge at
+  60 %. The slot follows the middle of the rows as they are drawn, so it does not flicker.
+- **Ghost.** The card under the pointer has a soft shadow (6 px down, 18 px blur), lifted off the
+  page. Over a landing slot its edge turns `accent` and grows to 2 px (`motion::HOVER`).
+- **Settle.** Let go, the task takes the slot's place with nothing sliding back, and its row
+  glows `accent` (16 % wash, 70 % edge) fading out over 0.7 s.
+
+With Animations off it all happens at once and nothing glows. `panel::section` does this.
+
+Subtasks (in the panel, the editor and the card) show a 2 px `accent` line in the gap where the
+row would land; the row held stays lit with a faint wash. `controls::Reorder` does this for a
+list of rows.
 
 ### The task panel
 

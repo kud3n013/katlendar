@@ -74,6 +74,12 @@ fixed! {
     new_list = "new_list";
     /// the card of details beside a clicked block or task
     peek = "peek";
+    /// how tall the panel row of the task being carried is
+    drag_row_h = "drag_row_h";
+    /// set while the task carried is over a landing slot in the panel
+    drag_over_slot = "drag_over_slot";
+    /// the task last let go at a new place in the panel, and when
+    just_moved = "just_moved";
     /// the layer the dragged block's ghost is painted on
     ghost = "ghost";
 
@@ -129,6 +135,9 @@ keyed! {
     task_row = "row";
     /// whether a task's subtasks are unfolded under its row, by its id
     subtasks = "subtasks";
+    /// a panel section's landing slot and the motion of its rows while a
+    /// task is carried over them
+    drop_gap = "drop_gap";
     /// the small name field under a "+" beside a dropdown
     add_text = "add_text";
     /// the month a date picker shows
