@@ -35,12 +35,14 @@ impl App {
                 bottom: 0,
             }))
             .show(ui, |ui| {
+                let space = panel_space(ui, "rail");
                 self.rail_tools_panel(ui, ctx, c, Some(side));
                 egui::CentralPanel::default()
                     .frame(egui::Frame::new().fill(side))
                     .show(ui, |ui| {
                         hot = self.rail_icons(ui, ctx, c, &shelves);
                     });
+                context_menu(&space, |ui| self.panel_menu(ui, true));
             });
         self.measure(out.response.rect, right, true);
         self.ui_flyer(ctx, out.response.rect, right, hot, &groups);
@@ -103,6 +105,7 @@ impl App {
                 .id_salt("rail")
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .show(ui, |ui| {
+                    let space = scroll_space(ui, "railicons");
                     ui.vertical_centered(|ui| {
                         ui.spacing_mut().item_spacing.y = 4.0;
                         let mut pinned = false;
@@ -132,6 +135,7 @@ impl App {
                             self.start_new_list(pos2(x, b.rect.top() - 6.0), pivot);
                         }
                     });
+                    context_menu(&space, |ui| self.panel_menu(ui, true));
                 });
         });
         hot

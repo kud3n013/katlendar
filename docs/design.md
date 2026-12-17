@@ -231,6 +231,11 @@ The bottom row (a column on the rail) holds one icon per job, each with a toolti
 search, the command bar, help and settings. Help is a menu with the guide and the keyboard
 shortcuts, so no two icons read as help.
 
+A right click on the panel's empty space, its title or a heading without a menu of its own
+(a pinned group, Completed) opens the panel's menu (`App::panel_menu`): new task and list, plan,
+fold or open every list, the list options, archive, which side the panel sits on, and hiding it.
+The rail has the same menu without the folding. A list's heading keeps its own menu.
+
 ### The (i) icon
 
 It is 14 px, `muted`, and turns `text` on hover. It sits 4 px after the name it explains, on the
