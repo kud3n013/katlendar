@@ -87,6 +87,9 @@ pub struct Aids {
     /// `KATLENDAR_SUBTASKS=<title>`: the task of that name has its subtasks
     /// unfolded in the panel
     pub subtasks: Option<String>,
+    /// `KATLENDAR_RENAME=<title>[#<n>]`: the task of that name is being
+    /// renamed in its list, or its nth subtask (from 0) with `#n`
+    pub rename: Option<String>,
     /// `KATLENDAR_QUICK=<text>`: the new task bar (Ctrl+T) open with that typed in
     pub quick: Option<String>,
     /// `KATLENDAR_LIST_EDIT=<list>`: that list has an icon and its editor is open
@@ -173,6 +176,7 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         show_newtask: set("SHOW_NEWTASK"),
         show_task: set("SHOW_TASK"),
         subtasks: set("SUBTASKS"),
+        rename: set("RENAME"),
         quick: set("QUICK"),
         list_edit: set("LIST_EDIT"),
         new_list: on("NEW_LIST"),
