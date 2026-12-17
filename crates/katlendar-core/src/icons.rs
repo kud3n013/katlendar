@@ -99,3 +99,4 @@ pub const LIST_ICONS: [&str; 19] = [
 // as the icon of a task list that comes from that service.
 pub const TODOIST: &str = "\u{f8e0}";
 pub const NEXTCLOUD: &str = "\u{f8e1}";
+pub const CLICKUP: &str = "\u{f8e2}";

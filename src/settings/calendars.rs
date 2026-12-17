@@ -44,6 +44,7 @@ impl App {
                     "office 365",
                     "entra",
                     "todoist",
+                    "clickup",
                     "api token",
                     "tasks",
                     "to-do",
@@ -72,7 +73,7 @@ impl App {
             tr("Bring calendars in from a link or from an account. Pick a kind to set it up."),
         );
         // one button per kind; the chosen one shows its form below
-        const KINDS: [(u8, &str); 7] = [
+        const KINDS: [(u8, &str); 8] = [
             (1, later("Calendar feed")),
             (2, "CalDAV"),
             (3, "Nextcloud"),
@@ -80,11 +81,13 @@ impl App {
             (5, "Microsoft"),
             (6, "Proton"),
             (7, "Todoist"),
+            (8, "ClickUp"),
         ];
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(theme::space::ITEM, theme::space::ITEM);
             // each as wide as its name needs, and what is left of the row
-            // shared out, so they fill one line where they fit
+            // shared out, so they fill one line where they fit; where they
+            // don't, the lines share them evenly, none left on its own
             let font = FontId::proportional(theme::size::UI);
             let natural: Vec<f32> = KINDS
                 .iter()
@@ -96,15 +99,31 @@ impl App {
                         + 2.0 * ui.spacing().button_padding.x
                 })
                 .collect();
-            let gaps = theme::space::ITEM * (KINDS.len() - 1) as f32;
-            let extra = ((ui.available_width() - gaps - natural.iter().sum::<f32>())
-                / KINDS.len() as f32)
-                .floor()
-                .max(0.0);
-            for ((kind, label), natural) in KINDS.into_iter().zip(natural) {
+            let room = ui.available_width();
+            // what is left of a line of these, shared out among them, less
+            // a point each that rounding to whole pixels may take
+            let extra = |line: &[f32]| {
+                let gaps = theme::space::ITEM * (line.len() - 1) as f32;
+                ((room - gaps - line.iter().sum::<f32>()) / line.len() as f32 - 1.0).floor()
+            };
+            let per_line = (1..=KINDS.len())
+                .map(|lines| KINDS.len().div_ceil(lines))
+                .find(|&per| natural.chunks(per).all(|line| extra(line) >= 0.0))
+                .unwrap_or(1);
+            let widths: Vec<f32> = natural
+                .chunks(per_line)
+                .flat_map(|line| {
+                    let more = extra(line).max(0.0);
+                    line.iter().map(move |w| w + more)
+                })
+                .collect();
+            for (i, ((kind, label), width)) in KINDS.into_iter().zip(widths).enumerate() {
+                if i > 0 && i % per_line == 0 {
+                    ui.end_row();
+                }
                 let on = self.sub_kind == kind;
                 let b = egui::Button::new(RichText::new(tr(label)).size(theme::size::UI))
-                    .min_size(vec2(natural + extra, 48.0))
+                    .min_size(vec2(width, 48.0))
                     .corner_radius(theme::radius::CONTROL)
                     .fill(mix(side, text, if on { 0.2 } else { 0.09 }))
                     .stroke(Stroke::new(
@@ -259,6 +278,25 @@ impl App {
                         });
                         ui.add_space(theme::space::TIGHT);
                         ui.label(RichText::new(tr("katlendar is not created by, affiliated with, or supported by Todoist.")).size(theme::size::LABEL).color(muted));
+                    }
+                    8 => {
+                        help(ui, tr("Each ClickUp List comes in as a task list, and stays in step both ways: tasks you add, change, finish or delete here are sent to ClickUp."));
+                        help(ui, tr("Paste your personal API token. In ClickUp, open Settings > Apps, generate it under API Token and copy it; it starts with pk_. It is kept in your desktop's keyring, never in katlendar's files. Anyone with the token can read and change your tasks, so don't share it."));
+                        setup_links(ui, &[(tr("Open ClickUp's app settings"), crate::sync::clickup::TOKEN_PAGE)]);
+                        let r = field(ui, &mut self.acct_pass, tr("API token"), true);
+                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        let connecting = self.data.accounts.iter().any(|a| a.clickup && a.home.is_none() && self.sync.syncing.contains(&a.id));
+                        ui.horizontal(|ui| {
+                            if (go(ui, tr("Connect"), !connecting) || enter) && !connecting {
+                                self.connect_clickup(ctx);
+                            }
+                            if connecting {
+                                ui.spinner();
+                                ui.label(RichText::new(tr("Connecting…")).size(theme::size::UI).color(muted));
+                            }
+                        });
+                        ui.add_space(theme::space::TIGHT);
+                        ui.label(RichText::new(tr("katlendar is not created by, affiliated with, or supported by ClickUp.")).size(theme::size::LABEL).color(muted));
                     }
                     _ => {
                         let builtin = !crate::sync::graph::CLIENT_ID.is_empty();
@@ -522,6 +560,8 @@ impl App {
                                 .unwrap_or_default();
                             let kind = if a.todoist {
                                 tr("Todoist account")
+                            } else if a.clickup {
+                                tr("ClickUp account")
                             } else if a.proton {
                                 tr("Proton account")
                             } else if a.microsoft {
