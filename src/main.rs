@@ -269,14 +269,28 @@ fn main() {
         if !tray::CLOSES_TO_HIDE || !a.hidden || a.quitting {
             return;
         }
-        let Some((msg, token)) = a.tray.as_ref().and_then(|t| t.recv()) else {
-            return;
+        // with no window there is no `logic` to answer CLI and MCP requests,
+        // so the listener wakes this wait through the tray's channel instead
+        let ctx = egui::Context::default();
+        if let Some(t) = &a.tray {
+            a.wake_ipc_with(t.ipc_waker());
+        }
+        // what came in while the window was closing
+        a.poll_ipc(&ctx);
+        let (msg, token) = loop {
+            let Some((msg, token)) = a.tray.as_ref().and_then(|t| t.recv()) else {
+                return;
+            };
+            if msg != tray::Msg::Ipc {
+                break (msg, token);
+            }
+            a.poll_ipc(&ctx);
         };
         match msg {
             tray::Msg::Quit => return,
             tray::Msg::NewEvent => a.after_open = Some(Cmd::NewEvent),
             tray::Msg::NewTask => a.after_open = Some(Cmd::NewTask),
-            tray::Msg::Toggle | tray::Msg::Open | tray::Msg::Lost => {}
+            tray::Msg::Toggle | tray::Msg::Open | tray::Msg::Lost | tray::Msg::Ipc => {}
         }
         // Wayland lets the new window come to the front with the click's token
         if let Some(t) = token {
