@@ -88,7 +88,7 @@ impl Client {
         ) {
             Ok(Response::Ask { answer }) => Ok(answer),
             Ok(Response::Error { message }) => Err(Error::Remote(message)),
-            Ok(Response::Run { .. } | Response::Preview { .. }) => {
+            Ok(Response::Run { .. } | Response::Preview { .. } | Response::Handover { .. }) => {
                 Err(Error::Protocol("non-ask response to ask"))
             }
             Err(error) if can_fallback(&error) => {
@@ -125,7 +125,7 @@ impl Client {
         ) {
             Ok(Response::Run { result }) => result.map_err(Error::Refused),
             Ok(Response::Error { message }) => Err(Error::Remote(message)),
-            Ok(Response::Ask { .. } | Response::Preview { .. }) => {
+            Ok(Response::Ask { .. } | Response::Preview { .. } | Response::Handover { .. }) => {
                 Err(Error::Protocol("non-run response to run"))
             }
             Err(error) if can_fallback(&error) => {
