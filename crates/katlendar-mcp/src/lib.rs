@@ -128,13 +128,16 @@ impl KatlendarMcp {
     }
     fn store_error(error: OpenError) -> McpError {
         let message = match error {
-            OpenError::AlreadyOpen => {
-                "Katlendar is already open; IPC should be used while the window holds the lock"
-            }
+            // the store is only opened when no window answered on the socket
+            OpenError::AlreadyOpen => format!(
+                "Katlendar is open, but its window did not answer at {}; start the MCP server \
+                 with the same XDG_RUNTIME_DIR as the window",
+                ipc::endpoint_path().display()
+            ),
             OpenError::NoData => {
-                "Katlendar has no data yet; open it once before using the MCP server"
+                "Katlendar has no data yet; open it once before using the MCP server".into()
             }
-            OpenError::LockUnavailable => "Katlendar's data lock could not be acquired",
+            OpenError::LockUnavailable => "Katlendar's data lock could not be acquired".into(),
         };
         McpError::internal_error(message, None)
     }
@@ -200,7 +203,10 @@ impl KatlendarMcp {
     }
 
     fn agent_error(error: AgentError) -> McpError {
-        McpError::internal_error(format!("agent access failed: {error:?}"), None)
+        match error {
+            AgentError::Open(error) => Self::store_error(error),
+            error => McpError::internal_error(format!("agent access failed: {error:?}"), None),
+        }
     }
 
     fn agent_mutation(
