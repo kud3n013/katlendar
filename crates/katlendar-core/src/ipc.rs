@@ -127,10 +127,7 @@ impl From<serde_json::Error> for Error {
 pub fn endpoint_path() -> PathBuf {
     #[cfg(unix)]
     {
-        return std::env::var_os("XDG_RUNTIME_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| std::env::temp_dir().join("katlendar-runtime"))
-            .join("katlendar.sock");
+        return runtime_dir(std::env::var_os("XDG_RUNTIME_DIR")).join("katlendar.sock");
     }
     #[cfg(windows)]
     {
@@ -141,6 +138,33 @@ pub fn endpoint_path() -> PathBuf {
     }
     #[allow(unreachable_code)]
     PathBuf::from("katlendar.sock")
+}
+/// The folder that holds the socket. Both ends must find the same one, but
+/// an agent host may start the MCP server with a bare environment (Claude
+/// Desktop passes only HOME, LOGNAME, PATH, SHELL and USER), while the window
+/// starts in the desktop session with `XDG_RUNTIME_DIR` set. Without it, the
+/// session's folder is still `/run/user/<uid>` on Linux, so look there before
+/// falling back to the temp folder.
+#[cfg(unix)]
+fn runtime_dir(xdg: Option<std::ffi::OsString>) -> PathBuf {
+    if let Some(dir) = xdg.filter(|dir| !dir.is_empty()) {
+        return dir.into();
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(dir) = user_run_dir() {
+        return dir;
+    }
+    std::env::temp_dir().join("katlendar-runtime")
+}
+/// `/run/user/<uid>` when it exists and is this user's.
+#[cfg(target_os = "linux")]
+fn user_run_dir() -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    // /proc/self belongs to the process's user; std has no getuid
+    let uid = std::fs::metadata("/proc/self").ok()?.uid();
+    let dir = PathBuf::from(format!("/run/user/{uid}"));
+    let meta = std::fs::metadata(&dir).ok()?;
+    (meta.is_dir() && meta.uid() == uid).then_some(dir)
 }
 fn name() -> Result<Name<'static>, Error> {
     endpoint_path()
@@ -776,5 +800,23 @@ pub(crate) mod tests {
             request(&ask()),
             Err(Error::EndpointUnavailable(_))
         ));
+    }
+
+    /// An MCP server started with a bare environment (no XDG_RUNTIME_DIR)
+    /// must still find the socket of a window started in the session.
+    #[cfg(unix)]
+    #[test]
+    fn a_bare_environment_finds_the_session_folder() {
+        let set = PathBuf::from("/some/runtime");
+        assert_eq!(runtime_dir(Some(set.clone().into())), set);
+        let bare = runtime_dir(None);
+        assert_eq!(runtime_dir(Some("".into())), bare);
+        #[cfg(target_os = "linux")]
+        if let Some(run) = user_run_dir() {
+            assert_eq!(bare, run);
+            assert!(run.starts_with("/run/user"));
+            return;
+        }
+        assert_eq!(bare, std::env::temp_dir().join("katlendar-runtime"));
     }
 }

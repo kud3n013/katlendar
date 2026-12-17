@@ -24,6 +24,9 @@ pub enum Msg {
     Quit,
     /// the tray went away: a hidden window comes back, or it could not be found
     Lost,
+    /// a CLI or MCP request waits while the window is closed to the tray;
+    /// sent by the IPC listener, not by the icon (see [`Tray::ipc_waker`])
+    Ipc,
 }
 
 /// What the tray's own thread or callbacks share with the window.
@@ -104,6 +107,14 @@ impl Tray {
     #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
     pub fn recv(&self) -> Option<(Msg, Option<String>)> {
         self.rx.recv().ok()
+    }
+
+    /// Wakes whoever waits in [`Tray::recv`] with [`Msg::Ipc`]: while the
+    /// window is closed to the tray there is no context to wake, and main
+    /// waits on the tray's channel instead.
+    pub fn ipc_waker(&self) -> impl Fn() + Send + Sync + 'static {
+        let shared = self.shared.clone();
+        move || shared.send(Msg::Ipc, None)
     }
 }
 
@@ -337,6 +348,8 @@ impl crate::App {
                 Msg::Quit => self.quit(ctx),
                 Msg::Lost if self.hidden => self.show_window(ctx),
                 Msg::Lost => {}
+                // the window's own `logic` answers requests while it exists
+                Msg::Ipc => {}
             }
         }
         if ctx.input(|i| i.viewport().close_requested())

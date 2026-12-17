@@ -242,13 +242,19 @@ fn print_agent_error(error: AgentError, json_output: bool) -> i32 {
         AgentError::Refused(refusal) => print_refusal(refusal, json_output),
         AgentError::Open(error) => {
             let (code, message) = match error {
-                OpenError::AlreadyOpen => {
-                    (DATA_ERROR, "data is locked by another Katlendar process")
-                }
-                OpenError::LockUnavailable => {
-                    (DATA_ERROR, "could not acquire the Katlendar data lock")
-                }
-                OpenError::NoData => (DATA_ERROR, "no Katlendar data exists yet"),
+                // the store is only opened when no window answered on the socket
+                OpenError::AlreadyOpen => (
+                    DATA_ERROR,
+                    format!(
+                        "Katlendar is open, but its window did not answer at {}",
+                        katlendar_core::ipc::endpoint_path().display()
+                    ),
+                ),
+                OpenError::LockUnavailable => (
+                    DATA_ERROR,
+                    "could not acquire the Katlendar data lock".to_string(),
+                ),
+                OpenError::NoData => (DATA_ERROR, "no Katlendar data exists yet".to_string()),
             };
             if json_output {
                 print_json(json!({"ok": false, "error": message}));
