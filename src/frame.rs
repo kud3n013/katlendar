@@ -362,6 +362,17 @@ impl eframe::App for App {
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| self.list_options(ui));
+        } else if let Some(rail) = match self.demo_menu.as_deref() {
+            Some("panel") => Some(false),
+            Some("rail") => Some(true),
+            _ => None,
+        } {
+            egui::Window::new("menu")
+                .id(ids::demo_menu())
+                .title_bar(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| self.panel_menu(ui, rail));
         } else if self.demo_menu.as_deref() == Some("help") {
             egui::Window::new("menu")
                 .id(ids::demo_menu())

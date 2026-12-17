@@ -63,6 +63,14 @@ pub const NOTEBOOK_PEN: &str = "\u{e596}"; // notebook-pen
 pub const ALIGN_LEFT: &str = "\u{e185}"; // align-left
 pub const GAUGE: &str = "\u{e1bf}"; // gauge
 pub const LIST_CHECKS: &str = "\u{e1d0}"; // list-checks
+pub const LIST_PLUS: &str = "\u{e23f}"; // list-plus
+pub const FILTER_X: &str = "\u{e3b5}"; // filter-x
+pub const PANEL_LEFT: &str = "\u{e12a}"; // panel-left
+pub const PANEL_RIGHT: &str = "\u{e431}"; // panel-right
+pub const PANEL_LEFT_CLOSE: &str = "\u{e21c}"; // panel-left-close
+pub const PANEL_LEFT_OPEN: &str = "\u{e21d}"; // panel-left-open
+pub const PANEL_RIGHT_CLOSE: &str = "\u{e432}"; // panel-right-close
+pub const PANEL_RIGHT_OPEN: &str = "\u{e434}"; // panel-right-open
 
 /// What a task list can show in place of its ring.
 pub const LIST_ICONS: [&str; 19] = [

@@ -122,6 +122,9 @@ keyed! {
     list_add = "listadd";
     /// a list's icon on the rail
     rail_icon = "railicon";
+    /// the empty space of the task panel or its rail, which opens the
+    /// panel's right-click menu: the whole panel, or behind its lists
+    panel_space = "panelspace";
     /// a task row of the panel
     task_row = "row";
     /// whether a task's subtasks are unfolded under its row, by its id
