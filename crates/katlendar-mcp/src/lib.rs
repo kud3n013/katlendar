@@ -55,6 +55,26 @@ pub struct SubtaskArgs {
     pub done: bool,
 }
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+pub struct MoveSubtaskArgs {
+    /// The task id.
+    pub task: u64,
+    /// The subtask to move, counted from 0 as in tick_subtask.
+    pub from: usize,
+    /// The subtask it goes before, counted as they are now; the number of subtasks puts it last.
+    pub to: usize,
+}
+#[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+pub struct MoveTaskArgs {
+    /// The task to move.
+    pub id: u64,
+    /// The task it goes beside.
+    pub next_to: u64,
+    /// True to put it after next_to, false before.
+    pub after: bool,
+    /// Optional task-list id to move it to as well; 0 is the Inbox.
+    pub list: Option<u64>,
+}
+#[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct NameArgs {
     /// Name to add.
     pub name: String,
@@ -478,6 +498,43 @@ impl KatlendarMcp {
         )
     }
     #[tool(
+        name = "move_subtask",
+        description = "Move one subtask of a task to another place in its checklist, with the lines indented under it. Mutating; returns not_found for an index past the last."
+    )]
+    pub async fn move_subtask(
+        &self,
+        Parameters(args): Parameters<MoveSubtaskArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::mutation(
+            Command::MoveSubtask {
+                of: NoteOf::Task(args.task),
+                from: args.from,
+                to: args.to,
+            },
+            Local::now().naive_local(),
+            false,
+        )
+    }
+    #[tool(
+        name = "move_task",
+        description = "Put a task before or after another in the user's own task order (the panel's \"My order\"), optionally moving it to another task list too. Mutating; read-only lists are refused."
+    )]
+    pub async fn move_task(
+        &self,
+        Parameters(args): Parameters<MoveTaskArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::mutation(
+            Command::MoveTask {
+                id: args.id,
+                next_to: args.next_to,
+                after: args.after,
+                list: args.list,
+            },
+            Local::now().naive_local(),
+            false,
+        )
+    }
+    #[tool(
         name = "create_task",
         description = "Create a task through the GUI-first agent client, falling back to the direct store only when no GUI endpoint exists. This mutates data and returns structured outcome/refusal fields plus created event_id/task_id. earliest prevents planning before a date; priority uses 0 for none, 1-3 high, 4-5 medium, and 6-9 low; tags attach searchable labels. The current core API creates a first scheduled block; omit start to use now."
     )]
@@ -648,6 +705,8 @@ mod tests {
             "split_session",
             "delete_event",
             "tick_subtask",
+            "move_subtask",
+            "move_task",
             "create_task",
             "create_event",
         ] {

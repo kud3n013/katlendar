@@ -230,3 +230,156 @@ pub fn button_row<R>(
     })
     .inner
 }
+
+/// How a tick box is painted: its colours, and how far it is hovered.
+#[derive(Clone, Copy)]
+pub struct TickLook {
+    /// what a done box is filled with; a hovered open one is tinted with it
+    pub fill: Color32,
+    /// an open box's outline at rest
+    pub edge: Color32,
+    /// the page under it: a hovered done box lightens toward it
+    pub side: Color32,
+    /// 0..1, how far it is hovered
+    pub hot: f32,
+}
+
+/// The box of a task or a subtask, in `r`: a squircle, like every other
+/// box in the app. Open, an outline that turns `fill` while hovered, with
+/// a faint tick of what a click does; done, filled with `fill` under a
+/// white tick.
+pub fn paint_tick_box(p: &egui::Painter, r: egui::Rect, done: bool, look: TickLook) {
+    let s = r.width();
+    let radius = s * 0.32;
+    let c = r.center();
+    let tick = vec![
+        c + egui::vec2(-0.24 * s, 0.01 * s),
+        c + egui::vec2(-0.07 * s, 0.18 * s),
+        c + egui::vec2(0.25 * s, -0.16 * s),
+    ];
+    let line = (s * 0.12).clamp(1.5, theme::stroke::FOCUS);
+    let hot = look.hot;
+    if done {
+        // a little lighter while hovered, so it still answers the pointer
+        theme::fill_squircle(p, r, radius, theme::mix(look.fill, look.side, 0.15 * hot));
+        p.add(egui::Shape::line(tick, Stroke::new(line, Color32::WHITE)));
+    } else {
+        if hot > 0.0 {
+            theme::fill_squircle(p, r, radius, look.fill.gamma_multiply(0.10 * hot));
+            p.add(egui::Shape::line(
+                tick,
+                Stroke::new(line, look.fill.gamma_multiply(0.55 * hot)),
+            ));
+        }
+        let inset = r.shrink(0.75);
+        theme::stroke_squircle(
+            p,
+            inset,
+            radius - 0.75,
+            Stroke::new(1.5, theme::mix(look.edge, look.fill, hot)),
+        );
+    }
+}
+
+/// Rows a person can drag into another order. Each row is drawn through
+/// [`Reorder::row`], and dragging anywhere on it picks it up; what is on it
+/// (a box, a link) keeps its clicks. While one is held a line shows where
+/// it would land, and [`Reorder::finish`] gives back `(from, to)` once it
+/// is let go: `to` is the row it goes before, counted as the rows are now
+/// (the number of rows for after the last).
+pub struct Reorder {
+    id: Id,
+    rows: Vec<egui::Rect>,
+    held: Option<usize>,
+    /// a row clicked, not dragged
+    pub clicked: bool,
+}
+
+impl Reorder {
+    pub fn new(ui: &egui::Ui, id: Id) -> Self {
+        Reorder {
+            id,
+            rows: vec![],
+            held: ui.data(|d| d.get_temp::<usize>(id)),
+            clicked: false,
+        }
+    }
+
+    /// Draws the next row with `add`. Its drag is sensed under what `add`
+    /// puts on it, so those keep their clicks.
+    pub fn row<R>(&mut self, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+        let i = self.rows.len();
+        let out = ui.scope_builder(
+            egui::UiBuilder::new()
+                .id_salt(("reorder row", i))
+                .sense(egui::Sense::click_and_drag()),
+            add,
+        );
+        let (r, resp) = (out.response.rect, out.response);
+        if resp.drag_started() {
+            ui.data_mut(|d| d.insert_temp(self.id, i));
+            self.held = Some(i);
+        }
+        self.clicked |= resp.clicked();
+        if self.held == Some(i) {
+            // the row held stays lit where it was
+            theme::fill_squircle(
+                ui.painter(),
+                r.expand(2.0),
+                theme::radius::CHIP,
+                ui.visuals().text_color().gamma_multiply(0.08),
+            );
+        } else if self.held.is_none() && resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        }
+        self.rows.push(r);
+        out.inner
+    }
+
+    /// Shows where the row held would land and, once let go, where it went.
+    pub fn finish(self, ui: &egui::Ui, accent: Color32) -> Option<(usize, usize)> {
+        let from = self.held?;
+        let (down, pos) = ui.input(|i| (i.pointer.any_down(), i.pointer.latest_pos()));
+        let to = pos.map(|p| drop_slot(&self.rows, p.y));
+        if down {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            if let Some(to) = to.filter(|t| *t != from && *t != from + 1) {
+                paint_slot(ui.painter(), &self.rows, to, accent);
+            }
+            return None;
+        }
+        ui.data_mut(|d| d.remove_temp::<usize>(self.id));
+        to.filter(|t| *t != from && *t != from + 1)
+            .map(|t| (from, t))
+    }
+}
+
+/// Which gap of `rows` the height `y` is nearest: the row it would go
+/// before, or the number of rows for after the last.
+pub fn drop_slot(rows: &[egui::Rect], y: f32) -> usize {
+    rows.iter()
+        .position(|r| y < r.center().y)
+        .unwrap_or(rows.len())
+}
+
+/// The line that shows where a dragged row would land: in the gap before
+/// row `slot` of `rows`, as wide as they are.
+pub fn paint_slot(p: &egui::Painter, rows: &[egui::Rect], slot: usize, accent: Color32) {
+    let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
+        return;
+    };
+    let y = if slot == 0 {
+        first.top()
+    } else if slot >= rows.len() {
+        last.bottom()
+    } else {
+        (rows[slot - 1].bottom() + rows[slot].top()) / 2.0
+    };
+    let (l, r) = rows
+        .iter()
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(l, r), x| {
+            (l.min(x.left()), r.max(x.right()))
+        });
+    let bar = egui::Rect::from_min_max(egui::pos2(l, y - 1.0), egui::pos2(r, y + 1.0));
+    p.rect_filled(bar, 1.0, accent);
+}

@@ -775,3 +775,90 @@ fn app_clone(app: &App) -> App {
     copy.data = app.data.clone();
     copy
 }
+
+/// The task editor's fields drawn headless, editing a task with `notes`.
+fn task_form_with(notes: &str) -> egui_kittest::Harness<'static, App> {
+    let mut app = app_with_event();
+    let id = app.data.new_id();
+    app.data.tasks.push(Task {
+        id,
+        title: "Pack".into(),
+        notes: notes.into(),
+        ..Default::default()
+    });
+    app.edit_task(id);
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(500.0, 900.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, app: &mut App| {
+                let mut ed = app.task_editor.take().unwrap();
+                app.task_form(ui, &mut ed);
+                app.task_editor = Some(ed);
+            },
+            app,
+        );
+    h.run_steps(3);
+    h
+}
+
+fn press_at(h: &mut egui_kittest::Harness<'static, App>, at: egui::Pos2, pressed: bool) {
+    h.input_mut().events.push(egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    });
+    h.run();
+}
+
+fn click_at(h: &mut egui_kittest::Harness<'static, App>, at: egui::Pos2) {
+    h.input_mut().events.push(egui::Event::PointerMoved(at));
+    h.run();
+    press_at(h, at, true);
+    press_at(h, at, false);
+    h.run_steps(2);
+}
+
+/// In the editor a checklist item's box ticks it, a drag moves it, and a
+/// click on its words opens the notes to type in.
+#[test]
+fn the_editors_checklist_ticks_drags_and_opens() {
+    use egui_kittest::kittest::Queryable;
+    const NOTES: &str = "- [ ] one\n- [ ] two\n- [ ] three";
+    let notes = |h: &egui_kittest::Harness<'static, App>| {
+        h.state().task_editor.as_ref().unwrap().task.notes.clone()
+    };
+    let mut h = task_form_with(NOTES);
+    let two = h.get_by_label("two").rect();
+    click_at(&mut h, pos2(two.left() - 12.5, two.center().y));
+    assert_eq!(notes(&h), "- [ ] one\n- [x] two\n- [ ] three");
+
+    let mut h = task_form_with(NOTES);
+    let (one, three) = (h.get_by_label("one").rect(), h.get_by_label("three").rect());
+    let (from, to) = (
+        one.center(),
+        pos2(one.center().x + 30.0, three.bottom() + 2.0),
+    );
+    h.input_mut().events.push(egui::Event::PointerMoved(from));
+    h.run();
+    press_at(&mut h, from, true);
+    for i in 1..=8 {
+        let at = from + (to - from) * (i as f32 / 8.0);
+        h.input_mut().events.push(egui::Event::PointerMoved(at));
+        h.run();
+    }
+    press_at(&mut h, to, false);
+    h.run_steps(2);
+    assert_eq!(notes(&h), "- [ ] two\n- [ ] three\n- [ ] one");
+
+    let mut h = task_form_with(NOTES);
+    let two = h.get_by_label("two").rect().center();
+    click_at(&mut h, two);
+    assert!(
+        h.query_by_label("two").is_none(),
+        "the text field took its place"
+    );
+    assert_eq!(notes(&h), NOTES);
+}

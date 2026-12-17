@@ -133,3 +133,101 @@ fn the_rail_has_the_menu_too() {
     h.run_steps(2);
     assert!(h.state().data.prefs.sidebar_open);
 }
+
+/// Holds the left button at `from` and lets go at `to`, moving there in
+/// steps as a hand does.
+fn drag(h: &mut Harness<'static, App>, from: egui::Pos2, to: egui::Pos2) {
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    h.input_mut().events.push(egui::Event::PointerMoved(from));
+    h.run();
+    h.input_mut().events.push(button(from, true));
+    h.run();
+    for i in 1..=8 {
+        let at = from + (to - from) * (i as f32 / 8.0);
+        h.input_mut().events.push(egui::Event::PointerMoved(at));
+        h.run();
+    }
+    h.input_mut().events.push(button(to, false));
+    h.run_steps(3);
+}
+
+/// Where a task is in the panel's own order.
+fn place(h: &Harness<'static, App>, title: &str) -> usize {
+    let d = &h.state().data;
+    d.tasks.iter().position(|t| t.title == title).unwrap()
+}
+
+/// The first label of the panel with these words.
+fn label(h: &Harness<'static, App>, words: &str) -> egui::Rect {
+    h.query_all_by_label(words).next().unwrap().rect()
+}
+
+#[test]
+fn a_task_dragged_in_its_list_stays_where_it_is_let_go() {
+    let mut h = panel(vec2(500.0, 1600.0), true);
+    assert!(place(&h, "Prepare slides") < place(&h, "Review the budget"));
+    let from = label(&h, "Prepare slides").center();
+    // under the last task of Due soon: its chips' line
+    let last = label(&h, "Review the budget");
+    drag(&mut h, from, pos2(from.x, last.bottom() + 12.0));
+    assert_eq!(
+        place(&h, "Prepare slides"),
+        place(&h, "Review the budget") + 1
+    );
+    assert!(h.state().drag_task.is_none());
+}
+
+#[test]
+fn subtasks_tick_and_drag_into_another_order() {
+    let mut h = panel(vec2(500.0, 1600.0), true);
+    let id = h
+        .state()
+        .data
+        .tasks
+        .iter()
+        .find(|t| t.title == "Send the invoice")
+        .unwrap()
+        .id;
+    h.ctx.data_mut(|d| d.insert_temp(ids::subtasks(id), true));
+    h.run_steps(3);
+    let notes = |h: &Harness<'static, App>| h.state().data.task(id).unwrap().notes.clone();
+    // the box in front of the words takes a click, under the rows' drag
+    let fill = label(&h, "Fill in the template");
+    let boxed = pos2(fill.left() - 12.5, fill.center().y);
+    h.input_mut().events.push(egui::Event::PointerMoved(boxed));
+    h.run();
+    for pressed in [true, false] {
+        h.input_mut().events.push(egui::Event::PointerButton {
+            pos: boxed,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        });
+        h.run();
+    }
+    h.run_steps(2);
+    assert!(
+        notes(&h).contains("- [x] Fill in the template"),
+        "{}",
+        notes(&h)
+    );
+    // the first, dragged under the last
+    let from = label(&h, "Count the hours").center();
+    let last = label(&h, "billing@example.com");
+    drag(&mut h, from, pos2(from.x + 40.0, last.bottom() + 2.0));
+    let lines: Vec<String> = notes(&h).lines().map(str::to_string).collect();
+    assert_eq!(
+        lines[2..],
+        [
+            "- [x] Fill in the template",
+            "- [ ] Send it to `billing@example.com`",
+            "- [x] Count the hours"
+        ],
+        "{lines:?}"
+    );
+}

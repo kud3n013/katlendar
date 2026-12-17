@@ -379,7 +379,7 @@ impl App {
         );
         let pal = &self.pal;
         let mut act: Option<Act> = None;
-        let mut tick: Option<(NoteOf, usize, bool)> = None;
+        let mut tick: Option<(NoteOf, crate::markdown::NoteAct)> = None;
         let mut close = false;
         let out = egui::Window::new("peek")
             .id(ids::peek())
@@ -399,12 +399,8 @@ impl App {
         if !close && act.is_none() {
             self.peek = Some(peek);
         }
-        if let Some((on, index, done)) = tick {
-            let r = self.act(crate::api::Command::TickSubtask {
-                of: on,
-                index,
-                done,
-            });
+        if let Some(cmd) = tick.and_then(|(of, note)| note.command(of)) {
+            let r = self.act(cmd);
             self.tell(ctx, &r);
         }
         let Some(act) = act else { return };
@@ -431,13 +427,14 @@ impl App {
 
 /// Draws a card: its buttons at the top right, the title beside a bar of
 /// its colour, then its rows. Gives back the button pressed; `close` is set
-/// when the card is closed, `tick` when an item of its notes is ticked.
+/// when the card is closed, `tick` when an item of its notes is ticked or
+/// dragged to another place.
 fn peek_card_ui(
     ui: &mut egui::Ui,
     pal: &crate::Palette,
     card: &Card,
     close: &mut bool,
-    tick: &mut Option<(NoteOf, usize, bool)>,
+    tick: &mut Option<(NoteOf, crate::markdown::NoteAct)>,
 ) -> Option<Act> {
     let mut act = None;
     let c = (pal.bg, pal.muted, pal.text);
@@ -547,8 +544,8 @@ fn peek_card_ui(
                     theme::size::BODY,
                     row.ticks.is_some(),
                 );
-                if let (Some(on), Some((i, done))) = (row.ticks, t) {
-                    *tick = Some((on, i, done));
+                if let (Some(on), Some(act)) = (row.ticks, t) {
+                    *tick = Some((on, act));
                 }
             } else {
                 ui.add(
