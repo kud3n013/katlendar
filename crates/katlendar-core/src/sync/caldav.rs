@@ -381,6 +381,7 @@ impl CalDav {
         base: &str,
         body: &str,
         now: NaiveDateTime,
+        keep_outliers: bool,
     ) -> Result<(Vec<FeedEvent>, Vec<FeedTask>), SyncError> {
         let doc = Document::parse(body).map_err(|_| Self::bad_answer())?;
         let mut out = vec![];
@@ -394,7 +395,12 @@ impl CalDav {
             };
             let etag = prop(resp, "getetag").map(text_of);
             let text: String = data.children().filter_map(|c| c.text()).collect();
-            let Ok(feed) = ics::parse(&text, now) else {
+            let parsed = if keep_outliers {
+                ics::parse_keeping_outliers(&text, now)
+            } else {
+                ics::parse(&text, now)
+            };
+            let Ok(feed) = parsed else {
                 continue;
             };
             let href = join(base, &href);
@@ -434,7 +440,7 @@ impl CalDav {
         };
         let body = format!("<c:calendar-query {NS}><d:prop><d:getetag/><c:calendar-data/></d:prop><c:filter><c:comp-filter name=\"VCALENDAR\">{filter}</c:comp-filter></c:filter></c:calendar-query>");
         let r = self.ask("REPORT", &cal.id, Some("1"), &body)?;
-        let (upserts, found) = Self::events_in(&r.url, &r.body, now)?;
+        let (upserts, found) = Self::events_in(&r.url, &r.body, now, false)?;
         let state = format!(
             "{}|{}",
             now.date().format("%Y-%m-%d"),
@@ -501,7 +507,8 @@ impl CalDav {
                 .collect();
             let body = format!("<c:calendar-multiget {NS}><d:prop><d:getetag/><c:calendar-data/></d:prop>{hrefs}</c:calendar-multiget>");
             let m = self.ask("REPORT", &cal.id, Some("1"), &body)?;
-            let (events, found) = Self::events_in(&m.url, &m.body, now)?;
+            // the object is whole, so an event moved past the window stays
+            let (events, found) = Self::events_in(&m.url, &m.body, now, true)?;
             upserts.extend(events);
             tasks.extend(found);
         }
