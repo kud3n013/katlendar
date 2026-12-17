@@ -95,6 +95,19 @@ pub enum Command {
         from: usize,
         to: usize,
     },
+    /// Gives a task a new name; its blocks take it too. A blank name, or
+    /// the same one, changes nothing.
+    RenameTask {
+        id: u64,
+        title: String,
+    },
+    /// Changes the words of the `index`th checklist item of the notes, its
+    /// box and indent kept. Blank words change nothing.
+    RenameSubtask {
+        of: NoteOf,
+        index: usize,
+        text: String,
+    },
     /// Puts a task in the panel's own order ("My order") just before the
     /// task `next_to`, or just after it with `after`. A `list` moves it to
     /// that list too, as dropping it among another list's tasks does.
@@ -508,6 +521,21 @@ impl Data {
                 after,
                 list,
             } => self.move_task(id, next_to, after, list),
+            Command::RenameTask { id, title } => {
+                let t = self.task_mut(id).ok_or(Refusal::NotFound)?;
+                let title = title.trim();
+                if title.is_empty() || t.title == title {
+                    return Ok(Outcome::Unchanged);
+                }
+                t.title = title.to_string();
+                self.sync_blocks(id);
+                Ok(Outcome::TaskSaved)
+            }
+            Command::RenameSubtask { of, index, text } => {
+                let renamed = self
+                    .change_notes(of, index, |n| crate::notes::rename_subtask(n, index, &text))?;
+                Ok(renamed.map_or(Outcome::Unchanged, |_| Outcome::TaskSaved))
+            }
             Command::DeleteTask { id } => {
                 self.tasks.retain(|t| t.id != id);
                 self.events.retain(|e| e.task_id != Some(id));

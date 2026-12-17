@@ -357,20 +357,36 @@ impl App {
         // Some(true): the frame under it keeps this task out altogether
         let refused = ctx.data_mut(|d| d.remove_temp::<bool>(ids::drag_misfit()));
         let misfit = refused.is_some();
+        // over a landing slot in the task panel, the card's edge takes the accent
+        let slot = ctx
+            .data_mut(|d| d.remove_temp::<bool>(ids::drag_over_slot()))
+            .is_some();
+        let found = ctx.animate_bool_with_time(ids::drag_over_slot(), slot, motion::HOVER.secs());
         let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, ids::ghost()));
         let h = if misfit { 50.0 } else { 34.0 };
         let r = Rect::from_min_size(pos + vec2(10.0, 8.0), vec2(230.0, h));
+        // lifted off the page: a soft shadow under it
+        p.add(
+            egui::epaint::Shadow {
+                offset: [0, 6],
+                blur: 18,
+                spread: 0,
+                color: Color32::from_black_alpha(if self.pal.dark { 110 } else { 50 }),
+            }
+            .as_shape(r, theme::radius::BLOCK as u8),
+        );
         fill_squircle(
             &p,
             r,
             theme::radius::BLOCK,
             mix(self.pal.side, self.pal.text, 0.12),
         );
+        let edge = mix(rgb(self.data.list_look(t.list).1), self.pal.accent, found);
         stroke_squircle(
             &p,
             r.shrink(0.5),
             theme::radius::BLOCK,
-            Stroke::new(theme::stroke::HAIR, rgb(self.data.list_look(t.list).1)),
+            Stroke::new(theme::stroke::HAIR + found, edge),
         );
         let clip = p.with_clip_rect(r.shrink(4.0));
         let title_y = if misfit { r.top() + 17.0 } else { r.center().y };

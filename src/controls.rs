@@ -293,6 +293,8 @@ pub struct Reorder {
     held: Option<usize>,
     /// a row clicked, not dragged
     pub clicked: bool,
+    /// the row double-clicked
+    pub double_clicked: Option<usize>,
 }
 
 impl Reorder {
@@ -302,6 +304,7 @@ impl Reorder {
             rows: vec![],
             held: ui.data(|d| d.get_temp::<usize>(id)),
             clicked: false,
+            double_clicked: None,
         }
     }
 
@@ -321,6 +324,9 @@ impl Reorder {
             self.held = Some(i);
         }
         self.clicked |= resp.clicked();
+        if resp.double_clicked() {
+            self.double_clicked = Some(i);
+        }
         if self.held == Some(i) {
             // the row held stays lit where it was
             theme::fill_squircle(
