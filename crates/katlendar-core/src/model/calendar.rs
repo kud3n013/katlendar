@@ -111,6 +111,9 @@ pub struct Account {
     /// a Todoist account, its projects task lists; the keyring holds the
     /// API token the person pasted
     pub todoist: bool,
+    /// a ClickUp account, its Lists task lists; the keyring holds the
+    /// personal API token the person pasted
+    pub clickup: bool,
 }
 
 /// An event deleted here that the server still has.
@@ -122,12 +125,12 @@ pub struct PendingDelete {
 }
 
 impl Account {
-    /// The glyph its task lists show unless one is picked: the service's
-    /// logo, or a server for one reached by its address.
     /// The service's name, as a synced list's title starts with it.
     pub fn service(&self) -> &'static str {
         if self.todoist {
             "Todoist"
+        } else if self.clickup {
+            "ClickUp"
         } else if self.nextcloud {
             "Nextcloud"
         } else if self.google {
@@ -140,10 +143,14 @@ impl Account {
             "CalDAV"
         }
     }
+    /// The glyph its task lists show unless one is picked: the service's
+    /// logo, or a server for one reached by its address.
     pub fn icon(&self) -> &'static str {
         use crate::icons;
         if self.todoist {
             icons::TODOIST
+        } else if self.clickup {
+            icons::CLICKUP
         } else if self.nextcloud {
             icons::NEXTCLOUD
         } else {
@@ -151,9 +158,15 @@ impl Account {
         }
     }
 
+    /// A service of tasks alone, signed in to with a pasted token, whose
+    /// collections are all task lists: Todoist or ClickUp.
+    pub fn tasks_only(&self) -> bool {
+        self.todoist || self.clickup
+    }
+
     /// "name @ server" for lists.
     pub fn label(&self) -> String {
-        if self.google || self.microsoft || self.proton || self.todoist {
+        if self.google || self.microsoft || self.proton || self.tasks_only() {
             return self.username.clone();
         }
         let host = self

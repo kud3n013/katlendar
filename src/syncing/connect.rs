@@ -159,6 +159,36 @@ impl App {
         self.sync_account(ctx, id, Some(token));
     }
 
+    /// Connects ClickUp with the personal API token pasted in preferences,
+    /// as Todoist is: the token leaves the form at once, and is kept in the
+    /// keyring only once ClickUp took it. A token that does not start with
+    /// `pk_` is tried all the same; if ClickUp refuses it, the form says
+    /// where the personal one is.
+    pub fn connect_clickup(&mut self, ctx: &egui::Context) {
+        if self.acct_pass.trim().is_empty() {
+            self.acct_error = Some(tr("Paste your ClickUp API token first.").into());
+            return;
+        }
+        if self.data.accounts.iter().any(|a| a.clickup) {
+            self.acct_error = Some(tr("A ClickUp account is already connected.").into());
+            return;
+        }
+        if self.shot.is_some() {
+            return;
+        }
+        self.acct_error = None;
+        let id = self.data.new_id();
+        self.data.accounts.push(Account {
+            id,
+            server: sync::clickup::API.into(),
+            username: "ClickUp".into(),
+            clickup: true,
+            ..Default::default()
+        });
+        let token = std::mem::take(&mut self.acct_pass).trim().to_string();
+        self.sync_account(ctx, id, Some(token));
+    }
+
     /// Signs out: the calendars go, and the password leaves the keyring.
     pub fn remove_account(&mut self, id: u64) {
         self.snapshot();

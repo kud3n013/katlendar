@@ -1,6 +1,7 @@
 //! Calendars kept in step with a server.
 
 pub mod caldav;
+pub mod clickup;
 pub mod engine;
 pub mod google;
 pub mod graph;
