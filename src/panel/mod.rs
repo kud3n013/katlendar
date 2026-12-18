@@ -1805,75 +1805,86 @@ impl App {
                                 let bin = bin.on_hover_text(tr("Delete task"));
                                 let dots = dots.on_hover_text(tr("Edit"));
                                 ui.add_space(theme::space::TIGHT);
-                                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                    // its name, double-clicked, is changed here
-                                    if let Some(r) = self.renaming.as_mut().filter(|r| {
-                                        r.task == id && r.sub.is_none() && r.section == salt
-                                    }) {
-                                        renamed = rename_field(ui, r, theme::size::BODY);
-                                        return;
-                                    }
-                                    // tasks left without a name by an older version still show one
-                                    let mut title = RichText::new(if t.title.trim().is_empty() {
-                                        tr("New task")
-                                    } else {
-                                        &t.title
-                                    })
-                                    .size(theme::size::BODY);
-                                    if t.done {
-                                        title = title.color(muted).strikethrough();
-                                    }
-                                    let r = ui
-                                        .add(
-                                            egui::Label::new(title)
-                                                .truncate()
-                                                .selectable(false)
-                                                .sense(Sense::click_and_drag()),
-                                        )
-                                        .on_hover_cursor(egui::CursorIcon::Grab);
-                                    if r.drag_started() {
-                                        self.drag_task = Some(id);
-                                        lifted = true;
-                                    }
-                                    if r.double_clicked() {
-                                        // the card the first click opened gives way
-                                        self.peek = None;
-                                        self.renaming =
-                                            Some(Renaming::new(id, None, salt, &t.title));
-                                    } else if r.clicked() {
-                                        peeked = true;
-                                    }
-                                    context_menu(&r, |ui| {
-                                        let mut m = Menu::start(ui);
-                                        if m.item(ui, icons::PEN, tr("Edit"), false).clicked() {
-                                            self.edit_task(id);
-                                            ui.close();
+                                let title_width = ui.available_width();
+                                ui.allocate_ui_with_layout(
+                                    vec2(title_width, 22.0),
+                                    Layout::left_to_right(Align::Center),
+                                    |ui| {
+                                        // its name, double-clicked, is changed here
+                                        if let Some(r) = self.renaming.as_mut().filter(|r| {
+                                            r.task == id && r.sub.is_none() && r.section == salt
+                                        }) {
+                                            renamed = rename_field(ui, r, theme::size::BODY);
+                                            return;
                                         }
-                                        m.sub(ui, icons::ARROW_RIGHT, tr("Move to list"), |ui| {
-                                            for (lid, name, col) in self.list_items(true) {
-                                                if crate::dialogs::pick_row(
-                                                    ui,
-                                                    t.list == lid,
-                                                    &name,
-                                                    col,
-                                                )
-                                                .clicked()
-                                                {
-                                                    self.move_to_list(id, lid);
-                                                    ui.close();
-                                                }
+                                        // tasks left without a name by an older version still show one
+                                        let mut title =
+                                            RichText::new(if t.title.trim().is_empty() {
+                                                tr("New task")
+                                            } else {
+                                                &t.title
+                                            })
+                                            .size(theme::size::BODY);
+                                        if t.done {
+                                            title = title.color(muted).strikethrough();
+                                        }
+                                        let r = ui
+                                            .add(
+                                                egui::Label::new(title)
+                                                    .truncate()
+                                                    .selectable(false)
+                                                    .sense(Sense::click_and_drag()),
+                                            )
+                                            .on_hover_cursor(egui::CursorIcon::Grab);
+                                        if r.drag_started() {
+                                            self.drag_task = Some(id);
+                                            lifted = true;
+                                        }
+                                        if r.double_clicked() {
+                                            // the card the first click opened gives way
+                                            self.peek = None;
+                                            self.renaming =
+                                                Some(Renaming::new(id, None, salt, &t.title));
+                                        } else if r.clicked() {
+                                            peeked = true;
+                                        }
+                                        context_menu(&r, |ui| {
+                                            let mut m = Menu::start(ui);
+                                            if m.item(ui, icons::PEN, tr("Edit"), false).clicked() {
+                                                self.edit_task(id);
+                                                ui.close();
                                             }
+                                            m.sub(
+                                                ui,
+                                                icons::ARROW_RIGHT,
+                                                tr("Move to list"),
+                                                |ui| {
+                                                    for (lid, name, col) in self.list_items(true) {
+                                                        if crate::dialogs::pick_row(
+                                                            ui,
+                                                            t.list == lid,
+                                                            &name,
+                                                            col,
+                                                        )
+                                                        .clicked()
+                                                        {
+                                                            self.move_to_list(id, lid);
+                                                            ui.close();
+                                                        }
+                                                    }
+                                                },
+                                            );
+                                            m.line(ui);
+                                            if m.item(ui, icons::TRASH, tr("Delete task"), true)
+                                                .clicked()
+                                            {
+                                                self.delete_task(ctx, id);
+                                                ui.close();
+                                            }
+                                            m.end(ui);
                                         });
-                                        m.line(ui);
-                                        if m.item(ui, icons::TRASH, tr("Delete task"), true)
-                                            .clicked()
-                                        {
-                                            self.delete_task(ctx, id);
-                                            ui.close();
-                                        }
-                                        m.end(ui);
-                                    });
-                                });
+                                    },
+                                );
                                 [
                                     (dr, dots, icons::ELLIPSIS, theme::size::UI, text),
                                     (
