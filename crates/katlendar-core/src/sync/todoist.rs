@@ -81,6 +81,19 @@ fn minutes(d: &Value) -> Option<i64> {
     }
 }
 
+/// A reply that is not Todoist's JSON, or JSON that left out the list
+/// asked for. Treating that as empty would drop every local list or task.
+fn unread() -> SyncError {
+    SyncError::Other(tr("Todoist's answer could not be read.").into())
+}
+
+fn array<'a>(v: &'a Value, key: &str) -> Result<&'a [Value], SyncError> {
+    v.get(key)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .ok_or_else(unread)
+}
+
 /// A task out of a Todoist item, with the item kept to write back from.
 fn task_of(v: &Value) -> Option<FeedTask> {
     let id = v["id"].as_str()?.to_string();
@@ -186,8 +199,17 @@ impl Todoist {
             .with_config()
             .limit(64 * 1024 * 1024)
             .read_to_string()
-            .unwrap_or_default();
-        let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+            .map_err(|e| SyncError::Network(e.to_string()))?;
+        // an empty 2xx is fine; a 2xx that is not JSON is not
+        let body: Value = if text.trim().is_empty() {
+            Value::Null
+        } else {
+            match serde_json::from_str(&text) {
+                Ok(v) => v,
+                Err(_) if !(200..300).contains(&status) => Value::Null,
+                Err(_) => return Err(unread()),
+            }
+        };
         match status {
             200..=299 => Ok(body),
             401 | 403 => Err(SyncError::Auth),
@@ -249,7 +271,7 @@ impl Provider for Todoist {
                 None => "/projects?limit=200".to_string(),
             };
             let page = self.call("GET", &path, &[])?;
-            for p in page["results"].as_array().into_iter().flatten() {
+            for p in array(&page, "results")? {
                 let Some(id) = p["id"].as_str() else { continue };
                 if p["is_archived"].as_bool() == Some(true)
                     || p["is_deleted"].as_bool() == Some(true)
@@ -312,12 +334,16 @@ impl Provider for Todoist {
             ],
         )?;
         let full = reply["full_sync"].as_bool().unwrap_or(state.is_none());
+        let token = reply["sync_token"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .ok_or_else(unread)?;
         let mut d = Delta {
             full,
-            state: reply["sync_token"].as_str().map(str::to_string),
+            state: Some(token.to_string()),
             ..Default::default()
         };
-        for v in reply["items"].as_array().into_iter().flatten() {
+        for v in array(&reply, "items")? {
             let Some(id) = v["id"].as_str() else { continue };
             let here = v["project_id"].as_str() == Some(cal.id.as_str())
                 && v["is_deleted"].as_bool() != Some(true);
@@ -727,5 +753,44 @@ mod tests {
             Err(SyncError::Gone)
         );
         assert_eq!(Todoist::status(&reply, &json!({"uuid": "u2"})), Ok(()));
+    }
+
+    #[test]
+    fn an_unreadable_answer_is_not_an_empty_account() {
+        // a 200 that is not Todoist's JSON, or JSON without the list, used
+        // to look like "no projects" / "no items" and the next take-in
+        // dropped every local Todoist list or every task on the list
+        let (mut t, _) = stand_in(vec![
+            |_| ("200 OK", "<html>sign in</html>".into()),
+            |_| ("200 OK", "{}".into()),
+            |_| ("200 OK", "{}".into()),
+            |_| ("200 OK", r#"{"sync_token":"S1","full_sync":true}"#.into()),
+        ]);
+        assert!(t.list_calendars().is_err(), "HTML is not an empty account");
+        assert!(
+            t.list_calendars().is_err(),
+            "JSON with no projects is not an empty account"
+        );
+        assert!(
+            t.pull_tasks(&list("P1"), None, now()).is_err(),
+            "JSON with no items is not an empty list"
+        );
+        assert!(
+            t.pull_tasks(&list("P1"), None, now()).is_err(),
+            "JSON with no items array is not an empty list"
+        );
+        // a real empty account, or a list with no tasks, is still empty
+        let (mut t, _) = stand_in(vec![
+            |_| ("200 OK", r#"{"results":[],"next_cursor":null}"#.into()),
+            |_| {
+                (
+                    "200 OK",
+                    r#"{"sync_token":"S1","full_sync":true,"items":[]}"#.into(),
+                )
+            },
+        ]);
+        assert!(t.list_calendars().unwrap().is_empty());
+        let d = t.pull_tasks(&list("P1"), None, now()).unwrap();
+        assert!(d.full && d.tasks.is_empty());
     }
 }

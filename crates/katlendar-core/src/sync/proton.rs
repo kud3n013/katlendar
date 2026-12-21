@@ -42,6 +42,7 @@ impl Refused {
     fn error(self) -> SyncError {
         match (self.status, self.code) {
             (0, _) => SyncError::Network(self.why),
+            (s, 0) if (200..300).contains(&s) => SyncError::Other(self.why),
             (401, _) => SyncError::Auth,
             // 2501: no such event
             (404, _) | (_, 2501) => SyncError::Gone,
@@ -112,13 +113,29 @@ fn call(
     let req = req.body(text).map_err(|e| refused(e.to_string()))?;
     let mut resp = agent.run(req).map_err(|e| refused(e.to_string()))?;
     let status = resp.status().as_u16();
-    let body = resp
+    let text = resp
         .body_mut()
         .with_config()
         .limit(64 * 1024 * 1024)
         .read_to_string()
-        .unwrap_or_default();
-    let body: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+        .map_err(|e| refused(e.to_string()))?;
+    // an empty 2xx is fine; a 2xx that is not JSON is not
+    let body: Value = if text.trim().is_empty() {
+        Value::Null
+    } else {
+        match serde_json::from_str(&text) {
+            Ok(v) => v,
+            Err(_) if !(200..300).contains(&status) => Value::Null,
+            Err(_) => {
+                return Err(Refused {
+                    status,
+                    code: 0,
+                    why: tr("Proton's answer could not be read.").into(),
+                    details: Value::Null,
+                })
+            }
+        }
+    };
     if (200..300).contains(&status) {
         return Ok(body);
     }
@@ -760,7 +777,10 @@ impl Proton {
                 .map(|f| format!("&BeginID={}", super::oauth::url_encode(f)))
                 .unwrap_or_default();
             let v = self.ask(&format!("/calendar/v1/{id}/events?PageSize={PAGE}{begin}"))?;
-            let page = v["Events"].as_array().cloned().unwrap_or_default();
+            let page = v["Events"]
+                .as_array()
+                .cloned()
+                .ok_or_else(|| SyncError::Other(tr("Proton's answer could not be read.").into()))?;
             let n = page.len();
             let mut fresh = 0;
             for e in page {
@@ -824,7 +844,10 @@ impl Provider for Proton {
     fn list_calendars(&mut self) -> Result<Vec<RemoteCalendar>, SyncError> {
         let v = self.ask("/calendar/v1")?;
         let mut out = vec![];
-        for c in v["Calendars"].as_array().into_iter().flatten() {
+        let calendars = v["Calendars"]
+            .as_array()
+            .ok_or_else(|| SyncError::Other(tr("Proton's answer could not be read.").into()))?;
+        for c in calendars {
             let Some(id) = c["ID"].as_str() else { continue };
             // 16 is the right to write; subscribed and holiday calendars
             // (types other than 0) never take changes
@@ -1855,5 +1878,46 @@ mod tests {
         );
         assert_eq!(crate::model::parse_hex("#ff0080"), Some([255, 0, 128]));
         assert_eq!(crate::model::parse_hex("red"), None);
+    }
+
+    #[test]
+    fn an_unreadable_answer_is_not_an_empty_account() {
+        // a 200 that is not Proton's JSON, or JSON without Calendars, used
+        // to look like "no calendars" and the next take-in dropped every
+        // local Proton calendar and its events
+        let (base, _) = stand_in(Box::new(|_, _, _, _| (200, json!({}))));
+        let mut p = Proton::new("uid1", "access1", "refresh1", "pass", None);
+        p.base = base;
+        assert!(
+            p.list_calendars().is_err(),
+            "JSON with no calendars is not an empty account"
+        );
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let _ = super::super::read_request(&mut s);
+            let reply = "<html>sign in</html>";
+            let _ = write!(
+                s,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                reply.len()
+            );
+        });
+        let mut p = Proton::new("uid1", "access1", "refresh1", "pass", None);
+        p.base = base;
+        assert!(p.list_calendars().is_err(), "HTML is not an empty account");
+
+        let (base, _) = stand_in(Box::new(|_, path, _, _| {
+            if path.starts_with("/calendar/v1") && !path.contains("/events") {
+                (200, json!({ "Calendars": [] }))
+            } else {
+                (404, json!({ "Code": 2501, "Error": "missing" }))
+            }
+        }));
+        let mut p = Proton::new("uid1", "access1", "refresh1", "pass", None);
+        p.base = base;
+        assert!(p.list_calendars().unwrap().is_empty());
     }
 }
