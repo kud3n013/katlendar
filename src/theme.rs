@@ -53,10 +53,12 @@ pub struct Palette {
     pub border: Color32,
     pub border_minor: Color32,
     pub text: Color32,
-    /// secondary text and a field's placeholder: 4.5:1 on `bg`, `rail`
-    /// and `fill`
+    /// secondary text and a field's placeholder: 4.5:1 on `bg`, `rail`,
+    /// `raised` and `fill`
     pub muted: Color32,
     pub accent: Color32,
+    /// the accent as text or an icon on the page: [`accent_text`]
+    pub accent_text: Color32,
     /// menus, popups and windows that sit above the page
     pub raised: Color32,
     /// a secondary button, field or combo at rest
@@ -84,11 +86,12 @@ impl Palette {
                 border: Color32::from_rgb(0x3a, 0x3a, 0x3a),
                 border_minor: Color32::from_rgb(0x30, 0x30, 0x30),
                 text: Color32::from_rgb(0xf4, 0xf4, 0xf5),
-                muted: Color32::from_rgb(0x9a, 0x99, 0xa4),
+                muted: Color32::from_rgb(0x9c, 0x9b, 0xa6),
                 accent: ACCENT,
+                accent_text: accent_text(ACCENT, dark),
                 raised: Color32::from_rgb(0x2a, 0x2a, 0x2a),
-                fill: Color32::from_rgb(0x30, 0x30, 0x34),
-                fill_hover: Color32::from_rgb(0x3a, 0x3a, 0x40),
+                fill: Color32::from_rgb(0x34, 0x34, 0x3a),
+                fill_hover: Color32::from_rgb(0x3e, 0x3e, 0x46),
                 control_edge: Color32::from_rgb(0x75, 0x75, 0x7b),
                 danger: danger(true),
                 today: Color32::from_rgb(0x2a, 0x2d, 0x35),
@@ -106,6 +109,7 @@ impl Palette {
                 text: Color32::from_rgb(0x1f, 0x23, 0x28),
                 muted: Color32::from_rgb(0x6a, 0x6d, 0x71),
                 accent: ACCENT,
+                accent_text: accent_text(ACCENT, dark),
                 raised: Color32::WHITE,
                 fill: Color32::from_rgb(0xf0, 0xf0, 0xf2),
                 fill_hover: Color32::from_rgb(0xe6, 0xe6, 0xea),
@@ -117,6 +121,24 @@ impl Palette {
             }
         }
     }
+}
+
+/// `accent` as text or an icon: moved towards the theme's text colour until
+/// it reads (4.5:1) on every surface of the page.
+pub fn accent_text(accent: Color32, dark: bool) -> Color32 {
+    // the lightest surface of the dark theme, the darkest of the light one
+    let (text, on) = if dark {
+        (
+            Color32::from_rgb(0xf4, 0xf4, 0xf5),
+            Color32::from_rgb(0x2a, 0x2a, 0x2a),
+        )
+    } else {
+        (INK, Color32::from_rgb(0xf7, 0xf7, 0xf7))
+    };
+    (0..=20)
+        .map(|i| mix(accent, text, i as f32 / 20.0))
+        .find(|c| contrast(*c, on) >= 4.5)
+        .unwrap_or(text)
 }
 
 /// `a` moved towards `b` by `t` (0 to 1).
@@ -362,6 +384,39 @@ mod tests {
     fn contrast_matches_wcag() {
         assert!((contrast(Color32::BLACK, Color32::WHITE) - 21.0).abs() < 0.01);
         assert!((contrast(ACCENT, ON_ACCENT) - 4.6).abs() < 0.1);
+    }
+
+    #[test]
+    fn the_accent_reads_as_text() {
+        for c in [
+            ACCENT,
+            Color32::from_rgb(0xe8, 0xae, 0x26),
+            INK,
+            Color32::WHITE,
+        ] {
+            for dark in [true, false] {
+                let (t, pal) = (accent_text(c, dark), Palette::new(dark));
+                for on in [pal.bg, pal.side, pal.rail, pal.raised] {
+                    assert!(contrast(t, on) >= 4.5, "{c:?} on {on:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn menus_and_windows_hold_text_and_controls() {
+        for dark in [true, false] {
+            let pal = Palette::new(dark);
+            for on in [pal.bg, pal.side, pal.rail, pal.raised, pal.fill] {
+                assert!(contrast(pal.muted, on) >= 4.5, "muted on {on:?}");
+            }
+            for on in [pal.bg, pal.rail, pal.raised] {
+                assert!(contrast(pal.control_edge, on) >= 3.0, "edge on {on:?}");
+                // a button's fill is seen, and it answers the pointer
+                assert!(contrast(pal.fill, on) >= 1.05, "fill on {on:?}");
+                assert!(contrast(pal.fill_hover, on) > contrast(pal.fill, on));
+            }
+        }
     }
 
     #[test]

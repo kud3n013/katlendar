@@ -68,14 +68,14 @@ impl App {
                     chip(ui, k, mix(side, text, 0.14), text);
                 }
                 if ai > 0 {
-                    ui.label(RichText::new("or").size(theme::size::UI).color(muted));
+                    ui.label(RichText::new(tr("or")).size(theme::size::UI).color(muted));
                 }
             }
         };
         let fixed_row = |ui: &mut egui::Ui, label: &str, keys: &str| {
             // the keys first; the name is cut short if they leave too little room
             ui.allocate_ui_with_layout(
-                vec2(ui.available_width(), 44.0),
+                vec2(ui.available_width(), ROW_H),
                 Layout::right_to_left(Align::Center),
                 |ui| {
                     ui.spacing_mut().item_spacing.x = theme::space::SNUG;
@@ -155,7 +155,7 @@ impl App {
             let (mut start, mut reset, mut clear) = (false, false, false);
             // the keys first; the name is cut short if they leave too little room
             ui.allocate_ui_with_layout(
-                vec2(ui.available_width(), 44.0),
+                vec2(ui.available_width(), ROW_H),
                 Layout::right_to_left(Align::Center),
                 |ui| {
                     {
@@ -173,7 +173,11 @@ impl App {
                             reset = r
                                 .on_hover_text(trf(
                                     "Back to the default ({})",
-                                    &[&if default.is_empty() { "none" } else { default }],
+                                    &[&if default.is_empty() {
+                                        tr("none")
+                                    } else {
+                                        default
+                                    }],
                                 ))
                                 .clicked();
                         }
@@ -265,13 +269,9 @@ impl App {
         }
         if rows == 0 && !searching {
             ui.add_space(theme::space::PAGE);
-            ui.label(
-                RichText::new(trf(
-                    "No shortcuts match \"{}\"",
-                    &[&self.shortcut_query.trim()],
-                ))
-                .size(theme::size::UI)
-                .color(muted),
+            nothing_here(
+                ui,
+                trf("No shortcuts match “{}”", &[&self.shortcut_query.trim()]),
             );
         }
         if self.recording.is_some() {

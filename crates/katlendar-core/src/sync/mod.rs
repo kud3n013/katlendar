@@ -324,7 +324,7 @@ fn save(p: &mut dyn Provider, cal: &RemoteCalendar, e: &Event, stamp: NaiveDateT
             if f.rrule.is_some() {
                 return PushResult::Failed {
                     error: SyncError::Other(
-                        tr("Repeating events can't be changed here yet.").into(),
+                        tr("Repeating events can’t be changed here yet.").into(),
                     ),
                 };
             }

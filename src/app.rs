@@ -526,7 +526,7 @@ impl App {
                 server: "https://cloud.example.org".into(),
                 username: "sam".into(),
                 home: Some("https://cloud.example.org/dav/calendars/sam/".into()),
-                last_sync: Some(tr("Nov 11, 10:28").into()),
+                last_sync: Some(tr("Wed, Nov 11, 10:28").into()),
                 error: None,
                 ..Default::default()
             });
@@ -1192,7 +1192,7 @@ impl App {
         self.commit();
         self.say(
             ctx,
-            trf("Frame skipped on {}", &[&day.format("%a, %b %-d")]),
+            trf("Frame skipped on {}", &[&fmt_date(day, App::now().date())]),
             true,
         );
     }

@@ -106,7 +106,17 @@ fn already_open(editing: bool) {
         viewport: vb,
         ..Default::default()
     };
+    let mut dressed = false;
     let _ = eframe::run_ui_native("Katlendar", options, move |ui, _| {
+        // the app's fonts, which its titles and icons need, are there from
+        // the next frame on
+        if !dressed {
+            dressed = true;
+            fonts::apply(ui.ctx(), "");
+            controls::set_accent(ui.ctx(), theme::ACCENT);
+            ui.ctx().request_repaint();
+            return;
+        }
         egui::CentralPanel::default().show(ui, |ui| {
             ui.add_space(theme::space::SNUG);
             ui.label(
@@ -119,13 +129,14 @@ fn already_open(editing: bool) {
                     strings::tr("Something is being edited in the window that is open, so it stays. Finish there first.")
                 } else {
                     strings::tr(
-                        "Use the window that is open. Two copies would overwrite each other's changes.",
+                        "Use the window that is open. Two copies would overwrite each other’s changes.",
                     )
                 })
                 .wrap(),
             );
             ui.add_space(theme::space::INSET);
-            if ui.button(strings::tr("OK")).clicked() {
+            let close = controls::button(ui, controls::Btn::Primary, strings::tr("Close"));
+            if ui.add(close).clicked() {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
         });

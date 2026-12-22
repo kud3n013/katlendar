@@ -469,7 +469,7 @@ fn serve(
                 .is_ok() =>
         {
             Some(Response::Error {
-                message: tr("Katlendar's window did not answer in time. Nothing was changed.")
+                message: tr("Katlendar’s window did not answer in time. Nothing was changed.")
                     .into(),
             })
         }

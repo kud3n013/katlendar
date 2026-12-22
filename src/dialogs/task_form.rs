@@ -68,7 +68,7 @@ impl App {
     pub(super) fn task_form(&mut self, ui: &mut egui::Ui, ed: &mut TaskEdit) -> bool {
         let (mut to_title, mut to_notes) = first_field(ed.focus, &ed.task.title);
         let save = editor_title(ui, &mut ed.task.title, tr("New task"), &mut to_title);
-        self.task_fields(ui, ed);
+        self.task_fields(ui, ed, None);
         let save = save | editor_notes(ui, &mut ed.task.notes, tr("Notes"), &mut to_notes);
         subtask_row(ui, &mut ed.task.notes, tr("Notes"), self.pal.muted);
         ed.focus = to_title || to_notes;
@@ -76,88 +76,36 @@ impl App {
     }
 
     /// A task's own fields, below its name: in the task editor and in the
-    /// editor of each of its blocks.
-    pub(super) fn task_fields(&mut self, ui: &mut egui::Ui, ed: &mut TaskEdit) {
+    /// editor of each of its blocks, which adds the `block`'s calendar and
+    /// time where an event has them.
+    pub(super) fn task_fields(
+        &mut self,
+        ui: &mut egui::Ui,
+        ed: &mut TaskEdit,
+        mut block: Option<&mut Event>,
+    ) {
         let look = self.pick_look();
-        let today = Local::now().date_naive();
         let muted = self.pal.muted;
-        ui.checkbox(&mut ed.task.done, tr("Completed"));
         editor_grid(ui, "taskgrid", |ui| {
-            editor_label(ui, tr("Due"), muted);
-            // the quick days go under the date: in one row they'd be wider
-            // than the window, and push the place's buttons past its edge
-            ui.horizontal(|ui| {
-                date_field(ui, "tdue", &mut ed.due_text, 96.0, look);
-                if ui
-                    .small_button(icons::X)
-                    .on_hover_text(tr("No due date"))
-                    .clicked()
-                {
-                    ed.due_text.clear();
-                }
-            });
-            ui.end_row();
-            ui.label("");
-            ui.horizontal(|ui| {
-                if ui.small_button(tr("Today")).clicked() {
-                    ed.due_text = today.to_string();
-                }
-                if ui.small_button(tr("Tomorrow")).clicked() {
-                    ed.due_text = (today + Duration::days(1)).to_string();
-                }
-            });
-            ui.end_row();
-            editor_label(ui, tr("Priority"), muted);
-            egui::ComboBox::from_id_salt("prio")
-                .selected_text(priority_name(ed.task.priority))
-                .show_ui(ui, |ui| {
-                    for v in [0u8, 1, 5, 9] {
-                        crate::controls::pick_value(ui, &mut ed.task.priority, v, priority_name(v));
-                    }
-                });
-            ui.end_row();
-            editor_label(ui, tr("Duration"), muted);
-            let dur = |d: Option<i64>| {
-                d.map(|m| trf("{} min", &[&m]))
-                    .unwrap_or_else(|| tr("No estimate").into())
-            };
-            egui::ComboBox::from_id_salt("dur")
-                .selected_text(dur(ed.task.duration_min))
-                .show_ui(ui, |ui| {
-                    for v in [
-                        None,
-                        Some(15),
-                        Some(30),
-                        Some(45),
-                        Some(60),
-                        Some(90),
-                        Some(120),
-                        Some(180),
-                        Some(240),
-                    ] {
-                        crate::controls::pick_value(ui, &mut ed.task.duration_min, v, dur(v));
-                    }
-                });
-            ui.end_row();
-            editor_label(ui, tr("Location"), muted);
-            place_field(
-                ui,
-                "task",
-                &mut ed.task.place,
-                self.data.prefs.open_places_in,
-                self.data.prefs.map_provider,
-            );
-            ui.end_row();
-            if let Some(spot) = ed.task.place.as_ref().and_then(|p| p.geo) {
-                ui.label("");
-                place_map(ui, "task", spot, self.data.prefs.map_provider);
-                ui.end_row();
-            }
-            let day = ed
-                .task
-                .due
-                .unwrap_or_else(|| chrono::Local::now().date_naive());
             let label = |ui: &mut egui::Ui, t: &str| editor_label(ui, t, muted);
+            label(ui, tr("List"));
+            let items = self.list_items(false);
+            if let Some(name) = list_pick(ui, "tlist", &items, &mut ed.task.list) {
+                ed.task.list = self.new_list(&name);
+                self.commit();
+            }
+            ui.end_row();
+            if let Some(ev) = block.as_deref_mut() {
+                self.event_calendar_row(ui, ev);
+            }
+            label(ui, tr("Colour"));
+            let base = self.data.color_of_list(ed.task.list);
+            swatches(ui, base, tr("List colour"), &mut ed.task.color);
+            ui.end_row();
+            if let Some(ev) = block {
+                self.event_when_rows(ui, ev);
+            }
+            let day = ed.task.due.unwrap_or_else(|| App::now().date());
             let tip = tr("Ticking the task off leaves a fresh one, due the next time");
             repeat_ui::repeat_rows(
                 ui,
@@ -171,6 +119,41 @@ impl App {
                 Some(tip),
                 Some(tip),
             );
+            label(ui, tr("Tags"));
+            let mut tags: Vec<String> = ed
+                .tags_text
+                .split_whitespace()
+                .map(|t| t.trim_start_matches('#').to_string())
+                .collect();
+            let was = tags.clone();
+            tag_pick(ui, "ttags", &self.all_tags(&was), &mut tags);
+            if tags != was {
+                ed.tags_text = tags.join(" ");
+            }
+            ui.end_row();
+            label(ui, tr("Due"));
+            super::pickers::due_field(ui, "tdue", &mut ed.due_text, look);
+            ui.end_row();
+            label(ui, tr("Priority"));
+            priority_pick(ui, "prio", &mut ed.task.priority);
+            ui.end_row();
+            label(ui, tr("Location"));
+            place_field(
+                ui,
+                "task",
+                &mut ed.task.place,
+                self.data.prefs.open_places_in,
+                self.data.prefs.map_provider,
+            );
+            ui.end_row();
+            if let Some(spot) = ed.task.place.as_ref().and_then(|p| p.geo) {
+                ui.label("");
+                place_map(ui, "task", spot, self.data.prefs.map_provider);
+                ui.end_row();
+            }
+            label(ui, tr("Duration"));
+            length_pick(ui, "dur", tr("No estimate"), &mut ed.task.duration_min);
+            ui.end_row();
             editor_label_info(
                 ui,
                 tr("Earliest start"),
@@ -179,25 +162,21 @@ impl App {
                 crate::guide::page::TASKS,
                 "Earliest start",
             );
-            ui.horizontal(|ui| date_field(ui, "tearliest", &mut ed.earliest_text, 96.0, look));
+            ui.horizontal(|ui| {
+                date_field(
+                    ui,
+                    "tearliest",
+                    &mut ed.earliest_text,
+                    super::pickers::DATE_W,
+                    look,
+                )
+            });
             ui.end_row();
-            editor_label(ui, tr("List"), muted);
-            let items = self.list_items(false);
-            pick_one(ui, "tlist", &items, &mut ed.task.list);
+            label(ui, tr("Flexible"));
+            crate::controls::checkbox(ui, &mut ed.task.flexible, "");
             ui.end_row();
-            editor_label(ui, tr("Colour"), muted);
-            let base = self.data.color_of_list(ed.task.list);
-            swatches(ui, base, tr("List colour"), &mut ed.task.color);
-            ui.end_row();
-            editor_label(ui, tr("Tags"), muted);
-            ui.add(
-                egui::TextEdit::singleline(&mut ed.tags_text)
-                    .hint_text("admin deep-work")
-                    .desired_width(200.0),
-            );
-            ui.end_row();
-            editor_label(ui, tr("Flexible"), muted);
-            ui.checkbox(&mut ed.task.flexible, "");
+            label(ui, tr("Completed"));
+            crate::controls::checkbox(ui, &mut ed.task.done, "");
             ui.end_row();
         });
         // time already planned for this task
@@ -212,7 +191,8 @@ impl App {
             let need = ed.task.duration_min.map(|d| (d - planned).max(0));
             let mut line = trf("Scheduled {}", &[&fmt_duration(planned)]);
             if let Some(n) = need {
-                line += &format!("  ·  still needed {}", fmt_duration(n));
+                line += "  ·  ";
+                line += &trf("still needed {}", &[&fmt_duration(n)]);
             }
             ui.label(RichText::new(line).size(theme::size::SMALL).color(muted));
         }

@@ -1,6 +1,7 @@
 //! The new block window: its Event tab and Task tab side by side.
 
-use super::pickers::time_drag;
+use super::event_form::event_times;
+use super::pickers::due_field;
 use super::*;
 
 impl App {
@@ -13,15 +14,7 @@ impl App {
         };
         let (mut save, mut cancel, mut to_frame) = (false, false, false);
         let mut new_list: Option<String> = None;
-        let mut all_tags: Vec<String> = self
-            .data
-            .tasks
-            .iter()
-            .flat_map(|t| t.tags.iter().cloned())
-            .chain(c.task.tags.iter().cloned())
-            .collect();
-        all_tags.sort_by_key(|t| t.to_lowercase());
-        all_tags.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        let all_tags = self.all_tags(&c.task.tags);
         let muted = self.pal.muted;
         let p = self.data.prefs.clone();
         // each calendar's maps, for the place of the calendar picked
@@ -41,22 +34,23 @@ impl App {
         // as much, so the fields keep the room they have in English
         let names = [
             "Calendar", "Colour", "Time", "Repeat", "Every", "On", "Ends", "List", "Tags", "Due",
-            "Priority", "Location", "Notes",
+            "Priority", "Location",
         ];
         let w = POPUP_W + label_growth(ctx, &names);
         let pos = place_beside(
             ctx,
             ids::create_popup(),
             c.anchor_rect,
-            egui::vec2(w + 20.0, 400.0),
+            egui::vec2(w + 2.0 * EDITOR_MARGIN, 400.0),
         );
         let cal_color = self.data.calendar_color(c.ev.calendar);
-        let today = Local::now().date_naive();
+        let today = App::now().date();
         egui::Window::new("create")
             .id(ids::create_popup())
             .title_bar(false)
             .resizable(false)
             .fixed_pos(pos)
+            .frame(crate::controls::dialog_frame(&ctx.global_style()))
             .show(ctx, |ui| {
                 ui.set_width(w);
                 // what the block becomes: a task session, a plain event or a frame
@@ -81,7 +75,7 @@ impl App {
                     block_kinds_info(ui);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(
-                            RichText::new(c.ev.start.format("%a, %b %-d").to_string())
+                            RichText::new(fmt_date(c.ev.start.date(), today))
                                 .size(theme::size::SMALL)
                                 .color(muted),
                         );
@@ -93,238 +87,97 @@ impl App {
                 } else {
                     tr("New event")
                 };
-                let resp = ui.add(
-                    egui::TextEdit::singleline(&mut c.ev.title)
-                        .hint_text(hint)
-                        .font(FontId::proportional(theme::size::TITLE))
-                        .desired_width(f32::INFINITY),
-                );
-                if c.focus {
-                    resp.request_focus();
-                    c.focus = false;
-                }
-                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    save = true;
-                }
+                save |= editor_title(ui, &mut c.ev.title, hint, &mut c.focus);
                 // the fields below change with the kind: they fade in and the
                 // window grows or shrinks to them
                 let outer_ui = ui;
                 let mut morph = morph_begin(outer_ui, c.kind as u8);
                 let ui = &mut morph;
-                ui.add_space(theme::space::TIGHT);
                 let label = |ui: &mut egui::Ui, t: &str| editor_label(ui, t, muted);
-                egui::Grid::new("creategrid")
-                    .num_columns(2)
-                    .spacing([12.0, 8.0])
-                    .show(ui, |ui| {
-                        // a task leads with its list, where an event has its calendar,
-                        // and takes its colour from it, as in the task editor
-                        if is_task {
-                            label(ui, tr("List"));
-                            let items = self.list_items(true);
-                            ui.horizontal(|ui| {
-                                pick_one(ui, "clist", &items, &mut c.task.list);
-                                if let Some(name) = add_button(ui, "clist", tr("New list")) {
-                                    new_list = Some(name);
-                                }
-                            });
-                            ui.end_row();
-
-                            label(ui, tr("Colour"));
-                            swatches(
-                                ui,
-                                self.data.color_of_list(c.task.list),
-                                tr("List colour"),
-                                &mut c.ev.color,
-                            );
-                            ui.end_row();
-                        } else {
-                            // every calendar that takes changes, one's own and synced ones
-                            label(ui, tr("Calendar"));
-                            let cname = |id: u64| {
-                                self.data
-                                    .calendar(id)
-                                    .map(|c| c.name.clone())
-                                    .unwrap_or_default()
-                            };
-                            egui::ComboBox::from_id_salt("ccal")
-                                .selected_text(cname(c.ev.calendar))
-                                .height(320.0)
-                                .show_ui(ui, |ui| {
-                                    for cal in
-                                        self.data.calendars.iter().filter(|cal| cal.writable())
-                                    {
-                                        let row = format!("{} {}", icons::CIRCLE, cal.name);
-                                        let on = c.ev.calendar == cal.id;
-                                        if crate::controls::pick_look(ui, on, &row, rgb(cal.color))
-                                            .clicked()
-                                        {
-                                            c.ev.calendar = cal.id;
-                                        }
-                                    }
-                                });
-                            ui.end_row();
-
-                            label(ui, tr("Colour"));
-                            color_row(ui, cal_color, &mut c.ev.color);
-                            ui.end_row();
-                        }
-
-                        // hours, in 5-minute steps, within the block's day
-                        label(ui, tr("Time"));
-                        ui.horizontal(|ui| {
-                            let day = midnight(c.ev.start.date());
-                            let mut s = (c.ev.start - day).num_minutes();
-                            let mut e = (c.ev.end - day).num_minutes().min(24 * 60);
-                            let len = e - s;
-                            time_drag(ui, &mut s, 0, 24 * 60 - 5, p.hour12, muted);
-                            if let Some(v) =
-                                time_pick(ui, "cstart", s, 0, 24 * 60 - 15, None, p.hour12)
-                            {
-                                // a new start keeps the block's length
-                                (s, e) = (v, (v + len).min(24 * 60));
-                            }
-                            ui.label(RichText::new(tr("to")).color(muted));
-                            time_drag(ui, &mut e, s + 5, 24 * 60, p.hour12, muted);
-                            if let Some(v) =
-                                time_pick(ui, "cend", e, s + 15, 24 * 60, Some(s), p.hour12)
-                            {
-                                e = v;
-                            }
-                            c.ev.start = day + Duration::minutes(s);
-                            c.ev.end = day + Duration::minutes(e.max(s + 5));
-                        });
+                editor_grid(ui, "creategrid", |ui| {
+                    // a task leads with its list, where an event has its calendar,
+                    // and takes its colour from it, as in the task editor
+                    if is_task {
+                        label(ui, tr("List"));
+                        let items = self.list_items(true);
+                        new_list = list_pick(ui, "clist", &items, &mut c.task.list);
                         ui.end_row();
 
-                        let day = c.ev.start.date();
-                        let ends_tip = is_task.then(|| {
-                            tr("Ticking the task off leaves a fresh one, due the next time")
-                        });
-                        repeat_ui::repeat_rows(
+                        label(ui, tr("Colour"));
+                        let base = self.data.color_of_list(c.task.list);
+                        swatches(ui, base, tr("List colour"), &mut c.ev.color);
+                        ui.end_row();
+                    } else {
+                        // every calendar that takes changes, one's own and synced ones
+                        label(ui, tr("Calendar"));
+                        calendar_pick(
                             ui,
-                            "crep",
-                            &mut c.repeat,
-                            &mut c.ends,
-                            day,
-                            look,
-                            is_task,
-                            &label,
-                            None,
-                            ends_tip,
-                        );
-
-                        if is_task {
-                            label(ui, tr("Tags"));
-                            ui.horizontal(|ui| {
-                                let text = ui.visuals().text_color();
-                                let items: Vec<(String, egui::Color32, bool)> = all_tags
-                                    .iter()
-                                    .map(|t| {
-                                        (
-                                            format!("#{t}"),
-                                            text,
-                                            c.task.tags.iter().any(|x| x.eq_ignore_ascii_case(t)),
-                                        )
-                                    })
-                                    .collect();
-                                if let Some(i) = pick_many(ui, "ctags", tr("No tags"), &items) {
-                                    if i == CLEAR {
-                                        c.task.tags.clear();
-                                    } else {
-                                        let tag = &all_tags[i];
-                                        if items[i].2 {
-                                            c.task.tags.retain(|t| !t.eq_ignore_ascii_case(tag));
-                                        } else {
-                                            c.task.tags.push(tag.clone());
-                                        }
-                                    }
-                                }
-                                if let Some(tag) = add_button(ui, "ctag", tr("New tag")) {
-                                    if !c.task.tags.iter().any(|t| t.eq_ignore_ascii_case(&tag)) {
-                                        c.task.tags.push(tag);
-                                    }
-                                }
-                            });
-                            ui.end_row();
-
-                            label(ui, tr("Due"));
-                            ui.horizontal(|ui| {
-                                date_field(ui, "cdue", &mut c.due_text, 100.0, look);
-                                if ui.small_button(tr("Today")).clicked() {
-                                    c.due_text = today.to_string();
-                                }
-                                if ui
-                                    .small_button(tr("That day"))
-                                    .on_hover_text(tr("The day of this block"))
-                                    .clicked()
-                                {
-                                    c.due_text = c.ev.start.date().to_string();
-                                }
-                            });
-                            ui.end_row();
-
-                            label(ui, tr("Priority"));
-                            egui::ComboBox::from_id_salt("cprio")
-                                .selected_text(priority_name(c.task.priority))
-                                .show_ui(ui, |ui| {
-                                    for v in [0u8, 1, 5, 9] {
-                                        crate::controls::pick_value(
-                                            ui,
-                                            &mut c.task.priority,
-                                            v,
-                                            priority_name(v),
-                                        );
-                                    }
-                                });
-                            ui.end_row();
-                        }
-
-                        label(ui, tr("Location"));
-                        // a task's place opens as the task editor opens it
-                        let (open, provider) = cal_maps
-                            .get(&c.ev.calendar)
-                            .filter(|_| !is_task)
-                            .copied()
-                            .unwrap_or((p.open_places_in, p.map_provider));
-                        place_field(ui, "create", &mut c.ev.place, open, provider);
-                        ui.end_row();
-
-                        label(ui, tr("Notes"));
-                        ui.add(
-                            egui::TextEdit::multiline(&mut c.ev.notes)
-                                .hint_text(tr("Add a note"))
-                                .desired_rows(3)
-                                .desired_width(f32::INFINITY),
+                            "ccal",
+                            self.data.calendars.iter().filter(|c| c.writable()),
+                            self.data.calendar(c.ev.calendar),
+                            &mut c.ev.calendar,
                         );
                         ui.end_row();
-                    });
+
+                        label(ui, tr("Colour"));
+                        color_row(ui, cal_color, &mut c.ev.color);
+                        ui.end_row();
+                    }
+
+                    label(ui, tr("Time"));
+                    event_times(ui, "c", &mut c.ev, p.hour12, muted);
+                    ui.end_row();
+
+                    let day = c.ev.start.date();
+                    let ends_tip = is_task
+                        .then(|| tr("Ticking the task off leaves a fresh one, due the next time"));
+                    repeat_ui::repeat_rows(
+                        ui,
+                        "crep",
+                        &mut c.repeat,
+                        &mut c.ends,
+                        day,
+                        look,
+                        is_task,
+                        &label,
+                        None,
+                        ends_tip,
+                    );
+
+                    if is_task {
+                        label(ui, tr("Tags"));
+                        tag_pick(ui, "ctags", &all_tags, &mut c.task.tags);
+                        ui.end_row();
+
+                        label(ui, tr("Due"));
+                        due_field(ui, "cdue", &mut c.due_text, look);
+                        ui.end_row();
+
+                        label(ui, tr("Priority"));
+                        priority_pick(ui, "cprio", &mut c.task.priority);
+                        ui.end_row();
+                    }
+
+                    label(ui, tr("Location"));
+                    // a task's place opens as the task editor opens it
+                    let (open, provider) = cal_maps
+                        .get(&c.ev.calendar)
+                        .filter(|_| !is_task)
+                        .copied()
+                        .unwrap_or((p.open_places_in, p.map_provider));
+                    place_field(ui, "create", &mut c.ev.place, open, provider);
+                    ui.end_row();
+                });
+                save |= editor_notes(ui, &mut c.ev.notes, tr("Notes"), &mut false);
+                if is_task {
+                    subtask_row(ui, &mut c.ev.notes, tr("Notes"), muted);
+                }
                 morph_end(outer_ui, &morph);
                 let ui = outer_ui;
                 ui.add_space(theme::space::TIGHT);
-                crate::controls::button_row(
-                    ui,
-                    |_| {},
-                    |ui| {
-                        use crate::controls::{button, Btn};
-                        if ui
-                            .add(button(ui, Btn::Primary, tr("Save")))
-                            .on_hover_text(tr("Enter"))
-                            .clicked()
-                        {
-                            save = true;
-                        }
-                        if ui
-                            .add(button(ui, Btn::Secondary, tr("Cancel")))
-                            .on_hover_text(tr("Esc"))
-                            .clicked()
-                        {
-                            cancel = true;
-                        }
-                    },
-                );
-                if ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter)) {
-                    save = true;
-                }
+                let pressed = editor_buttons(ui, Offer::default(), false);
+                save |= pressed.save;
+                cancel = pressed.cancel;
             });
         if let Some(name) = new_list {
             c.task.list = self.new_list(&name);

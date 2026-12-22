@@ -132,12 +132,16 @@ impl eframe::App for App {
         }
         self.pal = Palette::new(ctx.global_style().visuals.dark_mode);
         self.pal.accent = crate::rgb(self.data.main_color());
-        let (bg, side, text) = (self.pal.bg, self.pal.side, self.pal.text);
+        let (bg, raised, text) = (self.pal.bg, self.pal.raised, self.pal.text);
         let (fill, fill_hover) = (self.pal.fill, self.pal.fill_hover);
+        self.pal.accent_text = theme::accent_text(self.pal.accent, self.pal.dark);
         crate::controls::set_accent(ctx, self.pal.accent);
         ctx.global_style_mut(|s| {
             s.visuals.panel_fill = bg;
-            s.visuals.window_fill = side;
+            // windows, menus and popups alike
+            s.visuals.window_fill = raised;
+            // egui draws a scroll bar's track in this
+            s.visuals.extreme_bg_color = bg;
             s.visuals.override_text_color = Some(text);
             s.visuals.weak_text_color = Some(self.pal.muted);
             s.visuals.selection.bg_fill = self.pal.accent;

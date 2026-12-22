@@ -1,6 +1,7 @@
 //! Settings › Calendars: accounts, feeds and signing in.
 
 use super::*;
+use crate::views::Menu;
 
 impl App {
     pub(super) fn page_calendars(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -69,7 +70,7 @@ impl App {
         );
         page_top(
             ui,
-            tr("Integrate your calendars"),
+            tr("Calendars"),
             tr("Bring calendars in from a link or from an account. Pick a kind to set it up."),
         );
         // one button per kind; the chosen one shows its form below
@@ -144,7 +145,7 @@ impl App {
             ui.add_space(theme::space::INSET);
             egui::Frame::new().fill(mix(side, text, 0.04)).stroke(Stroke::new(theme::stroke::HAIR, border)).corner_radius(theme::radius::BLOCK).inner_margin(Margin::same(16)).show(ui, |ui| {
                 let help = |ui: &mut egui::Ui, t: &str| {
-                    ui.add(egui::Label::new(RichText::new(t).size(theme::size::BODY).color(muted)).wrap());
+                    ui.add(egui::Label::new(RichText::new(t).size(theme::size::LABEL).color(muted)).wrap());
                     ui.add_space(theme::space::SNUG);
                 };
                 let field = |ui: &mut egui::Ui, value: &mut String, hint: &str, secret: bool| {
@@ -164,12 +165,12 @@ impl App {
                     ui.add_enabled(enabled, controls::button(ui, Btn::Primary, label)).clicked()
                 };
                 let waiting = self.nextcloud_wait.is_some();
-                let both_ways = tr("Its calendars come in and stay in step both ways: what you change here is sent to the server. Repeating events can't be changed here yet.");
+                let both_ways = tr("Its calendars come in and stay in step both ways: what you change here is sent to the server. Repeating events can’t be changed here yet.");
                 match self.sub_kind {
                     1 => {
                         // one field takes every kind of link: plain .ics feeds, webcal,
                         // and shared links from Proton, Google, Outlook or iCloud
-                        help(ui, tr("Paste the calendar's link: an https://, http:// or webcal:// address, such as a .ics feed or a shared link from Proton, Google, Outlook or iCloud. A calendar brought in by its link is read-only. For Proton Calendar, open Settings > Calendars, pick the calendar, choose \"Share with anyone\" and copy the link."));
+                        help(ui, tr("Paste the calendar’s link: an https://, http:// or webcal:// address, such as a .ics feed or a shared link from Proton, Google, Outlook or iCloud. A calendar brought in by its link is read-only. For Proton Calendar, open Settings > Calendars, pick the calendar, choose “Share with anyone” and copy the link."));
                         let r = field(ui, &mut self.sub_url, "https://…/calendar.ics  or  webcal://…", false);
                         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         if ics::normalize_url(&self.sub_url).ok().as_deref().map(ics::is_proton).unwrap_or(false) {
@@ -193,7 +194,7 @@ impl App {
                         field(ui, &mut self.acct_user, tr("User name"), false);
                         let r = field(ui, &mut self.acct_pass, tr("App password"), true);
                         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                        help(ui, tr("Make an app password in the server's security settings and use it here, not your main password. It is kept in your desktop's keyring, never in katlendar's files."));
+                        help(ui, tr("Make an app password in the server’s security settings and use it here, not your main password. It is kept in your desktop’s keyring, never in Katlendar’s files."));
                         let connecting = self.data.accounts.iter().any(|a| a.home.is_none() && self.sync.syncing.contains(&a.id));
                         ui.horizontal(|ui| {
                             if (go(ui, tr("Connect"), !connecting) || enter) && !connecting {
@@ -206,7 +207,7 @@ impl App {
                         });
                     }
                     3 => {
-                        help(ui, &trf("Only the server's address is needed. Nextcloud's own sign-in page opens in your browser and hands katlendar an app password of its own, which goes into your desktop's keyring. {}", &[&both_ways]));
+                        help(ui, &trf("Only the server’s address is needed. Nextcloud’s own sign-in page opens in your browser and hands Katlendar an app password of its own, which goes into your desktop’s keyring. {}", &[&both_ways]));
                         field(ui, &mut self.acct_server, tr("Server address, such as https://cloud.example.org"), false);
                         if go(ui, tr("Sign in with Nextcloud…"), !waiting) {
                             self.connect_nextcloud(ctx);
@@ -228,15 +229,15 @@ impl App {
                             field(ui, secret, tr("Client secret"), true);
                         };
                         if !builtin {
-                            help(ui, tr("katlendar has no registration of its own with Google, so you bring one: in the Google Cloud console, make a project, switch on the CalDAV API, set up the sign-in screen, choose Publish app under Audience, and make an OAuth client ID of the type \"Desktop app\". Paste its client ID and client secret here, or the whole JSON file it lets you download. Google then says the app isn't verified, because it hasn't reviewed a project you made yourself; go on through Advanced. A project left in Testing asks you to sign in again every 7 days."));
+                            help(ui, tr("Katlendar has no registration of its own with Google, so you bring one: in the Google Cloud console, make a project, switch on the CalDAV API, set up the sign-in screen, choose Publish app under Audience, and make an OAuth client ID of the type “Desktop app”. Paste its client ID and client secret here, or the whole JSON file it lets you download. Google then says the app isn’t verified, because it hasn’t reviewed a project you made yourself; go on through Advanced. A project left in Testing asks you to sign in again every 7 days."));
                             field(ui, &mut self.g_email, tr("Your Google address"), false);
                             setup_links(ui, &[(tr("Step-by-step guide"), &guide), (tr("Google Cloud console"), clients)]);
                             own(ui, &mut self.g_client_id, &mut self.g_secret);
                         } else {
-                            help(ui, tr("For Gmail and Google Workspace accounts. Google's sign-in page opens in your browser; katlendar is asked only to read and change your calendars, and the sign-in goes into your desktop's keyring. Changes go both ways."));
+                            help(ui, tr("For Gmail and Google Workspace accounts. Google’s sign-in page opens in your browser; Katlendar is asked only to read and change your calendars, and the sign-in goes into your desktop’s keyring. Changes go both ways."));
                             field(ui, &mut self.g_email, tr("Your Google address"), false);
                             egui::CollapsingHeader::new(RichText::new(tr("Use your own app registration")).size(theme::size::BODY).color(muted)).id_salt("g-own-app").show(ui, |ui| {
-                                help(ui, tr("Only if your organisation allows no outside apps. Make an OAuth client in the Google Cloud console as the guide shows and paste its client ID and secret, or its downloaded JSON file; leave these empty to sign in as katlendar."));
+                                help(ui, tr("Only if your organisation allows no outside apps. Make an OAuth client in the Google Cloud console as the guide shows and paste its client ID and secret, or its downloaded JSON file; leave these empty to sign in as Katlendar."));
                                 setup_links(ui, &[(tr("Step-by-step guide"), &guide), (tr("Google Cloud console"), clients)]);
                                 own(ui, &mut self.g_client_id, &mut self.g_secret);
                             });
@@ -246,7 +247,7 @@ impl App {
                         }
                     }
                     6 => {
-                        help(ui, tr("Proton has no official way in for other calendar programs. katlendar signs in the way Proton's own apps do and decrypts your events on this computer. Your password is used once to sign in and is not kept; the keyring holds the session. Calendars of your own stay in step both ways; calendars shared with you, events with guests and repeating events can only be read. Proton may stop this from working at any time."));
+                        help(ui, tr("Proton has no official way in for other calendar programs. Katlendar signs in the way Proton’s own apps do and decrypts your events on this computer. Your password is used once to sign in and is not kept; the keyring holds the session. Calendars of your own stay in step both ways; calendars shared with you, events with guests and repeating events can only be read. Proton may stop this from working at any time."));
                         field(ui, &mut self.pr_user, tr("Your Proton address or user name"), false);
                         field(ui, &mut self.pr_pass, tr("Password"), true);
                         field(ui, &mut self.pr_code, tr("Two-factor code, if you use one"), false);
@@ -262,8 +263,8 @@ impl App {
                     }
                     7 => {
                         help(ui, tr("Each Todoist project comes in as a task list, and stays in step both ways: tasks you add, change, finish or delete here are sent to Todoist."));
-                        help(ui, tr("Paste your API token. In Todoist, open Settings > Integrations > Developer and copy it. It is kept in your desktop's keyring, never in katlendar's files. Anyone with the token can read and change your tasks, so don't share it."));
-                        setup_links(ui, &[(tr("Open Todoist's developer settings"), crate::sync::todoist::TOKEN_PAGE)]);
+                        help(ui, tr("Paste your API token. In Todoist, open Settings > Integrations > Developer and copy it. It is kept in your desktop’s keyring, never in Katlendar’s files. Anyone with the token can read and change your tasks, so don’t share it."));
+                        setup_links(ui, &[(tr("Open Todoist’s developer settings"), crate::sync::todoist::TOKEN_PAGE)]);
                         let r = field(ui, &mut self.acct_pass, tr("API token"), true);
                         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         let connecting = self.data.accounts.iter().any(|a| a.todoist && a.home.is_none() && self.sync.syncing.contains(&a.id));
@@ -277,12 +278,12 @@ impl App {
                             }
                         });
                         ui.add_space(theme::space::TIGHT);
-                        ui.label(RichText::new(tr("katlendar is not created by, affiliated with, or supported by Todoist.")).size(theme::size::LABEL).color(muted));
+                        ui.label(RichText::new(tr("Katlendar is not created by, affiliated with, or supported by Todoist.")).size(theme::size::LABEL).color(muted));
                     }
                     8 => {
                         help(ui, tr("Each ClickUp List comes in as a task list, and stays in step both ways: tasks you add, change, finish or delete here are sent to ClickUp."));
-                        help(ui, tr("Paste your personal API token. In ClickUp, open Settings > Apps, generate it under API Token and copy it; it starts with pk_. It is kept in your desktop's keyring, never in katlendar's files. Anyone with the token can read and change your tasks, so don't share it."));
-                        setup_links(ui, &[(tr("Open ClickUp's app settings"), crate::sync::clickup::TOKEN_PAGE)]);
+                        help(ui, tr("Paste your personal API token. In ClickUp, open Settings > Apps, generate it under API Token and copy it; it starts with pk_. It is kept in your desktop’s keyring, never in Katlendar’s files. Anyone with the token can read and change your tasks, so don’t share it."));
+                        setup_links(ui, &[(tr("Open ClickUp’s app settings"), crate::sync::clickup::TOKEN_PAGE)]);
                         let r = field(ui, &mut self.acct_pass, tr("API token"), true);
                         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         let connecting = self.data.accounts.iter().any(|a| a.clickup && a.home.is_none() && self.sync.syncing.contains(&a.id));
@@ -296,22 +297,22 @@ impl App {
                             }
                         });
                         ui.add_space(theme::space::TIGHT);
-                        ui.label(RichText::new(tr("katlendar is not created by, affiliated with, or supported by ClickUp.")).size(theme::size::LABEL).color(muted));
+                        ui.label(RichText::new(tr("Katlendar is not created by, affiliated with, or supported by ClickUp.")).size(theme::size::LABEL).color(muted));
                     }
                     _ => {
                         let builtin = !crate::sync::graph::CLIENT_ID.is_empty();
                         let guide = crate::guide::url(crate::guide::page::MICROSOFT, if builtin { "Use your own app registration" } else { "" });
                         let registrations = "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade";
                         if !builtin {
-                            help(ui, tr("For Microsoft 365 and Outlook.com. katlendar has no registration of its own with Microsoft, so you bring one: in the Microsoft Entra admin center, register an app for accounts in any organisation and personal accounts, add the platform \"Mobile and desktop applications\" with the redirect address http://localhost, and allow the delegated Graph permission Calendars.ReadWrite. Paste its Application (client) ID here; there is no secret."));
+                            help(ui, tr("For Microsoft 365 and Outlook.com. Katlendar has no registration of its own with Microsoft, so you bring one: in the Microsoft Entra admin center, register an app for accounts in any organisation and personal accounts, add the platform “Mobile and desktop applications” with the redirect address http://localhost, and allow the delegated Graph permission Calendars.ReadWrite. Paste its Application (client) ID here; there is no secret."));
                             field(ui, &mut self.ms_email, tr("Your Microsoft address"), false);
                             setup_links(ui, &[(tr("Step-by-step guide"), &guide), (tr("App registrations"), registrations)]);
                             field(ui, &mut self.ms_client_id, tr("Application (client) ID"), false);
                         } else {
-                            help(ui, tr("For Microsoft 365 work and school accounts and for Outlook.com, Hotmail and Live. Microsoft's sign-in page opens in your browser; katlendar is asked only to read and change your calendars, and the sign-in goes into your desktop's keyring. Changes go both ways."));
+                            help(ui, tr("For Microsoft 365 work and school accounts and for Outlook.com, Hotmail and Live. Microsoft’s sign-in page opens in your browser; Katlendar is asked only to read and change your calendars, and the sign-in goes into your desktop’s keyring. Changes go both ways."));
                             field(ui, &mut self.ms_email, tr("Your Microsoft address"), false);
                             egui::CollapsingHeader::new(RichText::new(tr("Use your own app registration")).size(theme::size::BODY).color(muted)).id_salt("ms-own-app").show(ui, |ui| {
-                                help(ui, tr("Only if your organisation allows no outside apps. Register an app in the Microsoft Entra admin center as the guide shows and paste its Application (client) ID; leave this empty to sign in as katlendar."));
+                                help(ui, tr("Only if your organisation allows no outside apps. Register an app in the Microsoft Entra admin center as the guide shows and paste its Application (client) ID; leave this empty to sign in as Katlendar."));
                                 setup_links(ui, &[(tr("Step-by-step guide"), &guide), (tr("App registrations"), registrations)]);
                                 field(ui, &mut self.ms_client_id, tr("Application (client) ID"), false);
                             });
@@ -334,7 +335,7 @@ impl App {
                     if !login.is_empty() {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(tr("If no page opened, open this one:")).size(theme::size::LABEL).color(muted));
-                            ui.hyperlink_to(RichText::new("the sign-in page").size(theme::size::LABEL), &login);
+                            ui.hyperlink_to(RichText::new(tr("the sign-in page")).size(theme::size::LABEL), &login);
                         });
                     }
                 }
@@ -372,20 +373,17 @@ impl App {
                             .size(theme::size::TITLE)
                             .color(muted),
                         |ui| {
-                            if ui.button(tr("Refresh")).clicked() {
+                            let mut m = Menu::start(ui);
+                            if m.item(ui, icons::REFRESH, tr("Refresh"), false).clicked() {
                                 refresh = Some(i);
                                 ui.close();
                             }
-                            if ui
-                                .button(
-                                    RichText::new(tr("Unsubscribe"))
-                                        .color(theme::danger(ui.visuals().dark_mode)),
-                                )
-                                .clicked()
-                            {
+                            m.line(ui);
+                            if m.item(ui, icons::TRASH, tr("Unsubscribe"), true).clicked() {
                                 remove = Some(i);
                                 ui.close();
                             }
+                            m.end(ui);
                         },
                     );
                     ui.add_space(theme::space::INSET);
@@ -434,7 +432,7 @@ impl App {
                             let when = c
                                 .last_sync
                                 .as_ref()
-                                .map(|t| format!("  ·  refreshed {t}"))
+                                .map(|t| format!("  ·  {}", trf("refreshed {}", &[t])))
                                 .unwrap_or_default();
                             ui.add(
                                 egui::Label::new(
@@ -506,20 +504,19 @@ impl App {
                                 .size(theme::size::TITLE)
                                 .color(muted),
                             |ui| {
-                                if ui.button(tr("Sync now")).clicked() {
+                                let mut m = Menu::start(ui);
+                                if m.item(ui, icons::REFRESH, tr("Sync now"), false).clicked() {
                                     sync_now = Some(a.id);
                                     ui.close();
                                 }
-                                if ui
-                                    .button(
-                                        RichText::new(tr("Sign out and remove"))
-                                            .color(theme::danger(ui.visuals().dark_mode)),
-                                    )
+                                m.line(ui);
+                                if m.item(ui, icons::TRASH, tr("Sign out and remove"), true)
                                     .clicked()
                                 {
                                     remove = Some(a.id);
                                     ui.close();
                                 }
+                                m.end(ui);
                             },
                         );
                         ui.add_space(theme::space::INSET);
@@ -556,7 +553,7 @@ impl App {
                             let when = a
                                 .last_sync
                                 .as_ref()
-                                .map(|t| format!("  ·  synced {t}"))
+                                .map(|t| format!("  ·  {}", trf("synced {}", &[t])))
                                 .unwrap_or_default();
                             let kind = if a.todoist {
                                 tr("Todoist account")
@@ -604,8 +601,7 @@ impl App {
             {
                 ui.horizontal_wrapped(|ui| {
                     ui.add_space(theme::space::INSET);
-                    if ui
-                        .checkbox(&mut c.visible, "")
+                    if crate::controls::checkbox(ui, &mut c.visible, "")
                         .on_hover_text(tr("Show and sync this calendar"))
                         .changed()
                     {
@@ -619,7 +615,7 @@ impl App {
                     ui.label(RichText::new(&c.name).size(theme::size::UI));
                     if c.read_only {
                         ui.label(
-                            RichText::new("read-only")
+                            RichText::new(tr("read-only"))
                                 .size(theme::size::LABEL)
                                 .color(muted),
                         );
@@ -634,17 +630,17 @@ impl App {
                     }
                     if c.holds_tasks {
                         let mut on = with_tasks.contains(&c.id);
-                        if ui
-                            .checkbox(
-                                &mut on,
-                                RichText::new("tasks too")
-                                    .size(theme::size::LABEL)
-                                    .color(muted),
-                            )
-                            .on_hover_text(tr(
-                                "Bring the tasks kept in this calendar in as a task list",
-                            ))
-                            .changed()
+                        if crate::controls::checkbox(
+                            ui,
+                            &mut on,
+                            RichText::new(tr("tasks too"))
+                                .size(theme::size::LABEL)
+                                .color(muted),
+                        )
+                        .on_hover_text(tr(
+                            "Bring the tasks kept in this calendar in as a task list",
+                        ))
+                        .changed()
                         {
                             tasks_toggle = Some((c.id, on));
                         }
@@ -667,9 +663,9 @@ impl App {
                     ui.label(RichText::new(&l.name).size(theme::size::UI));
                     ui.label(
                         RichText::new(if l.read_only {
-                            "task list, read-only"
+                            tr("task list, read-only")
                         } else {
-                            "task list"
+                            tr("task list")
                         })
                         .size(theme::size::LABEL)
                         .color(muted),
@@ -702,7 +698,7 @@ impl App {
             self.remove_account(id);
         }
         ui.add_space(theme::space::INSET);
-        ui.checkbox(&mut self.data.prefs.plaintext_secrets, RichText::new(tr("Keep passwords in a file when no keyring is running")).size(theme::size::BODY))
+        crate::controls::checkbox(ui, &mut self.data.prefs.plaintext_secrets, RichText::new(tr("Keep passwords in a file when no keyring is running")).size(theme::size::BODY))
             .on_hover_text(trf("Off by default. When on, and only if no keyring answers, passwords go to {} as plain text that only you can read.", &[&secrets::file_path().display()]));
     }
 }
@@ -724,4 +720,41 @@ fn ok_status(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) {
             words(ui);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    #[test]
+    fn an_accounts_menu_ends_with_the_removing_row() {
+        let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
+        app.data.accounts.push(Account {
+            id: 900,
+            home: Some("https://cloud.example.org/".into()),
+            ..Default::default()
+        });
+        let mut h = Harness::builder()
+            .with_size(vec2(1100.0, 900.0))
+            .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut App| {
+                    let ctx = ui.ctx().clone();
+                    app.page_calendars(ui, &ctx);
+                },
+                app,
+            );
+        h.run_steps(3);
+        h.get_by_label("Calendars");
+        h.get_by_label(icons::ELLIPSIS).click();
+        h.run_steps(3);
+        let sync = h.get_by_label_contains("Sync now").rect();
+        let remove = h.get_by_label_contains("Sign out and remove").rect();
+        assert!(sync.max.y < remove.min.y);
+        h.get_by_label_contains("Sign out and remove").click();
+        h.run_steps(3);
+        assert!(h.state().data.accounts.is_empty());
+    }
 }

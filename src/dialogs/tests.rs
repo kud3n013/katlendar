@@ -329,27 +329,150 @@ fn create_window(kind: CreateKind) -> egui_kittest::Harness<'static, App> {
 #[test]
 fn the_event_and_task_tabs_line_up() {
     use egui_kittest::kittest::Queryable;
-    let ys = |kind, labels: [&str; 3]| -> Vec<f32> {
-        let h = create_window(kind);
-        labels
-            .iter()
-            .map(|l| h.get_by_label(l).rect().min.y)
-            .collect()
+    let at = |h: &egui_kittest::Harness<'static, App>, labels: &[&str]| -> Vec<egui::Pos2> {
+        let at = |l: &&str| h.get_by_label(l).rect().min;
+        labels.iter().map(at).collect()
     };
-    let event = ys(CreateKind::Event, ["Calendar", "Colour", "Time"]);
-    let task = ys(CreateKind::Task, ["List", "Colour", "Time"]);
-    for (a, b) in event.iter().zip(&task) {
-        assert!(
-            (a - b).abs() < 1.0,
-            "the tabs don't line up: {event:?} against {task:?}"
-        );
-    }
+    let same = |a: Vec<egui::Pos2>, b: Vec<egui::Pos2>| {
+        for (p, q) in a.iter().zip(&b) {
+            assert!(
+                (*p - *q).length() < 1.0,
+                "the forms don't line up: {a:?} against {b:?}"
+            );
+        }
+    };
+    same(
+        at(
+            &create_window(CreateKind::Event),
+            &["Calendar", "Colour", "Time", "Repeat"],
+        ),
+        at(
+            &create_window(CreateKind::Task),
+            &["List", "Colour", "Time", "Repeat"],
+        ),
+    );
+    // so do the editors, down to where an event has its time
+    same(
+        at(&editor_with(Form::Event), &["Calendar", "Colour"]),
+        at(&editor_with(Form::Task), &["List", "Colour"]),
+    );
     assert!(
         create_window(CreateKind::Task)
             .query_by_label("Calendar")
             .is_none(),
         "a task picks its list, not a calendar"
     );
+}
+
+/// The forms something is made or edited in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Form {
+    NewTask,
+    NewEvent,
+    Task,
+    Event,
+    /// a task's block
+    Session,
+    Frame,
+}
+
+/// The fields of the editor of `form` drawn headless.
+fn editor_with(form: Form) -> egui_kittest::Harness<'static, App> {
+    let (mut app, tid, sid) = app_with_task();
+    match form {
+        Form::NewTask => return create_window(CreateKind::Task),
+        Form::NewEvent => return create_window(CreateKind::Event),
+        Form::Task => app.edit_task(tid),
+        Form::Event => app.edit_event(700),
+        Form::Session => app.edit_event(sid),
+        Form::Frame => {
+            let day = App::now().date();
+            app.open_new_frame(day, 540, 600, 0, "Deep work".into());
+        }
+    }
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(EDITOR_SIZE[0], 1100.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, app: &mut App| {
+                if let Some(mut ed) = app.task_editor.take() {
+                    app.task_form(ui, &mut ed);
+                    app.task_editor = Some(ed);
+                } else if let Some(mut ed) = app.editor.take() {
+                    app.event_form(ui, &mut ed);
+                    app.editor = Some(ed);
+                } else if let Some(mut ed) = app.frame_editor.take() {
+                    app.frame_form(ui, &mut ed, &mut None);
+                    app.frame_editor = Some(ed);
+                }
+            },
+            app,
+        );
+    h.run_steps(3);
+    h
+}
+
+/// Every form has its fields in the one order, their names in one column.
+#[test]
+fn the_fields_of_every_form_come_in_one_order() {
+    use egui_kittest::kittest::Queryable;
+    const ORDER: [&str; 17] = [
+        "List",
+        "Calendar",
+        "Colour",
+        "Date",
+        "All day",
+        "Time",
+        "Days",
+        "Repeat",
+        "Until",
+        "Tags",
+        "Due",
+        "Priority",
+        "Location",
+        "Buffer",
+        "Duration",
+        "Earliest start",
+        "Flexible",
+    ];
+    let event = ["Calendar", "Colour", "Date", "All day", "Time", "Repeat"];
+    let task = [
+        "List", "Colour", "Repeat", "Tags", "Due", "Priority", "Location",
+    ];
+    for (form, has) in [
+        (Form::NewTask, [&task[..], &["Time"]].concat()),
+        (
+            Form::NewEvent,
+            vec!["Calendar", "Colour", "Time", "Repeat", "Location"],
+        ),
+        (Form::Task, [&task[..], &["Duration", "Flexible"]].concat()),
+        (Form::Event, [&event[..], &["Location", "Buffer"]].concat()),
+        (
+            Form::Session,
+            [&event[..], &task[..], &["Duration"]].concat(),
+        ),
+        (
+            Form::Frame,
+            vec![
+                "Calendar", "Colour", "Time", "Days", "Repeat", "Until", "Tags",
+            ],
+        ),
+    ] {
+        let h = editor_with(form);
+        let seen: Vec<(&str, egui::Pos2)> = ORDER
+            .iter()
+            .filter_map(|l| Some((*l, h.query_by_label(l)?.rect().min)))
+            .collect();
+        for l in has {
+            assert!(seen.iter().any(|s| s.0 == l), "{form:?} has no {l}");
+        }
+        for w in seen.windows(2) {
+            let ((a, p), (b, q)) = (w[0], w[1]);
+            assert!(p.y < q.y, "{form:?}: {a} should be above {b}");
+            assert!((p.x - q.x).abs() < 1.0, "{form:?}: {a} and {b} not in line");
+        }
+    }
 }
 
 /// A task made on the calendar looks like its list, the default one,
@@ -876,7 +999,7 @@ fn foot(asking: bool, scope: Option<ScopeFor>) -> egui_kittest::Harness<'static,
         .with_accessibility_check(false)
         .build_ui_state(
             move |ui, out: &mut Pressed| {
-                ui.set_width(EDITOR_SIZE[0] - 28.0);
+                ui.set_width(POPUP_W);
                 *out = editor_buttons(ui, offer, asking);
             },
             Pressed::default(),
@@ -919,7 +1042,10 @@ fn a_question_stands_clear_of_its_buttons() {
             assert!(r.left() >= x + 6.0, "{b} touches the button before it");
             x = r.right();
         }
-        assert!(x <= EDITOR_SIZE[0] - 14.0, "the row is too wide: {x}");
+        assert!(
+            x <= EDITOR_SIZE[0] - EDITOR_MARGIN,
+            "the row is too wide: {x}"
+        );
     }
 }
 

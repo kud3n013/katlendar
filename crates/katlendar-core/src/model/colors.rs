@@ -281,11 +281,11 @@ impl Data {
         match self.event_label(e) {
             Some(l) if l.name.is_empty() => (
                 l.color,
-                tr("Its label's colour, from its calendar's server").into(),
+                tr("Its label’s colour, from its calendar’s server").into(),
             ),
             Some(l) => (
                 l.color,
-                trf("Its label, {}, from its calendar's server", &[&l.name]),
+                trf("Its label, {}, from its calendar’s server", &[&l.name]),
             ),
             None => (
                 self.calendar_color(e.calendar),

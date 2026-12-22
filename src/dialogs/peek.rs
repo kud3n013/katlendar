@@ -7,7 +7,6 @@ use super::*;
 use crate::api::NoteOf;
 use crate::strings::trn;
 use crate::PeekOf;
-use chrono::Datelike;
 
 /// How wide the card's content is.
 const PEEK_W: f32 = 320.0;
@@ -85,15 +84,6 @@ pub(crate) struct Card {
     pub edit_tip: &'static str,
 }
 
-/// A date as the card writes it, with the year when it is not this one.
-fn day_text(d: NaiveDate, today: NaiveDate) -> String {
-    if d.year() == today.year() {
-        d.format("%a, %b %-d").to_string()
-    } else {
-        d.format("%a, %b %-d, %Y").to_string()
-    }
-}
-
 /// When an event happens, as one line: "Sat, Dec 19, 11:30 – 16:00", or
 /// its days when it lasts all day.
 pub(crate) fn when_text(e: &Event, p: &Prefs, today: NaiveDate) -> String {
@@ -102,23 +92,23 @@ pub(crate) fn when_text(e: &Event, p: &Prefs, today: NaiveDate) -> String {
         // the end of an all-day event is the midnight after its last day
         let last = (end.date().max(s.date() + Duration::days(1))) - Duration::days(1);
         if last == s.date() {
-            day_text(s.date(), today)
+            fmt_date(s.date(), today)
         } else {
-            format!("{} – {}", day_text(s.date(), today), day_text(last, today))
+            format!("{} – {}", fmt_date(s.date(), today), fmt_date(last, today))
         }
     } else if s.date() == end.date() || end == midnight(s.date()) + Duration::days(1) {
         format!(
             "{}, {} – {}",
-            day_text(s.date(), today),
+            fmt_date(s.date(), today),
             p.fmt_time(s.time()),
             p.fmt_time(end.time())
         )
     } else {
         format!(
             "{}, {} – {}, {}",
-            day_text(s.date(), today),
+            fmt_date(s.date(), today),
             p.fmt_time(s.time()),
-            day_text(end.date(), today),
+            fmt_date(end.date(), today),
             p.fmt_time(end.time())
         )
     }
@@ -161,7 +151,7 @@ impl App {
                 let mut due = Row::new(
                     icons::FLAG,
                     tr("Due"),
-                    trf("Due {}", &[&day_text(d, today)]),
+                    trf("Due {}", &[&fmt_date(d, today)]),
                 );
                 due.warn = d < today && !t.done;
                 rows.push(due);
@@ -315,9 +305,9 @@ impl App {
                     rows,
                     acts,
                     edit_tip: if locked.is_some() {
-                        tr("Side notes")
+                        tr("Side notes…")
                     } else {
-                        tr("Edit")
+                        tr("Edit…")
                     },
                 })
             }
@@ -334,7 +324,7 @@ impl App {
                     ));
                 }
                 let (when, when_warn) = match t.due {
-                    Some(d) => (trf("Due {}", &[&day_text(d, today)]), d < today && !t.done),
+                    Some(d) => (trf("Due {}", &[&fmt_date(d, today)]), d < today && !t.done),
                     None => (tr("No due date").to_string(), false),
                 };
                 let title = if t.title.trim().is_empty() {
@@ -349,7 +339,7 @@ impl App {
                     color: rgb(self.data.block_color(Some(t), self.data.task_calendar())),
                     rows,
                     acts: vec![Act::Edit, Act::DeleteTask],
-                    edit_tip: tr("Edit"),
+                    edit_tip: tr("Edit…"),
                 })
             }
         }
@@ -457,7 +447,7 @@ fn peek_card_ui(
             for a in card.acts.iter().rev() {
                 let (glyph, tip) = match a {
                     Act::Edit => (icons::PEN, card.edit_tip),
-                    Act::Duplicate => (icons::COPY_PLUS, tr("Duplicate")),
+                    Act::Duplicate => (icons::COPY_PLUS, tr("Duplicate…")),
                     Act::Delete => (icons::TRASH, tr("Delete event")),
                     Act::Unschedule => (icons::CALENDAR_X, tr("Unschedule session")),
                     Act::DeleteTask => (icons::TRASH, tr("Delete task")),

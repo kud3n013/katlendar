@@ -4,7 +4,7 @@ use super::*;
 
 impl App {
     pub(super) fn page_maps(&mut self, ui: &mut egui::Ui) {
-        page_top(ui, tr("Maps"), tr("Searching for a place sends what you type, and the part of the world the map shows, to Photon (komoot's, unless you set your own) or to Google. A map under a place is fetched from OpenStreetMap or Google when it is shown. Spots found with Google stay on this computer for 30 days and are never sent to your calendar servers."));
+        page_top(ui, tr("Maps"), tr("Searching for a place sends what you type, and the part of the world the map shows, to Photon (komoot’s, unless you set your own) or to Google. A map under a place is fetched from OpenStreetMap or Google when it is shown. Spots found with Google stay on this computer for 30 days and are never sent to your calendar servers."));
         let p = &mut self.data.prefs;
         row(ui, tr("Open places in"), tr("The map the button beside a place opens it on: Google Maps, Apple Maps, OpenStreetMap or the map app. Also for directions."), |ui| {
             let opts: Vec<(OpenIn, String)> = OpenIn::all().into_iter().map(|o| (o, o.name().to_string())).collect();
@@ -27,7 +27,7 @@ impl App {
         self.calendar_maps(ui);
         heading(ui, tr("Advanced"));
         let p = &mut self.data.prefs;
-        row(ui, tr("Photon server"), tr("Places from OpenStreetMap are looked up on a Photon server. Leave it empty for komoot's public one, or give the address of your own."), |ui| {
+        row(ui, tr("Photon server"), tr("Places from OpenStreetMap are looked up on a Photon server. Leave it empty for komoot’s public one, or give the address of your own."), |ui| {
             let cw = ui.data(|d| d.get_temp::<f32>(ids::control_w())).unwrap_or(CONTROL_W);
             if ui.add(egui::TextEdit::singleline(&mut p.photon_server).hint_text(crate::maps::osm::PHOTON).desired_width(cw)).changed() {
                 crate::maps::osm::set_server(&p.photon_server);
@@ -38,7 +38,7 @@ impl App {
             && crate::maps::osm::server_of(&p.photon_server).is_none()
         {
             ui.label(
-                RichText::new(tr("That isn't a web address, so komoot's server is used."))
+                RichText::new(tr("That isn’t a web address, so komoot’s server is used."))
                     .size(theme::size::LABEL)
                     .color(theme::danger(ui.visuals().dark_mode)),
             );

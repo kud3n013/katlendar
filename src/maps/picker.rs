@@ -175,11 +175,11 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
                     p.sel = 0;
                 }
                 if p.results.is_empty() {
-                    note = Some((trf("Nothing found for \"{}\"", &[&q]), false));
+                    note = Some((trf("Nothing found for “{}”", &[&q]), false));
                 }
             }
             Answer::Waiting => searching = true,
-            Answer::Failed(e) => note = Some((trf("The search can't be reached: {}", &[&e]), true)),
+            Answer::Failed(e) => note = Some((trf("The search can’t be reached: {}", &[&e]), true)),
         }
     }
     // the address where the pin was put
@@ -198,7 +198,7 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
             Answer::Waiting => {}
             Answer::Failed(e) => {
                 p.reverse = None;
-                note = Some((trf("The address can't be looked up: {}", &[&e]), true));
+                note = Some((trf("The address can’t be looked up: {}", &[&e]), true));
             }
         }
     }
@@ -219,7 +219,7 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
             Answer::Failed(e) => {
                 p.details = None;
                 p.session = google::new_session();
-                note = Some((trf("The place can't be looked up: {}", &[&e]), true));
+                note = Some((trf("The place can’t be looked up: {}", &[&e]), true));
             }
         }
     }
@@ -272,13 +272,11 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
     }
 
     let mut map_rect = egui::Rect::NOTHING;
-    egui::Modal::new(id.with("modal")).show(ctx, |ui| {
+    let frame = crate::controls::dialog_frame(&ctx.global_style());
+    let modal = egui::Modal::new(id.with("modal")).frame(frame);
+    modal.show(ctx, |ui| {
         ui.set_width(w);
-        ui.label(
-            RichText::new(tr("Find a place"))
-                .size(theme::size::UI)
-                .strong(),
-        );
+        crate::controls::dialog_title(ui, tr("Find a place"));
         ui.add_space(theme::space::TIGHT);
         let r = ui
             .horizontal(|ui| {

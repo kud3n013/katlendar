@@ -1,6 +1,7 @@
 //! The frame editor: a frame's hours, days, filters and lists.
 
 use super::*;
+use crate::controls::{compact, Btn};
 
 impl App {
     /// The frame editor, in a window of its own as the event and task
@@ -117,13 +118,14 @@ impl App {
         let win = egui::Window::new(tr("New frame"))
             .id(win_id)
             .collapsible(false)
-            .resizable(false);
+            .resizable(false)
+            .frame(crate::controls::dialog_frame(&ctx.global_style()));
         let win = match &ed.from_block {
             Some((_, r)) => win.title_bar(false).fixed_pos(place_beside(
                 ctx,
                 win_id,
                 *r,
-                egui::vec2(POPUP_W + 20.0, 400.0),
+                egui::vec2(EDITOR_SIZE[0], 400.0),
             )),
             None => win.anchor(Align2::CENTER_CENTER, [0.0, -30.0]),
         };
@@ -169,33 +171,15 @@ impl App {
             p.save = self.frame_form(&mut morph, ed, new_list);
             morph_end(ui, &morph);
             ui.add_space(theme::space::TIGHT);
-            crate::controls::button_row(
-                ui,
-                |_| {},
-                |ui| {
-                    use crate::controls::{button, Btn};
-                    if ui
-                        .add(button(ui, Btn::Primary, tr("Save")))
-                        .on_hover_text(tr("Ctrl+Enter"))
-                        .clicked()
-                    {
-                        p.save = true;
-                    }
-                    if ui
-                        .add(button(ui, Btn::Secondary, tr("Cancel")))
-                        .on_hover_text(tr("Esc"))
-                        .clicked()
-                    {
-                        p.cancel = true;
-                    }
-                },
-            );
+            let pressed = editor_buttons(ui, Offer::default(), false);
+            p.save |= pressed.save;
+            p.cancel = pressed.cancel;
         });
         p
     }
 
     /// The frame editor's fields; returns whether to save.
-    fn frame_form(
+    pub(super) fn frame_form(
         &mut self,
         ui: &mut egui::Ui,
         ed: &mut crate::FrameEdit,
@@ -204,16 +188,7 @@ impl App {
         let muted = self.pal.muted;
         let look = self.pick_look();
         let cal_color = self.data.calendar_color(ed.frame.calendar);
-        // every tag in use, plus the ones the frame already asks for
-        let mut all_tags: Vec<String> = self
-            .data
-            .tasks
-            .iter()
-            .flat_map(|t| t.tags.iter().cloned())
-            .collect();
-        all_tags.extend(ed.frame.filter.tags.iter().cloned());
-        all_tags.sort_by_key(|t| t.to_lowercase());
-        all_tags.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        let all_tags = self.all_tags(&ed.frame.filter.tags);
         let lists = self.list_items(false);
         let hour12 = self.data.prefs.hour12;
         let save = editor_title(
@@ -222,120 +197,85 @@ impl App {
             tr("Frame name, e.g. Deep work"),
             &mut ed.focus,
         );
-        ui.add_space(theme::space::TIGHT);
         let label = |ui: &mut egui::Ui, t: &str| {
             editor_label(ui, t, muted);
         };
-        egui::Grid::new("framegrid")
-            .num_columns(2)
-            .spacing([12.0, 8.0])
-            .show(ui, |ui| {
-                label(ui, tr("Calendar"));
-                let cname = |id: u64| {
-                    self.data
-                        .calendar(id)
-                        .map(|c| c.name.clone())
-                        .unwrap_or_default()
-                };
-                egui::ComboBox::from_id_salt("fcal")
-                    .selected_text(cname(ed.frame.calendar))
-                    .show_ui(ui, |ui| {
-                        for cal in self.data.calendars.iter().filter(|c| c.is_local()) {
-                            let row = format!("{} {}", icons::CIRCLE, cal.name);
-                            let on = ed.frame.calendar == cal.id;
-                            if crate::controls::pick_look(ui, on, &row, rgb(cal.color)).clicked() {
-                                ed.frame.calendar = cal.id;
-                            }
-                        }
-                    });
-                ui.end_row();
+        editor_grid(ui, "framegrid", |ui| {
+            label(ui, tr("Calendar"));
+            calendar_pick(
+                ui,
+                "fcal",
+                self.data.calendars.iter().filter(|c| c.is_local()),
+                self.data.calendar(ed.frame.calendar),
+                &mut ed.frame.calendar,
+            );
+            ui.end_row();
 
-                label(ui, tr("Colour"));
-                color_row(ui, cal_color, &mut ed.frame.color);
-                ui.end_row();
+            label(ui, tr("Colour"));
+            color_row(ui, cal_color, &mut ed.frame.color);
+            ui.end_row();
 
-                // hours, in 5-minute steps; a frame ends on its own day
-                let time = |ui: &mut egui::Ui, m: &mut i64, lo: i64, hi: i64| {
-                    super::pickers::time_drag(ui, m, lo, hi, hour12, muted)
-                };
-                label(ui, tr("Time"));
-                ui.horizontal(|ui| {
-                    time(ui, &mut ed.frame.start_min, 0, 24 * 60 - 15);
-                    if let Some(v) = time_pick(
-                        ui,
-                        "fstart",
-                        ed.frame.start_min,
-                        0,
-                        24 * 60 - 15,
-                        None,
-                        hour12,
-                    ) {
-                        let len = ed.frame.end_min - ed.frame.start_min;
-                        ed.frame.start_min = v;
-                        ed.frame.end_min = (v + len).min(24 * 60);
-                    }
-                    ui.label(RichText::new(tr("to")).color(muted));
-                    let lo = ed.frame.start_min + 15;
-                    time(ui, &mut ed.frame.end_min, lo, 24 * 60);
-                    if let Some(v) = time_pick(
-                        ui,
-                        "fend",
-                        ed.frame.end_min,
-                        lo,
-                        24 * 60,
-                        Some(ed.frame.start_min),
-                        hour12,
-                    ) {
-                        ed.frame.end_min = v;
-                    }
+            // a frame ends on its own day
+            label(ui, tr("Time"));
+            let f = &mut ed.frame;
+            let (start, end) = (&mut f.start_min, &mut f.end_min);
+            super::pickers::time_range(ui, "f", start, end, false, hour12, muted);
+            ui.end_row();
+
+            label(ui, tr("Days"));
+            repeat_ui::day_chips(ui, &mut ed.frame.days, look.first_day, false);
+            ui.end_row();
+
+            label(ui, tr("Repeat"));
+            ui.horizontal(|ui| {
+                ui.label(tr("every"));
+                ui.add(
+                    egui::DragValue::new(&mut ed.frame.every_weeks)
+                        .range(1..=8)
+                        .speed(0.05),
+                );
+                ui.label(if ed.frame.every_weeks == 1 {
+                    tr("week")
+                } else {
+                    tr("weeks")
                 });
-                ui.end_row();
+                let from = fmt_date(ed.frame.from, App::now().date());
+                ui.label(RichText::new(trf("from {}", &[&from])).color(muted));
+            });
+            ui.end_row();
 
-                label(ui, tr("Days"));
-                weekday_chips(ui, &mut ed.frame.days);
-                ui.end_row();
-
-                label(ui, tr("Repeat"));
-                ui.horizontal(|ui| {
-                    ui.label("every");
-                    ui.add(
-                        egui::DragValue::new(&mut ed.frame.every_weeks)
-                            .range(1..=8)
-                            .speed(0.05),
-                    );
-                    ui.label(if ed.frame.every_weeks == 1 {
-                        "week"
-                    } else {
-                        "weeks"
-                    });
-                    ui.label(
-                        RichText::new(format!("from {}", ed.frame.from.format("%b %-d")))
-                            .color(muted),
-                    );
-                });
-                ui.end_row();
-
-                label(ui, tr("Until"));
-                ui.horizontal(|ui| {
-                    date_field(ui, "funtil", &mut ed.until_text, 100.0, look);
-                    if !ed.until_text.is_empty() && ui.small_button(tr("Forever")).clicked() {
-                        ed.until_text.clear();
-                    }
-                });
-                ui.end_row();
-
-                if !ed.frame.skip.is_empty() {
-                    label(ui, tr("Skipped"));
-                    ui.horizontal(|ui| {
-                        let n = ed.frame.skip.len();
-                        ui.label(trf("{} day{}", &[&n, &if n == 1 { "" } else { "s" }]));
-                        if ui.small_button(tr("Bring back")).clicked() {
-                            ed.frame.skip.clear();
-                        }
-                    });
-                    ui.end_row();
+            label(ui, tr("Until"));
+            ui.horizontal(|ui| {
+                date_field(
+                    ui,
+                    "funtil",
+                    &mut ed.until_text,
+                    super::pickers::DATE_W,
+                    look,
+                );
+                if !ed.until_text.is_empty()
+                    && ui.add(compact(ui, Btn::Secondary, tr("Forever"))).clicked()
+                {
+                    ed.until_text.clear();
                 }
             });
+            ui.end_row();
+
+            if !ed.frame.skip.is_empty() {
+                label(ui, tr("Skipped"));
+                ui.horizontal(|ui| {
+                    let n = ed.frame.skip.len();
+                    ui.label(crate::strings::trn(n, "{} day", "{} days", &[&n]));
+                    if ui
+                        .add(compact(ui, Btn::Secondary, tr("Bring back")))
+                        .clicked()
+                    {
+                        ed.frame.skip.clear();
+                    }
+                });
+                ui.end_row();
+            }
+        });
 
         ui.add_space(theme::space::SNUG);
         ui.horizontal(|ui| {
@@ -348,133 +288,61 @@ impl App {
                 .color(muted),
         );
         ui.add_space(theme::space::HAIR);
-        egui::Grid::new("framefilter")
-            .num_columns(2)
-            .spacing([12.0, 8.0])
-            .show(ui, |ui| {
-                label(ui, tr("Lists"));
-                ui.horizontal(|ui| {
-                    let items: Vec<(String, egui::Color32, bool)> = lists
-                        .iter()
-                        .map(|(id, text, col)| {
-                            (text.clone(), *col, ed.frame.filter.lists.contains(id))
-                        })
-                        .collect();
-                    if let Some(i) = pick_many(ui, "flists", tr("No list"), &items) {
-                        if i == CLEAR {
-                            ed.frame.filter.lists.clear();
+        editor_grid(ui, "framefilter", |ui| {
+            label(ui, tr("Lists"));
+            ui.horizontal(|ui| {
+                let items: Vec<(String, egui::Color32, bool)> = lists
+                    .iter()
+                    .map(|(id, text, col)| (text.clone(), *col, ed.frame.filter.lists.contains(id)))
+                    .collect();
+                if let Some(i) = pick_many(ui, "flists", tr("No list"), &items) {
+                    if i == CLEAR {
+                        ed.frame.filter.lists.clear();
+                    } else {
+                        let id = lists[i].0;
+                        if items[i].2 {
+                            ed.frame.filter.lists.retain(|l| *l != id);
                         } else {
-                            let id = lists[i].0;
-                            if items[i].2 {
-                                ed.frame.filter.lists.retain(|l| *l != id);
-                            } else {
-                                ed.frame.filter.lists.push(id);
-                            }
+                            ed.frame.filter.lists.push(id);
                         }
                     }
-                    if let Some(name) = add_button(ui, "flist", tr("New list")) {
-                        *new_list = Some(name);
-                    }
-                });
-                ui.end_row();
-
-                label(ui, tr("Tags"));
-                ui.horizontal(|ui| {
-                    let text = ui.visuals().text_color();
-                    let items: Vec<(String, egui::Color32, bool)> = all_tags
-                        .iter()
-                        .map(|t| {
-                            (
-                                format!("#{t}"),
-                                text,
-                                ed.frame
-                                    .filter
-                                    .tags
-                                    .iter()
-                                    .any(|x| x.eq_ignore_ascii_case(t)),
-                            )
-                        })
-                        .collect();
-                    if let Some(i) = pick_many(ui, "ftags", tr("No tags"), &items) {
-                        if i == CLEAR {
-                            ed.frame.filter.tags.clear();
-                        } else {
-                            let tag = &all_tags[i];
-                            if items[i].2 {
-                                ed.frame
-                                    .filter
-                                    .tags
-                                    .retain(|t| !t.eq_ignore_ascii_case(tag));
-                            } else {
-                                ed.frame.filter.tags.push(tag.clone());
-                            }
-                        }
-                    }
-                    if let Some(tag) = add_button(ui, "ftag", tr("New tag")) {
-                        if !ed
-                            .frame
-                            .filter
-                            .tags
-                            .iter()
-                            .any(|t| t.eq_ignore_ascii_case(&tag))
-                        {
-                            ed.frame.filter.tags.push(tag);
-                        }
-                    }
-                });
-                ui.end_row();
-
-                if ed.frame.filter.tags.len() > 1 {
-                    label(ui, tr("Match"));
-                    ui.horizontal(|ui| {
-                        crate::controls::pick_value(
-                            ui,
-                            &mut ed.frame.filter.tags_all,
-                            false,
-                            tr("Any tag"),
-                        );
-                        crate::controls::pick_value(
-                            ui,
-                            &mut ed.frame.filter.tags_all,
-                            true,
-                            tr("All tags"),
-                        );
-                    });
-                    ui.end_row();
                 }
-
-                label(ui, tr("Up to"));
-                let dur = |d: Option<i64>| {
-                    d.map(fmt_duration)
-                        .unwrap_or_else(|| tr("Any length").into())
-                };
-                egui::ComboBox::from_id_salt("fmax")
-                    .selected_text(dur(ed.frame.filter.max_min))
-                    .show_ui(ui, |ui| {
-                        for v in [
-                            None,
-                            Some(15),
-                            Some(30),
-                            Some(45),
-                            Some(60),
-                            Some(90),
-                            Some(120),
-                            Some(180),
-                            Some(240),
-                        ] {
-                            crate::controls::pick_value(
-                                ui,
-                                &mut ed.frame.filter.max_min,
-                                v,
-                                dur(v),
-                            );
-                        }
-                    });
-                ui.end_row();
+                if let Some(name) = add_button(ui, "flist", tr("New list")) {
+                    *new_list = Some(name);
+                }
             });
+            ui.end_row();
+
+            label(ui, tr("Tags"));
+            tag_pick(ui, "ftags", &all_tags, &mut ed.frame.filter.tags);
+            ui.end_row();
+
+            if ed.frame.filter.tags.len() > 1 {
+                label(ui, tr("Match"));
+                ui.horizontal(|ui| {
+                    crate::controls::pick_value(
+                        ui,
+                        &mut ed.frame.filter.tags_all,
+                        false,
+                        tr("Any tag"),
+                    );
+                    crate::controls::pick_value(
+                        ui,
+                        &mut ed.frame.filter.tags_all,
+                        true,
+                        tr("All tags"),
+                    );
+                });
+                ui.end_row();
+            }
+
+            label(ui, tr("Up to"));
+            length_pick(ui, "fmax", tr("Any length"), &mut ed.frame.filter.max_min);
+            ui.end_row();
+        });
         ui.add_space(theme::space::TIGHT);
         ui.horizontal(|ui| {
-            ui.checkbox(&mut ed.frame.exclusive, tr("Keep other tasks out"))
+            crate::controls::checkbox(ui, &mut ed.frame.exclusive, tr("Keep other tasks out"))
                 .on_hover_text(tr("The planner puts no other task here"));
             crate::guide::info_sized(
                 ui,
@@ -484,7 +352,7 @@ impl App {
                 theme::size::SMALL,
             );
         });
-        ui.checkbox(&mut ed.frame.enabled, tr("Enabled"));
+        crate::controls::checkbox(ui, &mut ed.frame.enabled, tr("Enabled"));
         save | ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter))
     }
 }

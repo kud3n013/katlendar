@@ -529,7 +529,7 @@ impl SyncEngine {
         now: NaiveDateTime,
         time: f64,
     ) -> Taken {
-        let stamp = || Some(now.format("%b %-d, %H:%M").to_string());
+        let stamp = || Some(now.format("%a, %b %-d, %H:%M").to_string());
         match report {
             Report::Pulled { cal, res } => {
                 self.syncing.remove(&cal);
@@ -607,8 +607,8 @@ impl SyncEngine {
                         let (server, user) = (a.server.clone(), a.username.clone());
                         data.remove_account(account);
                         let error = match e {
-                            sync::SyncError::Auth if todoist => tr("Todoist refused the API token. Copy it again from Todoist's settings and paste it here.").into(),
-                            sync::SyncError::Auth if clickup => tr("ClickUp refused the API token. Copy your personal token, which starts with pk_, again from ClickUp's Settings > Apps and paste it here.").into(),
+                            sync::SyncError::Auth if todoist => tr("Todoist refused the API token. Copy it again from Todoist’s settings and paste it here.").into(),
+                            sync::SyncError::Auth if clickup => tr("ClickUp refused the API token. Copy your personal token, which starts with pk_, again from ClickUp’s Settings > Apps and paste it here.").into(),
                             e => e.text(),
                         };
                         Taken::SignInFailed {
@@ -743,7 +743,7 @@ impl Data {
         if let Some(a) = self.account_mut(account) {
             a.home = home;
             a.error = None;
-            a.last_sync = Some(now.format("%b %-d, %H:%M").to_string());
+            a.last_sync = Some(now.format("%a, %b %-d, %H:%M").to_string());
         }
         let gone: Vec<u64> = self
             .calendars

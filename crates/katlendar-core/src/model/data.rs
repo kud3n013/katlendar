@@ -539,15 +539,15 @@ impl Data {
         let c = self.calendar(e.calendar)?;
         if c.url.is_some() {
             Some(tr(
-                "This event comes from a subscribed calendar and can't be changed here",
+                "This event comes from a subscribed calendar and can’t be changed here",
             ))
         } else if c.account.is_some() && c.read_only {
             Some(tr(
-                "This calendar is read-only on its server, so the event can't be changed here",
+                "This calendar is read-only on its server, so the event can’t be changed here",
             ))
         } else if e.remote && e.recurrence_id.is_some() {
             Some(tr(
-                "Repeating events from an account can't be changed here yet",
+                "Repeating events from an account can’t be changed here yet",
             ))
         } else {
             None

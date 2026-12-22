@@ -84,7 +84,7 @@ fn minutes(d: &Value) -> Option<i64> {
 /// A reply that is not Todoist's JSON, or JSON that left out the list
 /// asked for. Treating that as empty would drop every local list or task.
 fn unread() -> SyncError {
-    SyncError::Other(tr("Todoist's answer could not be read.").into())
+    SyncError::Other(tr("Todoist’s answer could not be read.").into())
 }
 
 fn array<'a>(v: &'a Value, key: &str) -> Result<&'a [Value], SyncError> {
@@ -301,7 +301,7 @@ impl Provider for Todoist {
             }
         }
         Err(SyncError::Other(
-            tr("The server's list did not end.").into(),
+            tr("The server’s list did not end.").into(),
         ))
     }
 

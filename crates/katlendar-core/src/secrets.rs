@@ -20,7 +20,7 @@ pub fn feed_key(id: u64) -> String {
     format!("feed:{id}")
 }
 
-const NO_KEYRING: &str = later("No keyring is running, so this cannot be kept safely. Start one (KWallet or GNOME Keyring), or allow a password file under Settings > Integrations.");
+const NO_KEYRING: &str = later("No keyring is running, so this cannot be kept safely. Start one (KWallet or GNOME Keyring), or allow a password file under Settings › Calendars.");
 
 /// Connects to the system's keyring once: the Secret Service on Linux,
 /// Credential Manager on Windows, the Keychain on macOS.

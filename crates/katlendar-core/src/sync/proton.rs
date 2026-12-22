@@ -130,7 +130,7 @@ fn call(
                 return Err(Refused {
                     status,
                     code: 0,
-                    why: tr("Proton's answer could not be read.").into(),
+                    why: tr("Proton’s answer could not be read.").into(),
                     details: Value::Null,
                 })
             }
@@ -236,7 +236,7 @@ pub fn sign_in(
     .map_err(Refused::error)?;
     let text = |v: &Value, k: &str| {
         v[k].as_str().map(str::to_string).ok_or_else(|| {
-            SyncError::Other(tr("Proton's answer to the sign-in was not understood.").into())
+            SyncError::Other(tr("Proton’s answer to the sign-in was not understood.").into())
         })
     };
     let modulus = signed_modulus(&text(&info, "Modulus")?).map_err(other)?;
@@ -322,7 +322,7 @@ pub fn sign_in(
         })?;
     } else if two_factor != 0 {
         return Err(fail(SyncError::Other(
-            tr("This account signs in with a security key only, which katlendar cannot do yet.")
+            tr("This account signs in with a security key only, which Katlendar cannot do yet.")
                 .into(),
         )));
     }
@@ -345,7 +345,7 @@ pub fn sign_in(
             // very old keys are locked with the password as it is
             None => mailbox.to_string(),
         };
-        Key::open(primary["PrivateKey"].as_str().unwrap_or(""), key_pass.as_bytes()).map_err(|_| SyncError::Other(tr("The password signed in, but it does not open the account's keys.").into()))?;
+        Key::open(primary["PrivateKey"].as_str().unwrap_or(""), key_pass.as_bytes()).map_err(|_| SyncError::Other(tr("The password signed in, but it does not open the account’s keys.").into()))?;
         Ok(key_pass)
     })()
     .map_err(fail)?;
@@ -674,7 +674,7 @@ impl Proton {
         }
         if keys.is_empty() {
             return Err(SyncError::Other(
-                tr("This calendar's key could not be opened with the account's keys.").into(),
+                tr("This calendar’s key could not be opened with the account’s keys.").into(),
             ));
         }
         let opened = Arc::new(CalKeys {
@@ -695,7 +695,7 @@ impl Proton {
             || cal.member.is_empty()
             || addresses.get(cal.address).is_none_or(|a| a.keys.is_empty())
         {
-            return Err(SyncError::Other(tr("This Proton calendar is shared with you; katlendar can only change calendars of your own for now.").into()));
+            return Err(SyncError::Other(tr("This Proton calendar is shared with you; Katlendar can only change calendars of your own for now.").into()));
         }
         Ok((cal, addresses))
     }
@@ -780,7 +780,7 @@ impl Proton {
             let page = v["Events"]
                 .as_array()
                 .cloned()
-                .ok_or_else(|| SyncError::Other(tr("Proton's answer could not be read.").into()))?;
+                .ok_or_else(|| SyncError::Other(tr("Proton’s answer could not be read.").into()))?;
             let n = page.len();
             let mut fresh = 0;
             for e in page {
@@ -846,7 +846,7 @@ impl Provider for Proton {
         let mut out = vec![];
         let calendars = v["Calendars"]
             .as_array()
-            .ok_or_else(|| SyncError::Other(tr("Proton's answer could not be read.").into()))?;
+            .ok_or_else(|| SyncError::Other(tr("Proton’s answer could not be read.").into()))?;
         for c in calendars {
             let Some(id) = c["ID"].as_str() else { continue };
             // 16 is the right to write; subscribed and holiday calendars
@@ -946,7 +946,7 @@ impl Provider for Proton {
         text.push_str("END:VCALENDAR\r\n");
         if unread > 0 && unread == events.len() {
             return Err(SyncError::Other(
-                tr("None of this calendar's events could be decrypted.").into(),
+                tr("None of this calendar’s events could be decrypted.").into(),
             ));
         }
         let mut upserts = ics::parse(&text, now).map_err(SyncError::Other)?.events;
@@ -1076,7 +1076,7 @@ impl Provider for Proton {
                 .any(|l| ["ORGANIZER", "ATTENDEE"].contains(&name_of(l).as_str()))
         {
             return Err(SyncError::Other(
-                tr("Events with guests can't be changed here yet.").into(),
+                tr("Events with guests can’t be changed here yet.").into(),
             ));
         }
         // a part katlendar would not write back must not get lost
@@ -1088,7 +1088,7 @@ impl Provider for Proton {
             .any(|p| p["Type"].as_i64().unwrap_or(0) & 1 != 0);
         let Some(packet) = packet.filter(|_| !odd) else {
             return Err(SyncError::Other(
-                tr("This event is kept on Proton in a way katlendar can't change yet.").into(),
+                tr("This event is kept on Proton in a way Katlendar can’t change yet.").into(),
             ));
         };
         let (mut event, _) = Self::content(

@@ -35,7 +35,7 @@ impl App {
         );
         row(
             ui,
-            tr("When today's frames are full"),
+            tr("When today’s frames are full"),
             tr("Where a task goes once its frames have no room left today."),
             |ui| {
                 combo(
@@ -114,32 +114,27 @@ impl App {
 
     /// Every frame on one line: colour, name, when, what it takes; edit or switch off.
     fn frame_list(&mut self, ui: &mut egui::Ui) {
-        let (muted, border, side, text, accent) = (
+        let (muted, side, text, accent) = (
             self.pal.muted,
-            self.pal.border,
             self.pal.side,
             self.pal.text,
             self.pal.accent,
         );
+        ui.add_space(theme::space::SECTION);
         ui.horizontal(|ui| {
-            section(ui, tr("Your frames"));
+            section_name(ui, tr("Your frames"));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let b = controls::button(ui, Btn::Secondary, tr("+ New frame"));
+                let b = add_button(ui, tr("New frame…"));
                 if ui.add(b).clicked() {
                     let cal = self.data.first_own_calendar();
                     self.open_new_frame(App::now().date(), 9 * 60, 11 * 60, cal, String::new());
-                    self.show_prefs = false;
+                    self.show_frame_editor(ui.ctx());
                 }
             });
         });
         ui.add_space(theme::space::SNUG);
         if self.data.frames.is_empty() {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(tr("No frames yet. Make one here, from the + menu, or by right-clicking the calendar.")).size(theme::size::UI).color(muted),
-                )
-                .wrap(),
-            );
+            nothing_here(ui, tr("No frames yet. Make one here, from the + menu, or by right-clicking the calendar."));
             return;
         }
         let p = self.data.prefs.clone();
@@ -162,7 +157,7 @@ impl App {
                 };
                 let mut when = format!("{}, {} – {}", days_label(f.days), t(f.start_min), end);
                 if f.every_weeks > 1 {
-                    when += &format!(", every {} weeks", f.every_weeks);
+                    when += &trf(", every {} weeks", &[&f.every_weeks]);
                 }
                 (when, self.filter_summary(&f.filter, f.exclusive))
             })
@@ -173,18 +168,26 @@ impl App {
             let f = &mut self.data.frames[i];
             // the buttons first, so the text is cut short rather than run under them
             ui.allocate_ui_with_layout(
-                vec2(ui.available_width(), 56.0),
+                vec2(ui.available_width(), ROW2_H),
                 Layout::right_to_left(Align::Center),
                 |ui| {
-                    switch(ui, &mut f.enabled, accent).on_hover_text(if f.enabled {
+                    let on = switch(ui, &mut f.enabled, accent).on_hover_text(if f.enabled {
                         tr("On: the planner uses it")
                     } else {
                         tr("Off: the planner skips it")
                     });
+                    // its editor may be open too, and saves what it holds
+                    if let Some(ed) = self
+                        .frame_editor
+                        .as_mut()
+                        .filter(|ed| on.changed() && ed.frame.id == id)
+                    {
+                        ed.frame.enabled = f.enabled;
+                    }
                     let b = controls::compact(
                         ui,
                         Btn::Secondary,
-                        format!("{} {}", icons::PEN, tr("Edit")),
+                        format!("{} {}", icons::PEN, tr("Edit…")),
                     );
                     if ui.add(b).clicked() {
                         edit = Some(id);
@@ -222,12 +225,18 @@ impl App {
                     });
                 },
             );
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-            ui.painter().rect_filled(r, 0.0, border);
         }
         if let Some(id) = edit {
-            // the editor lives in the main window
             self.edit_frame(id);
+            self.show_frame_editor(ui.ctx());
+        }
+    }
+
+    /// The editor's own window stands over the settings. Where the system
+    /// can't open one, both are drawn in the main window and the settings
+    /// would hide it, so they close.
+    fn show_frame_editor(&mut self, ctx: &egui::Context) {
+        if ctx.embed_viewports() || !self.own_windows {
             self.show_prefs = false;
         }
     }
@@ -257,20 +266,20 @@ impl App {
         }
         if !f.tags.is_empty() {
             let tags: Vec<String> = f.tags.iter().map(|t| format!("#{t}")).collect();
-            what.push(tags.join(if f.tags_all { " + " } else { " or " }));
+            what.push(tags.join(if f.tags_all { " + " } else { tr(" or ") }));
         }
         if !what.is_empty() {
-            parts.push(what.join(" and "));
+            parts.push(what.join(tr(" and ")));
         }
         if let Some(m) = f.max_min {
-            parts.push(format!("up to {}", fmt_duration(m)));
+            parts.push(trf("up to {}", &[&fmt_duration(m)]));
         }
         if parts.is_empty() {
-            return "any task".into();
+            return tr("any task").into();
         }
         let mut s = parts.join(", ");
         if exclusive {
-            s += ", nothing else";
+            s += tr(", nothing else");
         }
         s
     }

@@ -12,12 +12,12 @@ impl App {
         // task's box), the time and the title, so every title starts at
         // the same place. The time column is as wide as the widest time.
         let body = egui::TextStyle::Body.resolve(ui.style());
-        // the lead slot is a checkbox's box wide; every slot is a title row
-        // tall, so the time and the title share a line
+        // every slot is a title row tall, so the time and the title share a line
         let row_h = (ui.text_style_height(&egui::TextStyle::Body)
             + 2.0 * ui.spacing().button_padding.y)
             .max(ui.spacing().interact_size.y);
-        let lead = vec2(ui.spacing().interact_size.y, row_h);
+        const BOX: f32 = 16.0;
+        let lead = vec2(BOX + theme::space::HAIR, row_h);
         let widest = |s: String| ui.painter().layout_no_wrap(s, body.clone(), muted).size().x;
         let late = chrono::NaiveTime::from_hms_opt(22, 58, 0).unwrap();
         let time_w = widest(format!("{} – {}", p.fmt_time(late), p.fmt_time(late)))
@@ -60,7 +60,7 @@ impl App {
                                 // small, but clickable across 24 px
                                 if ui
                                     .add(egui::Button::new("+").small().min_size(vec2(24.0, 24.0)))
-                                    .on_hover_text(tr("New event"))
+                                    .on_hover_text(tr("New event…"))
                                     .clicked()
                                 {
                                     self.open_new_event(
@@ -74,7 +74,11 @@ impl App {
                                 self.data.all_day_on(*d).into_iter().cloned().collect();
                             evs.extend(self.data.timed_on(*d).into_iter().cloned());
                             if evs.is_empty() {
-                                ui.label(RichText::new(tr("Nothing planned")).color(muted));
+                                ui.label(
+                                    RichText::new(tr("Nothing planned"))
+                                        .size(theme::size::SMALL)
+                                        .color(muted),
+                                );
                             }
                             for e in evs {
                                 ui.horizontal(|ui| {
@@ -87,20 +91,22 @@ impl App {
                                     // task's title lines up with an event's
                                     let (slot, _) = ui.allocate_exact_size(lead, Sense::hover());
                                     if let Some((tid, mut done)) = task {
-                                        let mut cell = ui.new_child(
-                                            egui::UiBuilder::new()
-                                                .max_rect(slot)
-                                                .layout(Layout::left_to_right(Align::Center)),
-                                        );
-                                        if cell.checkbox(&mut done, "").changed() {
+                                        // its 24 px reach past the slot
+                                        let at = pos2(slot.left() + BOX / 2.0, slot.center().y);
+                                        let mut cell =
+                                            ui.new_child(egui::UiBuilder::new().max_rect(
+                                                Rect::from_center_size(at, vec2(24.0, 24.0)),
+                                            ));
+                                        if crate::controls::task_check(
+                                            &mut cell, &mut done, &e.title,
+                                        )
+                                        .changed()
+                                        {
                                             self.toggle_task(tid);
                                         }
                                     } else {
                                         // centred where the box would be
-                                        let c = pos2(
-                                            slot.left() + ui.spacing().icon_width / 2.0,
-                                            slot.center().y,
-                                        );
+                                        let c = pos2(slot.left() + BOX / 2.0, slot.center().y);
                                         ui.painter().circle_filled(
                                             c,
                                             4.5,
@@ -160,5 +166,33 @@ impl App {
                         }
                     });
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    #[test]
+    fn a_tasks_box_ticks_it() {
+        let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
+        app.view = View::Agenda;
+        let task = app.data.tasks[0].id;
+        let start = App::now().date().and_hms_opt(9, 0, 0).unwrap();
+        app.data.events.clear();
+        app.data.place_task(task, start);
+        let title = app.data.task(task).unwrap().title.clone();
+        let mut h = Harness::builder()
+            .with_size(vec2(900.0, 1400.0))
+            .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+            .build_ui_state(|ui, app: &mut App| app.ui_agenda(ui), app);
+        for done in [true, false] {
+            h.run_steps(3);
+            h.get_by_role_and_label(egui::accesskit::Role::CheckBox, &title)
+                .click();
+            h.run_steps(3);
+            assert_eq!(h.state().data.task(task).unwrap().done, done);
+        }
     }
 }
