@@ -4,3 +4,7 @@ data.json
 !assets/icon.png
 !site/**/*.png
 .claude/
+
+# agent instructions stay on each developer's machine
+CLAUDE.md
+AGENTS.md

@@ -169,8 +169,8 @@ code and moves did not touch every file.
    `src/syncing`.
 5. **Is it a new action people can take?** Add a `Command` variant, handle
    it in `Data::run`, test it in the core, and call it from the UI. If
-   it has an events half and a tasks half, add both (see Siblings in
-   `CLAUDE.md`).
+   it has an events half and a tasks half, add both, built alike: the
+   same placement, row order, wording and helper.
 6. **A UI file past ~1,500 lines** gets split into a folder by what a
    person would look for, keeping each file's helpers private to it.
 7. **Comments say why**, not what. A name that needs a comment to say
