@@ -860,6 +860,24 @@ impl App {
         }
         app.click_new_list = app.shot.is_some() && aid.new_list;
         app.quick_nav = app.shot.is_some() && aid.go_to;
+        if let Some((v, name)) = aid.flyer.as_ref().filter(|_| app.shot.is_some()) {
+            if let Some(l) = app
+                .data
+                .lists
+                .iter_mut()
+                .find(|l| l.name.eq_ignore_ascii_case(v))
+            {
+                if let Some(n) = name {
+                    l.name = n.clone();
+                }
+                app.flyer = Some(Flyer {
+                    shelf: Shelf::List(l.id),
+                    top: 120.0,
+                    away: None,
+                    rect: egui::Rect::NOTHING,
+                });
+            }
+        }
         if let Some(v) = &aid.list_edit {
             let id = app
                 .data

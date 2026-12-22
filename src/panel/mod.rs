@@ -1240,18 +1240,34 @@ impl App {
             }
         }
         let name_x = r.left() + ROW_PAD + TASK_CHECK + ui.spacing().item_spacing.x;
-        let g = p.text(
-            pos2(name_x, r.center().y),
-            Align2::LEFT_CENTER,
-            name,
+        let count = items.len().to_string();
+        let pill_w = 10.0 + 8.0 * count.len() as f32;
+        // a long name ends in "…" before its count and the row's buttons,
+        // which start at the add button of a list, the archive button of
+        // Completed, or the chevron
+        let buttons = if list.is_some() {
+            76.0
+        } else if key == "done" || key == "flydone" {
+            50.0
+        } else {
+            20.0
+        };
+        let room = (r.right() - buttons - 6.0 - 18.0 - pill_w * 0.5 - name_x).max(24.0);
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            name.to_string(),
             theme::bold(theme::size::UI),
             text,
         );
-        let count = items.len().to_string();
-        let pill = Rect::from_center_size(
-            pos2(g.right() + 18.0, r.center().y),
-            vec2(10.0 + 8.0 * count.len() as f32, 18.0),
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+        let galley = ui.fonts_mut(|f| f.layout_job(job));
+        let cut = galley.elided;
+        let g = Rect::from_min_size(
+            pos2(name_x, r.center().y - galley.size().y * 0.5),
+            galley.size(),
         );
+        p.galley(g.min, galley, text);
+        let resp = if cut { resp.on_hover_text(name) } else { resp };
+        let pill = Rect::from_center_size(pos2(g.right() + 18.0, r.center().y), vec2(pill_w, 18.0));
         fill_squircle(p, pill, pill.height() * 0.5, mix(side, text, 0.10));
         p.text(
             pill.center(),
@@ -1906,8 +1922,32 @@ impl App {
                     let unfolded = !subs.is_empty()
                         && (ui.data(|d| d.get_temp::<bool>(unfold)).unwrap_or(false)
                             || crate::testaid::get().subtasks.as_deref() == Some(t.title.as_str()));
+                    // where its block is, so a task already on the calendar
+                    // is told apart at a glance
+                    let mut block_tip = None;
                     if scheduled {
-                        chips.push(("scheduled".into(), muted));
+                        if let Some((e, n)) = self.data.shown_block(id, App::now()) {
+                            let day = due_label(e.start.date(), today);
+                            let mut label = if e.all_day {
+                                format!("{} {day}", icons::CALENDAR_CHECK)
+                            } else {
+                                format!(
+                                    "{} {day} {}",
+                                    icons::CALENDAR_CHECK,
+                                    self.data.prefs.fmt_time(e.start.time())
+                                )
+                            };
+                            if n > 1 {
+                                label.push_str(&format!(" +{}", n - 1));
+                            }
+                            block_tip = Some(trn(
+                                n,
+                                "On the calendar",
+                                "On the calendar in {} blocks",
+                                &[&n],
+                            ));
+                            chips.push((label, self.pal.accent));
+                        }
                     }
                     // a finished task has no deadline left to meet
                     if let Some(d) = t.due.filter(|_| !t.done) {
@@ -1962,6 +2002,7 @@ impl App {
                                 ui.spacing_mut().item_spacing = vec2(5.0, 3.0);
                                 let font = FontId::proportional(theme::size::SMALL);
                                 for (i, (label, c)) in chips.into_iter().enumerate() {
+                                    let label_is_block = label.starts_with(icons::CALENDAR_CHECK);
                                     let g = ui.painter().layout_no_wrap(label, font.clone(), c);
                                     let size = g.size() + vec2(10.0, 2.0);
                                     let toggle = sub_chip && i == 0;
@@ -1973,6 +2014,8 @@ impl App {
                                     let (r, resp) = ui.allocate_exact_size(size, sense);
                                     let edge = if toggle && (resp.hovered() || unfolded) {
                                         mix(border, text, 0.4)
+                                    } else if label_is_block {
+                                        mix(border, c, 0.6)
                                     } else {
                                         border
                                     };
@@ -1982,7 +2025,14 @@ impl App {
                                         Stroke::new(theme::stroke::HAIR, edge),
                                         egui::StrokeKind::Inside,
                                     );
+                                    let is_block = label_is_block;
                                     ui.painter().galley(r.center() - g.size() / 2.0, g, c);
+                                    if is_block && !toggle {
+                                        if let Some(tip) = &block_tip {
+                                            resp.on_hover_text(tip.as_str());
+                                        }
+                                        continue;
+                                    }
                                     if toggle {
                                         let tip = if unfolded {
                                             tr("Hide subtasks")

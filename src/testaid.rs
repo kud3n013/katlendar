@@ -101,6 +101,10 @@ pub struct Aids {
     pub drag: Option<(String, egui::Pos2)>,
     /// `KATLENDAR_MORPH=<0..1>`: the task panel held that far between the rail and open *(picture)*
     pub morph: Option<f32>,
+    /// `KATLENDAR_FLYER=<list>[=<name>]`: that list hangs open beside the
+    /// rail, as when its icon is hovered, under the new name if one is
+    /// given; with `KATLENDAR_MORPH=0` *(picture)*
+    pub flyer: Option<(String, Option<String>)>,
     /// `KATLENDAR_GO_TO`: the small month of the header's date title open *(picture)*
     pub go_to: bool,
     /// `KATLENDAR_UPDATE=<version>`: the notice that that version is out *(picture)*
@@ -150,6 +154,10 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         nav: num("NAV"),
         nav_days: num("NAV_DAYS"),
         demo_account: on("DEMO_ACCOUNT"),
+        flyer: set("FLYER").map(|v| match v.split_once('=') {
+            Some((l, n)) => (l.to_string(), Some(n.to_string())),
+            None => (v, None),
+        }),
         grey: on("GREY"),
         buffers: on("BUFFERS"),
         blocks_dynamic: set("BLOCKS").is_some_and(|v| v.eq_ignore_ascii_case("dynamic")),
@@ -229,7 +237,12 @@ mod tests {
             ("KATLENDAR_CREATE_AT", "23"),
             ("KATLENDAR_NOW", "2026-11-11T10:30"),
             ("KATLENDAR_GEO", "51.5, -0.12"),
+            ("KATLENDAR_FLYER", "Work=A long name = still one"),
         ]);
+        assert_eq!(
+            a.flyer,
+            Some(("Work".into(), Some("A long name = still one".into())))
+        );
         assert_eq!(a.geo, Some((51.5, -0.12)));
         assert_eq!(a.window, Some(egui::vec2(760.0, 480.0)));
         assert_eq!(a.drag, Some(("Write a".into(), egui::pos2(12.0, 34.0))));

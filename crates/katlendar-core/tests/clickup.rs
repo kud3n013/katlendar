@@ -736,3 +736,36 @@ fn a_task_of_the_same_name_made_earlier_in_clickup_is_not_taken_over() {
     assert_eq!(app.named("Groceries").len(), 2);
     in_step(&app, &f);
 }
+
+#[test]
+fn an_account_whose_clickup_mark_was_dropped_is_clickup_again_on_load() {
+    let mut d = Data::sample(NaiveDate::from_ymd_opt(2026, 11, 20).unwrap());
+    d.accounts.clear();
+    for (id, server) in [
+        (1, katlendar_core::sync::clickup::API),
+        (2, katlendar_core::sync::todoist::API),
+        (3, "https://dav.example.org/"),
+    ] {
+        d.accounts.push(Account {
+            id,
+            server: server.into(),
+            username: "someone".into(),
+            clickup: id == 1,
+            todoist: id == 2,
+            ..Default::default()
+        });
+    }
+    // a copy of the app from before ClickUp and Todoist saved the file
+    // without their marks
+    let mut file: Value = serde_json::to_value(&d).unwrap();
+    for a in file["accounts"].as_array_mut().unwrap() {
+        let a = a.as_object_mut().unwrap();
+        a.remove("clickup");
+        a.remove("todoist");
+    }
+    let back = Data::from_json(&file.to_string()).expect("the file reads");
+    let a = |id: u64| back.accounts.iter().find(|a| a.id == id).unwrap();
+    assert!(a(1).clickup && !a(1).todoist, "ClickUp again");
+    assert!(a(2).todoist && !a(2).clickup, "Todoist again");
+    assert!(!a(3).tasks_only(), "a CalDAV server stays one");
+}

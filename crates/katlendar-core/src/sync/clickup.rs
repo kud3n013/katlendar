@@ -305,6 +305,7 @@ impl ClickUp {
             _ if code.starts_with("OAUTH_") => Err(SyncError::Auth),
             404 => Err(SyncError::Gone),
             429 | 502..=504 => Err(SyncError::RateLimited),
+            _ if code == TYPE_CAP_CODE => Err(SyncError::Other(type_cap())),
             n => {
                 let why = body["err"]
                     .as_str()
@@ -418,11 +419,16 @@ impl ClickUp {
         if t.done {
             a.insert("status".into(), json!(self.status_for(&cal.id, true)?));
         }
-        let mut made = self.call(
-            "POST",
-            &format!("/list/{}/task", url_encode(&cal.id)),
-            Some(&Value::Object(a)),
-        )?;
+        let path = format!("/list/{}/task", url_encode(&cal.id));
+        let mut made = match self.call("POST", &path, Some(&Value::Object(a.clone()))) {
+            // the List makes tasks of a custom type and the plan has used
+            // up that type: an ordinary task is still allowed
+            Err(SyncError::Other(why)) if why == type_cap() => {
+                a.insert("custom_item_id".into(), json!(0));
+                self.call("POST", &path, Some(&Value::Object(a)))?
+            }
+            r => r?,
+        };
         let Some(id) = text_of(&made["id"]) else {
             return Err(SyncError::Other(
                 tr("ClickUp did not say which task it made.").into(),
@@ -689,6 +695,14 @@ impl Provider for ClickUp {
             Err(e) => Err(e),
         }
     }
+}
+
+/// ClickUp's code for "Max usage for custom task types reached": the
+/// workspace's plan allows no more tasks of a custom type.
+const TYPE_CAP_CODE: &str = "ITEM_246";
+
+fn type_cap() -> String {
+    tr("ClickUp's plan allows no more tasks of this List's custom type.").to_string()
 }
 
 #[cfg(test)]
@@ -1184,6 +1198,62 @@ mod tests {
             Some(PushResult::TaskConflict { task: 5 })
         ));
         assert!(got.lock().unwrap().iter().all(|s| s.starts_with("GET")));
+    }
+
+    #[test]
+    fn a_list_whose_custom_type_is_used_up_gets_an_ordinary_task() {
+        let (mut c, got) = stand_in(vec![
+            |_| {
+                (
+                    "400 Bad Request",
+                    r#"{"err":"Max usage for custom task types reached","ECODE":"ITEM_246"}"#
+                        .into(),
+                )
+            },
+            |b| {
+                let mut v: Value = serde_json::from_str(b).unwrap();
+                v["id"] = json!("NEW2");
+                ("200 OK", v.to_string())
+            },
+        ]);
+        let task = Task {
+            id: 8,
+            title: "Send the draft".into(),
+            ..Default::default()
+        };
+        match c.save_task_native(&list("L1"), &task) {
+            Some(PushResult::TaskSaved { href, .. }) => assert_eq!(href, "NEW2"),
+            other => panic!("{other:?}"),
+        }
+        let got = got.lock().unwrap();
+        assert_eq!(
+            got.len(),
+            2,
+            "asked once as the List's type, once as a task"
+        );
+        assert!(sent_body(&got[0]).get("custom_item_id").is_none());
+        assert_eq!(sent_body(&got[1])["custom_item_id"], json!(0));
+        assert_eq!(sent_body(&got[1])["name"], json!("Send the draft"));
+    }
+
+    #[test]
+    fn another_refusal_is_not_tried_again_as_a_task() {
+        let (mut c, got) = stand_in(vec![|_| {
+            (
+                "400 Bad Request",
+                r#"{"err":"Bad name","ECODE":"ITEM_015"}"#.into(),
+            )
+        }]);
+        let task = Task {
+            id: 9,
+            title: "x".into(),
+            ..Default::default()
+        };
+        assert!(matches!(
+            c.save_task_native(&list("L1"), &task),
+            Some(PushResult::Failed { .. })
+        ));
+        assert_eq!(got.lock().unwrap().len(), 1);
     }
 
     #[test]

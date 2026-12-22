@@ -355,6 +355,23 @@ impl Data {
     pub fn task_is_scheduled(&self, id: u64) -> bool {
         self.events.iter().any(|e| e.task_id == Some(id))
     }
+    /// The block of a task's that the panel names: the next one still to
+    /// end, else the last one, with how many blocks the task has in all.
+    pub fn shown_block(&self, id: u64, now: NaiveDateTime) -> Option<(&Event, usize)> {
+        let mut blocks: Vec<&Event> = self
+            .events
+            .iter()
+            .filter(|e| e.task_id == Some(id))
+            .collect();
+        blocks.sort_by_key(|e| e.start);
+        let n = blocks.len();
+        let shown = blocks
+            .iter()
+            .find(|e| e.end > now)
+            .or(blocks.last())
+            .copied()?;
+        Some((shown, n))
+    }
     /// An event's own colour, else its label's, else for a task's block its task's, else the
     /// colour of the first source in the colour priority (by default its
     /// list's, the Inbox being a list too, then its tag's, then its
@@ -378,6 +395,7 @@ impl Data {
     pub fn from_json(text: &str) -> Option<Data> {
         let mut d: Data = serde_json::from_str(text).ok()?;
         d.migrate();
+        d.migrate_accounts();
         d.migrate_places();
         d.fold_block_notes();
         Some(d)
@@ -461,6 +479,26 @@ impl Data {
             let (place, notes) = split_where(&t.notes);
             if place.is_some() {
                 (t.place, t.notes) = (place, notes);
+            }
+        }
+    }
+    /// A copy of the app from before ClickUp drops the mark that says an
+    /// account is one, and a copy that knows it reads the file back with
+    /// the mark off, so it calls ClickUp as a CalDAV server and is refused.
+    /// The address says what the account is: the mark is put back from it,
+    /// for Todoist too.
+    pub fn migrate_accounts(&mut self) {
+        use crate::sync::{clickup, todoist};
+        for a in &mut self.accounts {
+            let kind = a.google || a.microsoft || a.nextcloud || a.proton;
+            if kind || a.tasks_only() {
+                continue;
+            }
+            let server = a.server.trim_end_matches('/');
+            if server == clickup::API {
+                a.clickup = true;
+            } else if server == todoist::API {
+                a.todoist = true;
             }
         }
     }
