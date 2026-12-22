@@ -33,6 +33,8 @@ pub struct Aids {
     pub font: Option<String>,
     /// `KATLENDAR_SLOT=<minutes>`: the grid slot length *(picture)*
     pub slot: Option<i64>,
+    /// `KATLENDAR_FIRST_DAY=<0..6>`: the day weeks start on, 0 for Sunday *(picture)*
+    pub first_day: Option<u8>,
     /// `KATLENDAR_PANEL_RIGHT`: the task panel on the right
     pub panel_right: bool,
     /// `KATLENDAR_NARROW`: as if the window were narrow *(picture)*
@@ -147,6 +149,9 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         theme: set("THEME"),
         font: set("FONT"),
         slot: num("SLOT"),
+        first_day: num("FIRST_DAY")
+            .and_then(|n| u8::try_from(n).ok())
+            .filter(|n| *n < 7),
         panel_right: on("PANEL_RIGHT"),
         narrow: on("NARROW"),
         days: set("DAYS").and_then(|v| v.parse().ok()),

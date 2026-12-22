@@ -813,6 +813,9 @@ impl App {
                 Some("dark") => app.data.prefs.theme = Theme::Dark,
                 _ => {}
             }
+            if let Some(d) = aid.first_day {
+                app.data.prefs.first_day = d;
+            }
             if let Some(m) = aid.slot {
                 app.data.prefs.slot_min = m;
             }
