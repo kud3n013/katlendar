@@ -1651,6 +1651,7 @@ impl App {
                         (s + 60).min(24 * 60),
                         self.data.default_calendar(),
                         String::new(),
+                        None,
                     );
                     ui.close();
                 }

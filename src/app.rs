@@ -190,6 +190,21 @@ pub struct TaskEdit {
     pub base: Task,
 }
 
+/// The editors; there is only ever one of each open.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Editor {
+    Event,
+    Task,
+    Frame,
+}
+
+/// An editor ready to open.
+pub enum Opening {
+    Event(Box<EventEdit>),
+    Task(Box<TaskEdit>),
+    Frame(Box<FrameEdit>),
+}
+
 /// Whether two things that serialize alike are the same, for the parts
 /// of a task or an event that the editors change.
 fn same_json<T: serde::Serialize>(a: &T, b: &T) -> bool {
@@ -245,6 +260,27 @@ impl FrameEdit {
                     || self.until_text.trim() != f.until.map(|d| d.to_string()).unwrap_or_default()
             }
             None => !self.frame.name.trim().is_empty(),
+        }
+    }
+}
+
+impl Editor {
+    /// What its window is known by.
+    pub fn name(self) -> &'static str {
+        match self {
+            Editor::Event => "event_editor",
+            Editor::Task => "task_editor",
+            Editor::Frame => "frame_editor",
+        }
+    }
+}
+
+impl Opening {
+    fn editor(&self) -> Editor {
+        match self {
+            Opening::Event(_) => Editor::Event,
+            Opening::Task(_) => Editor::Task,
+            Opening::Frame(_) => Editor::Frame,
         }
     }
 }
@@ -346,6 +382,10 @@ pub struct App {
     /// whether this system shows the editors in windows of their own, as
     /// last seen; without that they sit inside the main window
     pub own_windows: bool,
+    /// the editors asking whether to drop their unsaved changes
+    pub asking: std::collections::HashSet<Editor>,
+    /// what opens once the editor in its way has had its question answered
+    pub waiting: std::collections::HashMap<Editor, Opening>,
     pub create: Option<CreateEdit>,
     pub frame_editor: Option<FrameEdit>,
     /// the card of details of a clicked block or task
@@ -664,6 +704,8 @@ impl App {
             editor: None,
             task_editor: None,
             own_windows: true,
+            asking: Default::default(),
+            waiting: Default::default(),
             create: None,
             frame_editor: None,
             peek: None,
@@ -911,10 +953,8 @@ impl App {
                         hour as i64 * 60 + 60,
                         c.ev.calendar,
                         String::new(),
+                        Some((c.ev.clone(), c.anchor_rect)),
                     );
-                    if let Some(fe) = &mut app.frame_editor {
-                        fe.from_block = Some((c.ev.clone(), c.anchor_rect));
-                    }
                 }
             }
         }
@@ -1133,6 +1173,7 @@ impl App {
         end_min: i64,
         calendar: u64,
         name: String,
+        from_block: Option<(Event, egui::Rect)>,
     ) {
         let calendar = if self.data.calendar(calendar).is_some_and(|c| c.is_local()) {
             calendar
@@ -1145,7 +1186,7 @@ impl App {
             day_bit(day)
         };
         let id = self.data.new_id();
-        self.frame_editor = Some(FrameEdit {
+        self.open_editor(Opening::Frame(Box::new(FrameEdit {
             frame: Frame {
                 id,
                 name,
@@ -1156,27 +1197,23 @@ impl App {
                 from: day,
                 ..Default::default()
             },
-            from_block: None,
+            from_block,
             is_new: true,
             until_text: String::new(),
             focus: true,
-        });
-        self.create = None;
-        self.close_inline_editor();
+        })));
         self.selected = None;
     }
 
     pub fn edit_frame(&mut self, id: u64) {
         if let Some(f) = self.data.frame(id).cloned() {
-            self.frame_editor = Some(FrameEdit {
+            self.open_editor(Opening::Frame(Box::new(FrameEdit {
                 until_text: f.until.map(|d| d.to_string()).unwrap_or_default(),
                 frame: f,
                 from_block: None,
                 is_new: false,
                 focus: true,
-            });
-            self.create = None;
-            self.close_inline_editor();
+            })));
         }
     }
 
@@ -1235,7 +1272,7 @@ impl App {
 
     pub fn open_new_event(&mut self, start: NaiveDateTime, mins: i64, all_day: bool) {
         let id = self.data.new_id();
-        self.editor = Some(EventEdit {
+        self.open_editor(Opening::Event(Box::new(EventEdit {
             ev: Event {
                 id,
                 title: String::new(),
@@ -1256,7 +1293,7 @@ impl App {
             repeat: Repeat::None,
             ends: Ends::Never,
             scope_ask: None,
-        });
+        })));
         self.selected = None;
         self.peek = None;
     }
@@ -1271,7 +1308,7 @@ impl App {
             ..Default::default()
         };
         let id = self.data.new_id();
-        self.editor = Some(EventEdit {
+        self.open_editor(Opening::Event(Box::new(EventEdit {
             ev: Event {
                 id,
                 start,
@@ -1288,9 +1325,8 @@ impl App {
             repeat: Repeat::None,
             ends: Ends::Never,
             scope_ask: None,
-        });
+        })));
         self.create = None;
-        self.close_inline_editor();
         self.selected = None;
         self.peek = None;
     }
@@ -1304,7 +1340,7 @@ impl App {
     pub fn edit_event_at(&mut self, id: u64, anchor_rect: Option<egui::Rect>) {
         if let Some(ev) = self.shown_event(id) {
             let task = ev.task_id.and_then(|t| self.data.task(t)).map(TaskEdit::of);
-            self.editor = Some(EventEdit {
+            self.open_editor(Opening::Event(Box::new(EventEdit {
                 base: Some(ev.clone()),
                 ev,
                 is_new: false,
@@ -1314,10 +1350,9 @@ impl App {
                 repeat: Repeat::None,
                 ends: Ends::Never,
                 scope_ask: None,
-            });
+            })));
             self.create = None;
             self.peek = None;
-            self.selected = Some(id);
         }
     }
 
@@ -1358,7 +1393,7 @@ impl App {
         ev.skipped = false;
         ev.series = None;
         ev.calendar = self.data.writable_or_own(ev.calendar);
-        self.editor = Some(EventEdit {
+        self.open_editor(Opening::Event(Box::new(EventEdit {
             ev,
             is_new: true,
             focus: true,
@@ -1368,7 +1403,7 @@ impl App {
             repeat: Repeat::None,
             ends: Ends::Never,
             scope_ask: None,
-        });
+        })));
         self.create = None;
         self.peek = None;
     }
@@ -1385,15 +1420,119 @@ impl App {
 
     /// Closes the event editor only when it sits inside the main window;
     /// in a window of its own it stays open while the person does other things.
+    /// With unsaved changes it asks instead.
     pub fn close_inline_editor(&mut self) {
-        if !self.own_windows {
+        if self.own_windows {
+        } else if self.unsaved(Editor::Event) {
+            self.asking.insert(Editor::Event);
+        } else {
             self.editor = None;
+        }
+    }
+
+    /// Whether that editor is open with changes that closing it would lose.
+    /// The window beside a drawn block doesn't count: a click away drops it.
+    fn unsaved(&self, which: Editor) -> bool {
+        match which {
+            Editor::Event => self.editor.as_ref().is_some_and(|e| e.changed()),
+            Editor::Task => self.task_editor.as_ref().is_some_and(|e| e.changed()),
+            Editor::Frame => self
+                .frame_editor
+                .as_ref()
+                .is_some_and(|f| f.from_block.is_none() && f.changed(self.data.frame(f.frame.id))),
+        }
+    }
+
+    /// Opens an editor. One already open on the same thing comes to the
+    /// front as it is; one with unsaved changes that would have to go asks
+    /// about them first, and `next` opens after a Discard or a Save.
+    pub fn open_editor(&mut self, next: Opening) {
+        let which = next.editor();
+        let same = match &next {
+            Opening::Event(n) => self.editor.as_ref().is_some_and(|e| e.ev.id == n.ev.id),
+            Opening::Task(n) => {
+                let open = self.task_editor.as_ref();
+                open.is_some_and(|e| e.task.id == n.task.id)
+            }
+            Opening::Frame(n) => {
+                let open = self.frame_editor.as_ref();
+                open.is_some_and(|e| e.frame.id == n.frame.id)
+            }
+        };
+        if same {
+            if let Opening::Event(e) = &next {
+                self.selected = Some(e.ev.id);
+            }
+            self.asking.remove(&which);
+            self.waiting.remove(&which);
+            return self.focus_editor(which);
+        }
+        // inside the main window a frame takes the event editor's place too
+        let both = which == Editor::Frame && !self.own_windows;
+        let in_the_way = if both && self.unsaved(Editor::Event) {
+            Some(Editor::Event)
+        } else {
+            self.unsaved(which).then_some(which)
+        };
+        if let Some(open) = in_the_way {
+            self.asking.insert(open);
+            self.waiting.insert(open, next);
+            return self.focus_editor(open);
+        }
+        self.asking.remove(&which);
+        self.waiting.remove(&which);
+        match next {
+            Opening::Event(e) => {
+                if !e.is_new {
+                    self.selected = Some(e.ev.id);
+                }
+                self.editor = Some(*e);
+            }
+            Opening::Task(t) => self.task_editor = Some(*t),
+            Opening::Frame(f) => {
+                self.frame_editor = Some(*f);
+                self.create = None;
+                self.close_inline_editor();
+            }
+        }
+    }
+
+    /// Has the system bring that editor's window forward.
+    fn focus_editor(&mut self, which: Editor) {
+        let focus = match which {
+            Editor::Event => self.editor.as_mut().map(|e| &mut e.focus),
+            Editor::Task => self.task_editor.as_mut().map(|e| &mut e.focus),
+            Editor::Frame => self.frame_editor.as_mut().map(|e| &mut e.focus),
+        };
+        if let Some(f) = focus {
+            *f = true;
+        }
+    }
+
+    /// Opens what waited for an editor that has now closed, or forgets it
+    /// when the person went back to editing.
+    pub fn open_waiting(&mut self) {
+        for which in [Editor::Event, Editor::Task, Editor::Frame] {
+            let open = match which {
+                Editor::Event => self.editor.is_some(),
+                Editor::Task => self.task_editor.is_some(),
+                Editor::Frame => self.frame_editor.is_some(),
+            };
+            // saving one of a repeat's events still asks which ones
+            let scope = which == Editor::Event
+                && self.editor.as_ref().is_some_and(|e| e.scope_ask.is_some());
+            if open && (scope || self.asking.contains(&which)) {
+                continue;
+            }
+            if let (Some(next), false) = (self.waiting.remove(&which), open) {
+                self.open_editor(next);
+            }
         }
     }
 
     pub fn edit_task(&mut self, id: u64) {
         if let Some(t) = self.data.task(id) {
-            self.task_editor = Some(TaskEdit::of(t));
+            self.open_editor(Opening::Task(Box::new(TaskEdit::of(t))));
             self.peek = None;
         }
     }

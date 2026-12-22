@@ -387,7 +387,7 @@ fn editor_with(form: Form) -> egui_kittest::Harness<'static, App> {
         Form::Session => app.edit_event(sid),
         Form::Frame => {
             let day = App::now().date();
-            app.open_new_frame(day, 540, 600, 0, "Deep work".into());
+            app.open_new_frame(day, 540, 600, 0, "Deep work".into(), None);
         }
     }
     let mut h = egui_kittest::Harness::builder()
@@ -1074,4 +1074,161 @@ fn the_small_month_turns_and_gives_the_day_clicked() {
     h.get_by_label("Today").click();
     h.run();
     assert_eq!(h.state().1, Some(Local::now().date_naive()));
+}
+
+/// The editors drawn in the main window, over an app with two tasks, two
+/// frames and an event of its own; the first task's name is being changed.
+fn editing_a_task(own_windows: bool) -> (egui_kittest::Harness<'static, App>, [u64; 2]) {
+    let (mut app, first, _) = app_with_task();
+    let second = app.data.new_id();
+    app.data.tasks.push(Task {
+        id: second,
+        title: "Second".into(),
+        ..Default::default()
+    });
+    app.own_windows = own_windows;
+    app.edit_task(first);
+    app.task_editor.as_mut().unwrap().task.title = "Changed".into();
+    let h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1100.0, 900.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut App| app.ui_dialogs(ui.ctx()), app);
+    (h, [first, second])
+}
+
+#[test]
+fn opening_another_task_asks_about_unsaved_changes() {
+    use egui_kittest::kittest::Queryable;
+    for (button, open, title) in [
+        ("Discard", 1, "Read"),
+        ("Save", 1, "Changed"),
+        ("Keep editing", 0, "Read"),
+    ] {
+        let (mut h, ids) = editing_a_task(false);
+        let old = h.state().data.task(ids[0]).unwrap().title.clone();
+        h.run_steps(3);
+        h.state_mut().edit_task(ids[1]);
+        h.run_steps(3);
+        let ed = h.state().task_editor.as_ref().unwrap();
+        assert_eq!((ed.task.id, ed.task.title.as_str()), (ids[0], "Changed"));
+        assert!(h.query_by_label("Discard unsaved changes?").is_some());
+
+        h.get_by_label(button).click();
+        h.run_steps(3);
+        let app = h.state();
+        assert_eq!(
+            app.task_editor.as_ref().unwrap().task.id,
+            ids[open],
+            "{button}"
+        );
+        let want = if title == "Read" { old.as_str() } else { title };
+        assert_eq!(app.data.task(ids[0]).unwrap().title, want, "{button}");
+        assert!(app.waiting.is_empty() && app.asking.is_empty(), "{button}");
+        assert!(h.query_by_label("Discard unsaved changes?").is_none());
+    }
+}
+
+#[test]
+fn opening_the_same_task_again_keeps_what_was_typed() {
+    let (mut h, ids) = editing_a_task(false);
+    h.run_steps(3);
+    let app = h.state_mut();
+    app.edit_task(ids[0]);
+    assert_eq!(app.task_editor.as_ref().unwrap().task.title, "Changed");
+    assert!(app.waiting.is_empty() && app.asking.is_empty());
+}
+
+#[test]
+fn an_unchanged_editor_gives_way_at_once() {
+    let (mut h, ids) = editing_a_task(false);
+    let app = h.state_mut();
+    app.task_editor = app.data.task(ids[0]).map(crate::TaskEdit::of);
+    app.edit_task(ids[1]);
+    assert_eq!(app.task_editor.as_ref().unwrap().task.id, ids[1]);
+}
+
+#[test]
+fn every_way_to_open_an_event_or_a_frame_asks_first() {
+    use crate::Editor;
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 11).unwrap();
+    let at = day.and_hms_opt(9, 0, 0).unwrap();
+    let rect = egui::Rect::from_min_size(egui::pos2(9.0, 9.0), egui::vec2(9.0, 9.0));
+    let events: [fn(&mut App, chrono::NaiveDateTime); 3] = [
+        |app, at| app.open_new_event(at, 60, false),
+        |app, at| app.open_new_task_at(at, 60),
+        |app, _| app.duplicate_event(700, None),
+    ];
+    for open in events {
+        let mut app = app_with_event();
+        app.edit_event(700);
+        app.editor.as_mut().unwrap().ev.title = "Changed".into();
+        open(&mut app, at);
+        assert_eq!(app.editor.as_ref().unwrap().ev.title, "Changed");
+        assert!(app.asking.contains(&Editor::Event) && app.waiting.len() == 1);
+    }
+
+    let mut app = app_with_event();
+    app.open_new_frame(day, 540, 600, 0, "Deep work".into(), None);
+    let kept = app.frame_editor.as_ref().unwrap().frame.id;
+    // a block turned into a frame must not land on the frame being edited
+    let block = Some((app.data.event(700).unwrap().clone(), rect));
+    app.open_new_frame(day, 660, 720, 0, "Drawn".into(), block);
+    let ed = app.frame_editor.as_ref().unwrap();
+    assert!(ed.frame.id == kept && ed.from_block.is_none());
+    assert!(app.asking.contains(&Editor::Frame));
+}
+
+/// Inside the main window a frame takes the event editor's place, and a
+/// click on the calendar closes that editor: both ask.
+#[test]
+fn an_event_edited_in_the_main_window_is_not_lost() {
+    use crate::Editor;
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 11).unwrap();
+    let mut app = app_with_event();
+    app.own_windows = false;
+    app.edit_event(700);
+    app.editor.as_mut().unwrap().ev.title = "Changed".into();
+    app.close_inline_editor();
+    assert!(app.editor.is_some() && app.asking.remove(&Editor::Event));
+
+    app.open_new_frame(day, 540, 600, 0, String::new(), None);
+    assert!(app.editor.is_some() && app.frame_editor.is_none());
+    // discarded
+    app.asking.clear();
+    app.editor = None;
+    app.open_waiting();
+    assert!(app.frame_editor.is_some());
+
+    app.frame_editor = None;
+    app.open_new_task_at(day.and_hms_opt(9, 0, 0).unwrap(), 60);
+    assert!(app.editor.is_some(), "a new task opens there too");
+}
+
+/// Saving one of a repeat's events asks which ones before the other opens.
+#[test]
+fn what_waits_stays_through_the_question_of_which_events() {
+    use egui_kittest::kittest::Queryable;
+    let mut app = app_with_event();
+    let ids = weekly_talks(&mut app);
+    app.own_windows = false;
+    app.edit_event(ids[0]);
+    app.editor.as_mut().unwrap().ev.title = "Changed".into();
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1100.0, 900.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut App| app.ui_dialogs(ui.ctx()), app);
+    h.run_steps(3);
+    h.state_mut().edit_event(ids[1]);
+    h.run_steps(3);
+    h.get_by_label("Save").click();
+    h.run_steps(3);
+    assert_eq!(h.state().editor.as_ref().unwrap().ev.id, ids[0]);
+    h.get_by_label("This one").click();
+    h.run_steps(3);
+    let app = h.state();
+    assert_eq!(app.data.event(ids[0]).unwrap().title, "Changed");
+    assert_eq!(app.editor.as_ref().unwrap().ev.id, ids[1]);
+    assert_eq!(app.selected, Some(ids[1]));
 }
