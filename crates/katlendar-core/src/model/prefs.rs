@@ -180,6 +180,10 @@ pub struct Prefs {
     pub calendar_maps: Vec<CalMap>,
     /// the Photon server places are looked up on; empty for komoot's
     pub photon_server: String,
+    /// answer scripts and widgets on the local HTTP API (`crate::http`)
+    pub local_api: bool,
+    /// the port the local HTTP API listens on, on 127.0.0.1
+    pub local_api_port: u16,
     /// settings a newer version wrote that this one doesn't know, written
     /// back as they were, so running an older copy doesn't wipe them
     #[serde(flatten)]
@@ -253,6 +257,8 @@ impl Default for Prefs {
             map_provider: MapProvider::default(),
             calendar_maps: vec![],
             photon_server: String::new(),
+            local_api: false,
+            local_api_port: crate::http::DEFAULT_PORT,
             unknown: Default::default(),
         }
     }

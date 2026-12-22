@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 /// them as its client selector.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum McpClient {
+    ClaudeCode,
     ClaudeDesktop,
     Codex,
     GoogleAntigravity,
@@ -23,10 +24,21 @@ pub struct McpConfigSnippet {
 }
 
 impl McpClient {
-    pub const ALL: [Self; 3] = [Self::ClaudeDesktop, Self::Codex, Self::GoogleAntigravity];
+    pub const ALL: [Self; 4] = [
+        Self::ClaudeCode,
+        Self::ClaudeDesktop,
+        Self::Codex,
+        Self::GoogleAntigravity,
+    ];
+
+    /// Set up by running a command rather than by editing a file.
+    pub const fn is_command(self) -> bool {
+        matches!(self, Self::ClaudeCode)
+    }
 
     pub const fn display_name(self) -> &'static str {
         match self {
+            Self::ClaudeCode => "Claude Code",
             Self::ClaudeDesktop => "Claude Desktop",
             Self::Codex => "Codex",
             Self::GoogleAntigravity => "Google Antigravity",
@@ -73,6 +85,7 @@ fn mcp_executable_from(app_executable: &Path) -> Option<PathBuf> {
 pub fn mcp_config_path(client: McpClient) -> Option<PathBuf> {
     let home = home()?;
     Some(match client {
+        McpClient::ClaudeCode => home.join(".claude.json"),
         McpClient::ClaudeDesktop => {
             #[cfg(target_os = "macos")]
             {
@@ -100,6 +113,10 @@ pub fn mcp_config_snippet(client: McpClient) -> Option<McpConfigSnippet> {
     let args = Vec::new();
     let command_string = command.to_string_lossy();
     let snippet = match client {
+        McpClient::ClaudeCode => format!(
+            "claude mcp add --scope user katlendar -- {}",
+            shell_word(&command_string)
+        ),
         McpClient::Codex => format!(
             "[mcp_servers.katlendar]\ncommand = {}\nargs = []",
             toml_string(&command_string)
@@ -119,6 +136,19 @@ pub fn mcp_config_snippet(client: McpClient) -> Option<McpConfigSnippet> {
         args,
         snippet,
     })
+}
+
+/// A path as one word of a shell command, quoted when it has to be.
+fn shell_word(value: &str) -> String {
+    if !value.is_empty()
+        && value
+            .chars()
+            .all(|c| c.is_alphanumeric() || "/\\._-:".contains(c))
+    {
+        value.to_string()
+    } else {
+        format!("\"{}\"", value.replace('"', "\\\""))
+    }
 }
 
 fn toml_string(value: &str) -> String {
@@ -247,7 +277,15 @@ mod tests {
 
     #[test]
     fn client_names_and_config_paths_are_stable() {
-        assert_eq!(McpClient::ALL.len(), 3);
+        assert_eq!(McpClient::ALL.len(), 4);
+        assert_eq!(shell_word("/usr/bin/katlendar-mcp"), "/usr/bin/katlendar-mcp");
+        assert_eq!(
+            shell_word("C:\\Program Files\\katlendar-mcp.exe"),
+            "\"C:\\Program Files\\katlendar-mcp.exe\""
+        );
+        let code = mcp_config_snippet(McpClient::ClaudeCode).unwrap();
+        assert!(code.snippet.starts_with("claude mcp add --scope user katlendar -- "));
+        assert!(McpClient::ClaudeCode.is_command());
         assert_eq!(McpClient::ClaudeDesktop.display_name(), "Claude Desktop");
         assert!(mcp_config_path(McpClient::ClaudeDesktop)
             .unwrap()

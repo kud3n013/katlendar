@@ -8,6 +8,7 @@ pub mod agent;
 pub mod api;
 pub mod edits;
 pub mod icons;
+pub mod http;
 pub mod ics;
 pub mod ipc;
 pub mod model;

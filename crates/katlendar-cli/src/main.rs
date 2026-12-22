@@ -21,10 +21,11 @@ enum Request {
     Collections,
     Plan { list: Option<u64> },
     Doctor,
+    Serve { port: u16 },
 }
 
 fn usage() -> &'static str {
-    "Usage: katlendar [--json] <agenda|task|event|collections|plan|doctor>\n\nCommands:\n  agenda [DATE] [--days N]\n  task list [--all] [--list ID]\n  task complete ID\n  event list [DATE] [--days N]\n  collections\n  plan [--list ID]\n  doctor"
+    "Usage: katlendar [--json] <agenda|task|event|collections|plan|doctor|serve>\n\nCommands:\n  agenda [DATE] [--days N]\n  task list [--all] [--list ID]\n  task complete ID\n  event list [DATE] [--days N]\n  collections\n  plan [--list ID]\n  doctor\n  serve [--port N]    the read-only local HTTP API, until stopped"
 }
 
 fn parse_date(value: &str) -> Result<NaiveDate, String> {
@@ -139,6 +140,24 @@ fn parse_request(args: &[String]) -> Result<Request, String> {
             Ok(Request::Plan { list })
         }
         "doctor" => Ok(Request::Doctor),
+        "serve" => {
+            let mut port = katlendar_core::http::DEFAULT_PORT;
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--port" => {
+                        port = take_value(args, &mut i, "--port")?
+                            .parse()
+                            .ok()
+                            .filter(|p| *p >= 1024)
+                            .ok_or_else(|| "--port is a number from 1024 to 65535".to_string())?
+                    }
+                    value => return Err(format!("unknown serve argument: {value}")),
+                }
+                i += 1;
+            }
+            Ok(Request::Serve { port })
+        }
         _ => Err(format!("unknown command: {command}")),
     }
 }
@@ -357,8 +376,40 @@ fn run(request: Request, json_output: bool) -> i32 {
             Ok(_) => print_doctor(json_output),
             Err(error) => return print_agent_error(error, json_output),
         },
+        Request::Serve { port } => return serve(port, json_output),
     }
     OK
+}
+
+/// Serves the local HTTP API until the process is stopped. It answers the
+/// way the other commands do: through the window when it is open, else
+/// from the saved data.
+fn serve(port: u16, json_output: bool) -> i32 {
+    use katlendar_core::http;
+    let started = http::token().and_then(|token| http::start(port, token, http::agent_ask()));
+    let running = match started {
+        Ok(running) => running,
+        Err(error) => {
+            let message = format!("could not listen on 127.0.0.1:{port}: {error}");
+            if json_output {
+                print_json(json!({"ok": false, "error": message}));
+            } else {
+                eprintln!("{message}");
+            }
+            return DATA_ERROR;
+        }
+    };
+    let url = format!("http://127.0.0.1:{}", running.port());
+    let token = http::token_path();
+    if json_output {
+        print_json(json!({"ok": true, "url": url, "token_file": token}));
+    } else {
+        println!("Serving the Katlendar API at {url}");
+        println!("Send the token in {} as a Bearer token.", token.display());
+    }
+    loop {
+        std::thread::park();
+    }
 }
 
 fn main() {
@@ -391,6 +442,23 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn parses_serve() {
+        let args = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            parse_request(&args(&["serve"])),
+            Ok(Request::Serve {
+                port: katlendar_core::http::DEFAULT_PORT
+            })
+        );
+        assert_eq!(
+            parse_request(&args(&["serve", "--port", "9000"])),
+            Ok(Request::Serve { port: 9000 })
+        );
+        assert!(parse_request(&args(&["serve", "--port", "80"])).is_err());
+        assert!(parse_request(&args(&["serve", "--bind", "0.0.0.0"])).is_err());
+    }
+
     #[test]
     fn parses_iso_agenda() {
         assert_eq!(

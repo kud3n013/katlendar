@@ -91,6 +91,29 @@ fn calendars_and_task_lists_pages_line_up() {
 }
 
 #[test]
+fn local_api_on_shows_its_token_file_and_an_example() {
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
+    app.data.prefs.local_api = true;
+    app.data.prefs.local_api_port = 9123;
+    let mut h = Harness::builder()
+        .with_size(vec2(1100.0, 1200.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut App| app.page_mcp(ui), app);
+    h.run_steps(3);
+    h.get_by_label("Token file");
+    assert!(h
+        .query_by_label_contains("http://127.0.0.1:9123/v1/agenda")
+        .is_some());
+    // a picture has no IPC endpoint, so the API is not served and says why
+    assert!(h
+        .query_by_label_contains("only from the copy that opened first")
+        .is_some());
+}
+
+#[test]
 fn mcp_page_has_agent_choice_and_copy_control() {
     use egui_kittest::{kittest::Queryable, Harness};
 
@@ -101,9 +124,23 @@ fn mcp_page_has_agent_choice_and_copy_control() {
         .with_accessibility_check(false)
         .build_ui_state(|ui, app: &mut App| app.page_mcp(ui), app);
     h.run_steps(3);
-    for label in ["MCP", "Agent", "Configuration file location", "Copy"] {
+    for label in [
+        "MCP",
+        "Agent",
+        "Configuration file location",
+        "Copy",
+        "Local HTTP API",
+        "Serve the local HTTP API",
+        "Port",
+    ] {
         h.get_by_label(label);
     }
+    // Claude Code is set up with a command, the first agent offered
+    assert!(h
+        .query_by_label_contains("claude mcp add --scope user katlendar")
+        .is_some());
+    // off, the API shows no token file or example
+    assert!(h.query_by_label_contains("Token file").is_none());
     // the page warns exactly when no katlendar-mcp sits beside the app
     let missing = crate::platform::mcp_config_snippet(crate::platform::McpClient::ClaudeDesktop)
         .is_some_and(|c| !c.command.is_file());
