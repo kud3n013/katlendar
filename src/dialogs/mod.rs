@@ -23,7 +23,9 @@ mod pickers;
 mod task_form;
 mod toast;
 pub(crate) use colour::{close as close_own, off_palette, own_dot, own_picker};
-pub(crate) use pickers::{date_field, date_pick, date_popup, time_pick, PickLook};
+pub(crate) use pickers::{
+    date_field, date_pick, date_popup, small_month, time_pick, MonthClick, PickLook,
+};
 
 /// Where a window of about `size` goes beside the block `r`: to its right,
 /// else its left, else below, else above, kept on screen. Once the window
@@ -108,30 +110,19 @@ fn pick_many(
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show_ui(ui, |ui| {
             // the first row clears every pick
-            if ui.selectable_label(on.is_empty(), none).clicked() && !on.is_empty() {
+            if crate::controls::pick(ui, on.is_empty(), none).clicked() && !on.is_empty() {
                 hit = Some(CLEAR);
             }
             if items.is_empty() {
                 ui.label(RichText::new(tr("Nothing yet; add one with +")).weak());
             }
             for (i, (name, col, ticked)) in items.iter().enumerate() {
-                if pick_row(ui, *ticked, name, *col).clicked() {
+                if crate::controls::pick_look(ui, *ticked, name, *col).clicked() {
                     hit = Some(i);
                 }
             }
         });
     hit
-}
-
-/// One row of a dropdown, the same in every dropdown: the text in its
-/// colour, lit while it is picked.
-pub(crate) fn pick_row(
-    ui: &mut egui::Ui,
-    on: bool,
-    text: &str,
-    col: egui::Color32,
-) -> egui::Response {
-    ui.selectable_label(on, RichText::new(text).color(col))
 }
 
 /// The event and task editor windows share one size and one layout, so an
@@ -205,7 +196,7 @@ pub(crate) fn buffer_pick(
         .selected_text(buffer_len(*value))
         .show_ui(ui, |ui| {
             for m in BUFFER_CHOICES {
-                ui.selectable_value(value, m, buffer_len(m));
+                crate::controls::pick_value(ui, value, m, buffer_len(m));
             }
         });
 }
@@ -425,13 +416,15 @@ struct Offer {
 /// [Delete] [Skip event] … [Cancel] [Save], kept at the foot of the editor
 /// window whatever its size.
 fn editor_buttons(ui: &mut egui::Ui, offer: Offer, asking: bool) -> Pressed {
+    use crate::controls::{button, button_row, Btn};
     let mut out = Pressed::default();
+    // a question stands on its own line over its buttons, so it is never cut
     if asking {
-        // closing would lose what was typed: say so where the buttons were
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(tr("Discard unsaved changes?")).strong());
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                use crate::controls::{button, Btn};
+        ui.label(RichText::new(tr("Discard unsaved changes?")).strong());
+        button_row(
+            ui,
+            |ui| out.discard = ui.add(button(ui, Btn::Danger, tr("Discard"))).clicked(),
+            |ui| {
                 out.save = ui
                     .add(button(ui, Btn::Primary, tr("Save")))
                     .on_hover_text(tr("Ctrl+Enter"))
@@ -440,53 +433,44 @@ fn editor_buttons(ui: &mut egui::Ui, offer: Offer, asking: bool) -> Pressed {
                     .add(button(ui, Btn::Secondary, tr("Keep editing")))
                     .on_hover_text(tr("Esc"))
                     .clicked();
-                out.discard = ui.add(button(ui, Btn::Danger, tr("Discard"))).clicked();
-            });
-        });
+            },
+        );
         return out;
     }
     if let Some(what) = offer.scope {
         // one of a repeat's events: the edit or the deletion may be for the
         // others too
-        let ask = if what == ScopeFor::Delete {
-            tr("Delete")
-        } else {
-            tr("Save changes to")
+        let (ask, kind) = match what {
+            ScopeFor::Delete => (tr("Delete which events?"), Btn::Danger),
+            ScopeFor::Save => (tr("Save changes to which events?"), Btn::Secondary),
         };
         ui.label(RichText::new(ask).strong());
-        ui.horizontal_wrapped(|ui| {
-            for (scope, text) in [
-                (SeriesScope::This, tr("This event")),
-                (SeriesScope::Following, tr("This and following")),
-                (SeriesScope::All, tr("All events")),
-            ] {
-                let kind = if what == ScopeFor::Delete {
-                    crate::controls::Btn::Danger
-                } else {
-                    crate::controls::Btn::Secondary
-                };
-                if ui.add(crate::controls::button(ui, kind, text)).clicked() {
-                    out.scope = Some(scope);
-                    match what {
-                        ScopeFor::Save => out.save = true,
-                        ScopeFor::Delete => out.delete = true,
+        button_row(
+            ui,
+            |ui| {
+                for (scope, text) in [
+                    (SeriesScope::This, tr("This one")),
+                    (SeriesScope::Following, tr("This and following")),
+                    (SeriesScope::All, tr("All")),
+                ] {
+                    if ui.add(button(ui, kind, text)).clicked() {
+                        out.scope = Some(scope);
+                        match what {
+                            ScopeFor::Save => out.save = true,
+                            ScopeFor::Delete => out.delete = true,
+                        }
                     }
                 }
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            },
+            |ui| {
                 out.keep = ui
-                    .add(crate::controls::button(
-                        ui,
-                        crate::controls::Btn::Secondary,
-                        tr("Back"),
-                    ))
+                    .add(button(ui, Btn::Secondary, tr("Cancel")))
                     .on_hover_text(tr("Esc"))
                     .clicked();
-            });
-        });
+            },
+        );
         return out;
     }
-    use crate::controls::{button, button_row, Btn};
     button_row(
         ui,
         |ui| {
@@ -540,7 +524,7 @@ fn pick_one(
         .height(320.0)
         .show_ui(ui, |ui| {
             for (v, text, col) in items {
-                if pick_row(ui, *v == *current, text, *col).clicked() {
+                if crate::controls::pick_look(ui, *v == *current, text, *col).clicked() {
                     *current = *v;
                 }
             }

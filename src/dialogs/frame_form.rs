@@ -241,12 +241,11 @@ impl App {
                     .selected_text(cname(ed.frame.calendar))
                     .show_ui(ui, |ui| {
                         for cal in self.data.calendars.iter().filter(|c| c.is_local()) {
-                            ui.selectable_value(
-                                &mut ed.frame.calendar,
-                                cal.id,
-                                RichText::new(format!("{} {}", icons::CIRCLE, cal.name))
-                                    .color(rgb(cal.color)),
-                            );
+                            let row = format!("{} {}", icons::CIRCLE, cal.name);
+                            let on = ed.frame.calendar == cal.id;
+                            if crate::controls::pick_look(ui, on, &row, rgb(cal.color)).clicked() {
+                                ed.frame.calendar = cal.id;
+                            }
                         }
                     });
                 ui.end_row();
@@ -428,8 +427,18 @@ impl App {
                 if ed.frame.filter.tags.len() > 1 {
                     label(ui, tr("Match"));
                     ui.horizontal(|ui| {
-                        ui.selectable_value(&mut ed.frame.filter.tags_all, false, tr("Any tag"));
-                        ui.selectable_value(&mut ed.frame.filter.tags_all, true, tr("All tags"));
+                        crate::controls::pick_value(
+                            ui,
+                            &mut ed.frame.filter.tags_all,
+                            false,
+                            tr("Any tag"),
+                        );
+                        crate::controls::pick_value(
+                            ui,
+                            &mut ed.frame.filter.tags_all,
+                            true,
+                            tr("All tags"),
+                        );
                     });
                     ui.end_row();
                 }
@@ -453,7 +462,12 @@ impl App {
                             Some(180),
                             Some(240),
                         ] {
-                            ui.selectable_value(&mut ed.frame.filter.max_min, v, dur(v));
+                            crate::controls::pick_value(
+                                ui,
+                                &mut ed.frame.filter.max_min,
+                                v,
+                                dur(v),
+                            );
                         }
                     });
                 ui.end_row();

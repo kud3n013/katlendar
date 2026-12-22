@@ -301,7 +301,12 @@ impl crate::App {
             .selected_text(crate::tr(state.category.label()))
             .show_ui(ui, |ui| {
                 for category in [Category::Bug, Category::Suggestion, Category::Question] {
-                    ui.selectable_value(&mut state.category, category, crate::tr(category.label()));
+                    crate::controls::pick_value(
+                        ui,
+                        &mut state.category,
+                        category,
+                        crate::tr(category.label()),
+                    );
                 }
             });
         ui.add_space(crate::theme::space::TIGHT);

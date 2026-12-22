@@ -154,16 +154,13 @@ impl App {
                                     for cal in
                                         self.data.calendars.iter().filter(|cal| cal.writable())
                                     {
-                                        ui.selectable_value(
-                                            &mut c.ev.calendar,
-                                            cal.id,
-                                            RichText::new(format!(
-                                                "{} {}",
-                                                icons::CIRCLE,
-                                                cal.name
-                                            ))
-                                            .color(rgb(cal.color)),
-                                        );
+                                        let row = format!("{} {}", icons::CIRCLE, cal.name);
+                                        let on = c.ev.calendar == cal.id;
+                                        if crate::controls::pick_look(ui, on, &row, rgb(cal.color))
+                                            .clicked()
+                                        {
+                                            c.ev.calendar = cal.id;
+                                        }
                                     }
                                 });
                             ui.end_row();
@@ -271,7 +268,8 @@ impl App {
                                 .selected_text(priority_name(c.task.priority))
                                 .show_ui(ui, |ui| {
                                     for v in [0u8, 1, 5, 9] {
-                                        ui.selectable_value(
+                                        crate::controls::pick_value(
+                                            ui,
                                             &mut c.task.priority,
                                             v,
                                             priority_name(v),

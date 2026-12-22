@@ -94,6 +94,138 @@ pub(crate) fn date_pick(
     date_popup(ui, &b, salt, cur, look)
 }
 
+/// What was clicked in a [`small_month`].
+#[derive(Default)]
+pub(crate) struct MonthClick {
+    /// a month back (-1) or on (1)
+    step: i32,
+    pub day: Option<NaiveDate>,
+}
+
+impl MonthClick {
+    /// The first of the month to show next, from `first`, when an arrow was
+    /// clicked.
+    pub fn turn(&self, first: NaiveDate) -> Option<NaiveDate> {
+        let m = chrono::Months::new(1);
+        match self.step {
+            0 => None,
+            s if s > 0 => first.checked_add_months(m),
+            _ => first.checked_sub_months(m),
+        }
+    }
+}
+
+/// The one small month of the app, in "go to date" and every date picker:
+/// its name with an arrow to either side, six weeks of days to click, and
+/// Today. Today has the same marker as in the views; the day `picked` has
+/// the ring of a selected thing round it, and the days `shown` in the view
+/// behind have a dot.
+pub(crate) fn small_month(
+    ui: &mut egui::Ui,
+    salt: &str,
+    first: NaiveDate,
+    picked: Option<NaiveDate>,
+    shown: &[NaiveDate],
+    look: PickLook,
+) -> MonthClick {
+    use crate::controls::{compact, Btn};
+    use chrono::Datelike;
+    let today = Local::now().date_naive();
+    let back =
+        (first.weekday().num_days_from_sunday() as i64 - look.first_day as i64).rem_euclid(7);
+    let start = first - Duration::days(back);
+    let mut out = MonthClick::default();
+    ui.set_width(7.0 * DAY.x);
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(first.format("%B %Y").to_string()).font(theme::bold(theme::size::BODY)),
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            for (icon, tip, step) in [
+                (icons::CHEVRON_RIGHT, tr("Next month"), 1),
+                (icons::CHEVRON_LEFT, tr("Previous month"), -1),
+            ] {
+                let arrow = egui::Button::new(RichText::new(icon).size(theme::size::BODY));
+                if ui.add(arrow.frame(false)).on_hover_text(tip).clicked() {
+                    out.step = step;
+                }
+            }
+        });
+    });
+    egui::Grid::new(ids::date_pick(salt).with("grid"))
+        .spacing([0.0, 0.0])
+        .min_col_width(DAY.x)
+        .show(ui, |ui| {
+            for i in 0..7 {
+                let d = start + Duration::days(i);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        RichText::new(&d.format("%a").to_string()[..2])
+                            .size(theme::size::CAPTION)
+                            .color(look.muted),
+                    )
+                });
+            }
+            ui.end_row();
+            for i in 0..42 {
+                let d = start + Duration::days(i);
+                let (r, resp) = ui.allocate_exact_size(DAY, egui::Sense::click());
+                let on = picked == Some(d);
+                let glow = ui.ctx().animate_bool_with_time(
+                    ids::small_month_day((salt, i)),
+                    resp.hovered(),
+                    crate::motion::HOVER.secs(),
+                );
+                let p = ui.painter();
+                if glow > 0.0 && d != today {
+                    let wash = mix(look.side, look.text, 0.14 * glow);
+                    p.circle_filled(r.center(), 11.0, wash);
+                }
+                let font = FontId::proportional(theme::size::SMALL);
+                if d == today {
+                    // inside the ring, when it is the picked day too
+                    let h = if on { 18.0 } else { 22.0 };
+                    crate::views::today_marker(p, r.center(), d.day().to_string(), font, h);
+                } else {
+                    let c = if d.month() != first.month() {
+                        look.muted
+                    } else {
+                        look.text
+                    };
+                    p.text(
+                        r.center(),
+                        Align2::CENTER_CENTER,
+                        d.day().to_string(),
+                        font,
+                        c,
+                    );
+                }
+                if on {
+                    let ring = Stroke::new(theme::stroke::FOCUS, look.accent);
+                    p.circle_stroke(r.center(), 11.5, ring);
+                }
+                if d != today && shown.contains(&d) {
+                    p.circle_filled(r.center_bottom() + egui::vec2(0.0, -2.0), 1.5, look.accent);
+                }
+                if resp.clicked() {
+                    out.day = Some(d);
+                }
+                if i % 7 == 6 {
+                    ui.end_row();
+                }
+            }
+        });
+    ui.horizontal(|ui| {
+        if ui.add(compact(ui, Btn::Secondary, tr("Today"))).clicked() {
+            out.day = Some(today);
+        }
+    });
+    out
+}
+
+/// A day of a [`small_month`]: what takes the click.
+const DAY: egui::Vec2 = egui::vec2(30.0, 26.0);
+
 /// The month that drops down under `b`, any button, when it is clicked.
 pub(crate) fn date_popup(
     ui: &mut egui::Ui,
@@ -113,118 +245,14 @@ pub(crate) fn date_popup(
     let mut out = None;
     egui::Popup::from_toggle_button_response(b)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .frame(egui::Frame::popup(ui.style()).inner_margin(theme::space::INSET))
         .show(|ui| {
             let first = ui.data(|d| d.get_temp::<NaiveDate>(id)).unwrap_or(open_on);
-            let back = (first.weekday().num_days_from_sunday() as i64 - look.first_day as i64)
-                .rem_euclid(7);
-            let start = first - Duration::days(back);
-            let mut step = 0;
-            ui.set_width(7.0 * 30.0);
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(first.format("%B %Y").to_string())
-                        .font(theme::bold(theme::size::BODY)),
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(icons::CHEVRON_RIGHT).size(theme::size::BODY),
-                            )
-                            .frame(false),
-                        )
-                        .on_hover_text(tr("Next month"))
-                        .clicked()
-                    {
-                        step = 1;
-                    }
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(icons::CHEVRON_LEFT).size(theme::size::BODY),
-                            )
-                            .frame(false),
-                        )
-                        .on_hover_text(tr("Previous month"))
-                        .clicked()
-                    {
-                        step = -1;
-                    }
-                });
-            });
-            egui::Grid::new(id.with("grid"))
-                .spacing([0.0, 0.0])
-                .min_col_width(30.0)
-                .show(ui, |ui| {
-                    for i in 0..7 {
-                        let d = start + Duration::days(i);
-                        ui.vertical_centered(|ui| {
-                            ui.label(
-                                RichText::new(&d.format("%a").to_string()[..2])
-                                    .size(theme::size::CAPTION)
-                                    .color(look.muted),
-                            )
-                        });
-                    }
-                    ui.end_row();
-                    for i in 0..42 {
-                        let d = start + Duration::days(i);
-                        let (r, resp) =
-                            ui.allocate_exact_size(egui::vec2(30.0, 26.0), egui::Sense::click());
-                        let picked = Some(d) == cur;
-                        if picked {
-                            ui.painter().circle_filled(r.center(), 11.0, look.accent);
-                        } else if resp.hovered() {
-                            ui.painter().circle_filled(
-                                r.center(),
-                                11.0,
-                                mix(look.side, look.text, 0.14),
-                            );
-                        }
-                        if d == today && !picked {
-                            ui.painter().circle_stroke(
-                                r.center(),
-                                11.0,
-                                Stroke::new(theme::stroke::HAIR, theme::DANGER),
-                            );
-                        }
-                        let c = if picked {
-                            egui::Color32::WHITE
-                        } else if d.month() != first.month() {
-                            look.muted
-                        } else {
-                            look.text
-                        };
-                        ui.painter().text(
-                            r.center(),
-                            Align2::CENTER_CENTER,
-                            d.day().to_string(),
-                            FontId::proportional(theme::size::SMALL),
-                            c,
-                        );
-                        if resp.clicked() {
-                            out = Some(d);
-                        }
-                        if i % 7 == 6 {
-                            ui.end_row();
-                        }
-                    }
-                });
-            ui.horizontal(|ui| {
-                if ui.small_button(tr("Today")).clicked() {
-                    out = Some(today);
-                }
-            });
-            if step != 0 {
-                let m = chrono::Months::new(1);
-                let to = if step > 0 {
-                    first.checked_add_months(m)
-                } else {
-                    first.checked_sub_months(m)
-                }
-                .unwrap_or(first);
+            let click = small_month(ui, salt, first, cur, &[], look);
+            if let Some(to) = click.turn(first) {
                 ui.data_mut(|d| d.insert_temp(id, to));
             }
+            out = click.day;
             if out.is_some() {
                 ui.close();
             }
@@ -302,7 +330,7 @@ pub(crate) fn time_pick(
                             text = format!("{text}  ({dur})");
                         }
                         let on = m == cur;
-                        let r = ui.selectable_label(on, text);
+                        let r = crate::controls::pick(ui, on, text);
                         // opens on the time picked, or the nearest quarter to it
                         if jump && (on || (m <= cur && cur < m + 15)) {
                             r.scroll_to_me(Some(Align::Center));

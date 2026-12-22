@@ -10,6 +10,16 @@ use eframe::egui::{self, Color32, FontId};
 pub const ACCENT: Color32 = Color32::from_rgb(0x62, 0x5e, 0xfc);
 /// text on an [`ACCENT`] fill (4.6:1)
 pub const ON_ACCENT: Color32 = Color32::WHITE;
+/// Text on a `fill` of the person's own colour, such as their main colour:
+/// white where it reads (4.5:1), else white or [`INK`], whichever reads better.
+pub fn on(fill: Color32) -> Color32 {
+    let white = contrast(ON_ACCENT, fill);
+    if white >= 4.5 || white >= contrast(INK, fill) {
+        ON_ACCENT
+    } else {
+        INK
+    }
+}
 /// deleting, removing, errors, overdue: a fill under white text, or text on
 /// a light surface (4.5:1 either way). On a dark surface text uses
 /// [`danger`] instead.
@@ -352,5 +362,19 @@ mod tests {
     fn contrast_matches_wcag() {
         assert!((contrast(Color32::BLACK, Color32::WHITE) - 21.0).abs() < 0.01);
         assert!((contrast(ACCENT, ON_ACCENT) - 4.6).abs() < 0.1);
+    }
+
+    #[test]
+    fn text_on_any_main_colour_reads() {
+        assert_eq!(on(ACCENT), ON_ACCENT);
+        assert_eq!(on(Color32::from_rgb(0xe8, 0xae, 0x26)), INK);
+        for r in (0..=255).step_by(15) {
+            for g in (0..=255).step_by(15) {
+                for b in (0..=255).step_by(15) {
+                    let c = Color32::from_rgb(r, g, b);
+                    assert!(contrast(on(c), c) >= 3.9, "{c:?}");
+                }
+            }
+        }
     }
 }

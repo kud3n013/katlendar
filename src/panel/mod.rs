@@ -20,11 +20,6 @@ mod rail;
 mod tests;
 mod toolbar;
 
-/// A flat button that only shows its label.
-fn flat(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>) -> egui::Response {
-    ui.add(egui::Button::new(label).frame(false))
-}
-
 /// The side of a task's tick box: its whole hit target, which is the
 /// smallest a pointer target may be (24).
 const TASK_CHECK: f32 = 24.0;
@@ -1039,14 +1034,14 @@ impl App {
                 ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
                 for t in &tags {
                     let on = self.filter_tag.as_deref() == Some(t.as_str());
-                    if ui
-                        .selectable_label(
-                            on,
-                            RichText::new(format!("#{t}"))
-                                .size(theme::size::SMALL)
-                                .color(if on { Color32::WHITE } else { muted }),
-                        )
-                        .clicked()
+                    if crate::controls::pick(
+                        ui,
+                        on,
+                        RichText::new(format!("#{t}"))
+                            .size(theme::size::SMALL)
+                            .color(muted),
+                    )
+                    .clicked()
                     {
                         self.filter_tag = if on { None } else { Some(t.clone()) };
                     }
@@ -1876,7 +1871,7 @@ impl App {
                                                 tr("Move to list"),
                                                 |ui| {
                                                     for (lid, name, col) in self.list_items(true) {
-                                                        if crate::dialogs::pick_row(
+                                                        if crate::controls::pick_look(
                                                             ui,
                                                             t.list == lid,
                                                             &name,

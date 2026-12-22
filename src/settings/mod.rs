@@ -534,7 +534,7 @@ fn pick<T: PartialEq + Copy>(
             .selected_text(current)
             .show_ui(ui, |ui| {
                 for (v, l) in options {
-                    ui.selectable_value(value, *v, l);
+                    crate::controls::pick_value(ui, value, *v, l);
                 }
             })
             .response
@@ -556,7 +556,7 @@ fn combo<T: PartialEq + Copy>(ui: &mut egui::Ui, id: &str, value: &mut T, option
         .selected_text(current)
         .show_ui(ui, |ui| {
             for (v, l) in options {
-                ui.selectable_value(value, *v, l);
+                crate::controls::pick_value(ui, value, *v, l);
             }
         });
 }

@@ -192,7 +192,9 @@ impl App {
                                     e.title,
                                     e.start.format("%a, %b %-d")
                                 );
-                                if ui.selectable_label(false, label).clicked() || (enter && first) {
+                                if crate::controls::pick(ui, false, label).clicked()
+                                    || (enter && first)
+                                {
                                     goto = Some((e.id, e.start.date()));
                                 }
                                 first = false;
@@ -204,12 +206,12 @@ impl App {
                                 .filter(|t| t.title.to_lowercase().contains(&ql))
                                 .take(6)
                             {
-                                if ui
-                                    .selectable_label(
-                                        false,
-                                        format!("{}  {}", icons::SQUARE_CHECK, t.title),
-                                    )
-                                    .clicked()
+                                if crate::controls::pick(
+                                    ui,
+                                    false,
+                                    format!("{}  {}", icons::SQUARE_CHECK, t.title),
+                                )
+                                .clicked()
                                     || (enter && first)
                                 {
                                     open_task = Some(t.id);
@@ -227,7 +229,7 @@ impl App {
                             }
                             let keys = &self.bind_text(*cmd);
                             ui.horizontal(|ui| {
-                                let clicked = ui.selectable_label(false, label).clicked();
+                                let clicked = crate::controls::pick(ui, false, label).clicked();
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.label(
                                         RichText::new(keys)

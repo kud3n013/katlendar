@@ -4,7 +4,7 @@
 use crate::model::*;
 use crate::*;
 use chrono::Duration;
-use eframe::egui::{self, Color32};
+use eframe::egui;
 
 impl App {
     pub fn screenshot(&mut self, ctx: &egui::Context) {
@@ -140,8 +140,8 @@ impl eframe::App for App {
             s.visuals.window_fill = side;
             s.visuals.override_text_color = Some(text);
             s.visuals.weak_text_color = Some(self.pal.muted);
-            s.visuals.selection.bg_fill = theme::ACCENT;
-            s.visuals.selection.stroke.color = Color32::WHITE;
+            s.visuals.selection.bg_fill = self.pal.accent;
+            s.visuals.selection.stroke.color = theme::on(self.pal.accent);
             s.spacing.item_spacing = egui::vec2(theme::space::ITEM, theme::space::SNUG);
             s.spacing.button_padding = egui::vec2(theme::space::ITEM, theme::space::TIGHT);
             s.animation_time = motion::NORMAL.secs();

@@ -112,7 +112,7 @@ impl App {
                 .selected_text(priority_name(ed.task.priority))
                 .show_ui(ui, |ui| {
                     for v in [0u8, 1, 5, 9] {
-                        ui.selectable_value(&mut ed.task.priority, v, priority_name(v));
+                        crate::controls::pick_value(ui, &mut ed.task.priority, v, priority_name(v));
                     }
                 });
             ui.end_row();
@@ -135,7 +135,7 @@ impl App {
                         Some(180),
                         Some(240),
                     ] {
-                        ui.selectable_value(&mut ed.task.duration_min, v, dur(v));
+                        crate::controls::pick_value(ui, &mut ed.task.duration_min, v, dur(v));
                     }
                 });
             ui.end_row();

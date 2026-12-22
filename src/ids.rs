@@ -116,8 +116,8 @@ keyed! {
     maps_key = "mapskey";
     /// the place picker opened from an editor's Location row
     place_picker = "placepicker";
-    /// a day in the quick-nav strip
-    quick_nav_day = "qnd";
+    /// a day of a small month, by the month's salt and the day's place
+    small_month_day = "small month day";
     /// a section heading of the task panel
     section = "sec";
     section_chevron = "chev";
