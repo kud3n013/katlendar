@@ -1424,9 +1424,8 @@ impl App {
         let Some(port) = want else {
             return;
         };
-        let started = crate::http::token().and_then(|token| {
-            crate::http::start(port, token, crate::http::agent_ask())
-        });
+        let started = crate::http::token()
+            .and_then(|token| crate::http::start(port, token, crate::http::agent_ask()));
         match started {
             Ok(running) => self.local_api.running = Some(running),
             Err(error) => {

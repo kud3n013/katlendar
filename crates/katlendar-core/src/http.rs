@@ -152,7 +152,11 @@ pub fn start(port: u16, token: String, ask: Box<Ask>) -> io::Result<Running> {
                     .is_some_and(|e| e.kind() == io::ErrorKind::AddrInUse);
                 tries += 1;
                 if !in_use || tries >= 20 {
-                    let kind = if in_use { io::ErrorKind::AddrInUse } else { io::ErrorKind::Other };
+                    let kind = if in_use {
+                        io::ErrorKind::AddrInUse
+                    } else {
+                        io::ErrorKind::Other
+                    };
                     return Err(io::Error::new(kind, error.to_string()));
                 }
                 std::thread::sleep(std::time::Duration::from_millis(25));
@@ -255,7 +259,10 @@ pub fn route(req: &Request, token: &str, today: NaiveDate, ask: &Ask) -> (u16, V
         );
     }
     if !authorized(req.authorization.as_deref(), token) {
-        return error(401, "send the token from the api-token file as a Bearer token");
+        return error(
+            401,
+            "send the token from the api-token file as a Bearer token",
+        );
     }
     let query = match path {
         "/v1/agenda" | "/v1/events" => {
@@ -452,18 +459,12 @@ mod tests {
     #[test]
     fn requests_become_the_queries_they_name() {
         let asked = |url: &str| route(&get(url, true), TOKEN, day(), &echo).1["error"].clone();
-        assert_eq!(
-            asked("/v1/agenda"),
-            "Agenda { from: 2026-12-24, days: 1 }"
-        );
+        assert_eq!(asked("/v1/agenda"), "Agenda { from: 2026-12-24, days: 1 }");
         assert_eq!(
             asked("/v1/agenda?from=2027-01-02&days=7"),
             "Agenda { from: 2027-01-02, days: 7 }"
         );
-        assert_eq!(
-            asked("/v1/tasks"),
-            "Tasks { list: None, open: true }"
-        );
+        assert_eq!(asked("/v1/tasks"), "Tasks { list: None, open: true }");
         assert_eq!(
             asked("/v1/tasks?list=3&open=false"),
             "Tasks { list: Some(3), open: false }"

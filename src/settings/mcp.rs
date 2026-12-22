@@ -7,7 +7,9 @@ enum Agent {
     ClaudeCode,
     ClaudeDesktop,
     Codex,
+    Cursor,
     Antigravity,
+    Hermes,
 }
 
 impl Agent {
@@ -16,7 +18,9 @@ impl Agent {
             Self::ClaudeCode => crate::platform::McpClient::ClaudeCode,
             Self::ClaudeDesktop => crate::platform::McpClient::ClaudeDesktop,
             Self::Codex => crate::platform::McpClient::Codex,
+            Self::Cursor => crate::platform::McpClient::Cursor,
             Self::Antigravity => crate::platform::McpClient::GoogleAntigravity,
+            Self::Hermes => crate::platform::McpClient::Hermes,
         }
     }
 
@@ -25,7 +29,9 @@ impl Agent {
             Self::ClaudeCode => "Claude Code",
             Self::ClaudeDesktop => "Claude Desktop",
             Self::Codex => "Codex",
+            Self::Cursor => "Cursor",
             Self::Antigravity => "Google Antigravity",
+            Self::Hermes => "Hermes",
         }
     }
 
@@ -48,7 +54,9 @@ impl App {
                     "Claude Code",
                     "Claude Desktop",
                     "Codex",
+                    "Cursor",
                     "Google Antigravity",
+                    "Hermes",
                     "copy",
                     "configuration",
                     "Local HTTP API",
@@ -89,7 +97,9 @@ impl App {
                     (Agent::ClaudeCode, tr("Claude Code").to_string()),
                     (Agent::ClaudeDesktop, tr("Claude Desktop").to_string()),
                     (Agent::Codex, tr("Codex").to_string()),
+                    (Agent::Cursor, tr("Cursor").to_string()),
                     (Agent::Antigravity, tr("Google Antigravity").to_string()),
+                    (Agent::Hermes, tr("Hermes").to_string()),
                 ];
                 combo(ui, "mcp-agent", &mut agent, &options);
             },
@@ -98,7 +108,10 @@ impl App {
 
         heading(ui, tr("Configuration"));
         let ask = if agent.client().is_command() {
-            trf("Run this command to add Katlendar to {}:", &[&tr(agent.name())])
+            trf(
+                "Run this command to add Katlendar to {}:",
+                &[&tr(agent.name())],
+            )
         } else {
             trf("Add this to {}'s configuration file:", &[&tr(agent.name())])
         };
@@ -208,7 +221,14 @@ impl App {
                 theme::danger(ui.visuals().dark_mode),
             ),
         };
-        ui.add(egui::Label::new(RichText::new(status.0).size(theme::size::LABEL).color(status.1)).wrap());
+        ui.add(
+            egui::Label::new(
+                RichText::new(status.0)
+                    .size(theme::size::LABEL)
+                    .color(status.1),
+            )
+            .wrap(),
+        );
         ui.add_space(theme::space::ITEM);
         let token = crate::http::token_path();
         ui.label(

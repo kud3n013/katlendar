@@ -10,7 +10,9 @@ pub enum McpClient {
     ClaudeCode,
     ClaudeDesktop,
     Codex,
+    Cursor,
     GoogleAntigravity,
+    Hermes,
 }
 
 /// A copyable, client-specific MCP configuration entry.
@@ -24,11 +26,13 @@ pub struct McpConfigSnippet {
 }
 
 impl McpClient {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 6] = [
         Self::ClaudeCode,
         Self::ClaudeDesktop,
         Self::Codex,
+        Self::Cursor,
         Self::GoogleAntigravity,
+        Self::Hermes,
     ];
 
     /// Set up by running a command rather than by editing a file.
@@ -41,7 +45,9 @@ impl McpClient {
             Self::ClaudeCode => "Claude Code",
             Self::ClaudeDesktop => "Claude Desktop",
             Self::Codex => "Codex",
+            Self::Cursor => "Cursor",
             Self::GoogleAntigravity => "Google Antigravity",
+            Self::Hermes => "Hermes",
         }
     }
 }
@@ -102,7 +108,10 @@ pub fn mcp_config_path(client: McpClient) -> Option<PathBuf> {
             }
         }
         McpClient::Codex => home.join(".codex/config.toml"),
-        McpClient::GoogleAntigravity => home.join(".gemini/antigravity/mcp_config.json"),
+        McpClient::Cursor => home.join(".cursor/mcp.json"),
+        // Antigravity reads its global servers from ~/.gemini/config
+        McpClient::GoogleAntigravity => home.join(".gemini/config/mcp_config.json"),
+        McpClient::Hermes => home.join(".hermes/config.yaml"),
     })
 }
 
@@ -121,7 +130,13 @@ pub fn mcp_config_snippet(client: McpClient) -> Option<McpConfigSnippet> {
             "[mcp_servers.katlendar]\ncommand = {}\nargs = []",
             toml_string(&command_string)
         ),
-        McpClient::ClaudeDesktop | McpClient::GoogleAntigravity => {
+        McpClient::Hermes => {
+            // a JSON string is a valid double-quoted YAML scalar
+            let command =
+                serde_json::to_string(command.as_os_str().to_string_lossy().as_ref()).ok()?;
+            format!("mcp_servers:\n  katlendar:\n    command: {command}\n    args: []")
+        }
+        McpClient::ClaudeDesktop | McpClient::Cursor | McpClient::GoogleAntigravity => {
             let command =
                 serde_json::to_string(command.as_os_str().to_string_lossy().as_ref()).ok()?;
             format!(
@@ -271,20 +286,36 @@ mod tests {
             .snippet
             .starts_with("[mcp_servers.katlendar]\ncommand = \""));
         assert!(toml.snippet.ends_with("\nargs = []"));
+        for client in [McpClient::Cursor, McpClient::GoogleAntigravity] {
+            let same: serde_json::Value =
+                serde_json::from_str(&mcp_config_snippet(client).unwrap().snippet).unwrap();
+            assert_eq!(same, value);
+        }
+
+        let yaml = mcp_config_snippet(McpClient::Hermes).unwrap();
+        assert!(yaml
+            .snippet
+            .starts_with("mcp_servers:\n  katlendar:\n    command: \""));
+        assert!(yaml.snippet.ends_with("\n    args: []"));
         assert!(!json.snippet.contains("secret"));
         assert!(!toml.snippet.contains("secret"));
     }
 
     #[test]
     fn client_names_and_config_paths_are_stable() {
-        assert_eq!(McpClient::ALL.len(), 4);
-        assert_eq!(shell_word("/usr/bin/katlendar-mcp"), "/usr/bin/katlendar-mcp");
+        assert_eq!(McpClient::ALL.len(), 6);
+        assert_eq!(
+            shell_word("/usr/bin/katlendar-mcp"),
+            "/usr/bin/katlendar-mcp"
+        );
         assert_eq!(
             shell_word("C:\\Program Files\\katlendar-mcp.exe"),
             "\"C:\\Program Files\\katlendar-mcp.exe\""
         );
         let code = mcp_config_snippet(McpClient::ClaudeCode).unwrap();
-        assert!(code.snippet.starts_with("claude mcp add --scope user katlendar -- "));
+        assert!(code
+            .snippet
+            .starts_with("claude mcp add --scope user katlendar -- "));
         assert!(McpClient::ClaudeCode.is_command());
         assert_eq!(McpClient::ClaudeDesktop.display_name(), "Claude Desktop");
         assert!(mcp_config_path(McpClient::ClaudeDesktop)
@@ -295,7 +326,13 @@ mod tests {
             .ends_with(".codex/config.toml"));
         assert!(mcp_config_path(McpClient::GoogleAntigravity)
             .unwrap()
-            .ends_with(".gemini/antigravity/mcp_config.json"));
+            .ends_with(".gemini/config/mcp_config.json"));
+        assert!(mcp_config_path(McpClient::Cursor)
+            .unwrap()
+            .ends_with(".cursor/mcp.json"));
+        assert!(mcp_config_path(McpClient::Hermes)
+            .unwrap()
+            .ends_with(".hermes/config.yaml"));
     }
 
     #[test]
