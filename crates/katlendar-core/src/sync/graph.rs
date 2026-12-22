@@ -50,6 +50,19 @@ pub fn app(client_id: &str, hint: &str) -> OAuthApp {
     }
 }
 
+/// A reply that is not Graph's JSON, or JSON that left out the list asked
+/// for. Treating that as empty would drop every local calendar or event.
+fn unread() -> SyncError {
+    SyncError::Other(tr("Microsoft's answer could not be read.").into())
+}
+
+fn array<'a>(v: &'a Value, key: &str) -> Result<&'a [Value], SyncError> {
+    v.get(key)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .ok_or_else(unread)
+}
+
 pub struct Graph {
     /// where Graph is reached; another address only in tests
     pub base: String,
@@ -253,13 +266,22 @@ impl Graph {
             .run(req)
             .map_err(|e| SyncError::Network(e.to_string()))?;
         let status = resp.status().as_u16();
-        let body = resp
+        let text = resp
             .body_mut()
             .with_config()
             .limit(64 * 1024 * 1024)
             .read_to_string()
-            .unwrap_or_default();
-        let body: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+            .map_err(|e| SyncError::Network(e.to_string()))?;
+        // an empty 2xx (a delete) is fine; a 2xx that is not JSON is not
+        let body: Value = if text.trim().is_empty() {
+            Value::Null
+        } else {
+            match serde_json::from_str(&text) {
+                Ok(v) => v,
+                Err(_) if !(200..300).contains(&status) => Value::Null,
+                Err(_) => return Err(unread()),
+            }
+        };
         match status {
             200..=299 => Ok(Reply { status, body }),
             401 => Err(SyncError::Auth),
@@ -285,9 +307,7 @@ impl Graph {
         let (mut items, mut url) = (vec![], first.to_string());
         for _ in 0..500 {
             let r = self.call("GET", &url, None, None)?;
-            if let Some(v) = r.body["value"].as_array() {
-                items.extend(v.iter().cloned());
-            }
+            items.extend(array(&r.body, "value")?.iter().cloned());
             match r.body["@odata.nextLink"].as_str() {
                 Some(next) => url = next.to_string(),
                 None => {
@@ -305,9 +325,10 @@ impl Graph {
 
     fn pull_from(&self, url: &str, day: NaiveDate, full: bool) -> Result<Delta, SyncError> {
         let (items, link) = self.pages(url)?;
+        let link = link.filter(|l| !l.is_empty()).ok_or_else(unread)?;
         let mut d = Delta {
             full,
-            state: link.map(|l| format!("{}|{l}", day.format("%Y-%m-%d"))),
+            state: Some(format!("{}|{link}", day.format("%Y-%m-%d"))),
             ..Default::default()
         };
         for v in &items {
@@ -901,5 +922,46 @@ mod tests {
         );
         assert!(seen[4].contains("\"body\""), "changed notes are");
         assert!(seen[6].starts_with("DELETE /v1.0/me/events/N1"));
+    }
+
+    #[test]
+    fn an_unreadable_answer_is_not_an_empty_account() {
+        // a 200 that is not Graph's JSON, or JSON without `value`, used to
+        // look like "no calendars" / "no events" and the next take-in
+        // dropped every local Microsoft calendar or every event on it
+        let (base, _) = stand_in(vec![
+            ("200 OK", "<html>sign in</html>".into()),
+            ("200 OK", "{}".into()),
+            ("200 OK", "{}".into()),
+            (
+                "200 OK",
+                r#"{"value":[],"@odata.deltaLink":"{BASE}/delta?t=1"}"#.into(),
+            ),
+        ]);
+        let mut g = Graph {
+            base: base.clone(),
+            token: "tok".into(),
+        };
+        assert!(g.list_calendars().is_err(), "HTML is not an empty account");
+        assert!(
+            g.list_calendars().is_err(),
+            "JSON with no calendars is not an empty account"
+        );
+        let cal = RemoteCalendar {
+            id: "c".into(),
+            events: true,
+            ..Default::default()
+        };
+        assert!(
+            g.pull(&cal, None, now()).is_err(),
+            "JSON with no events is not an empty calendar"
+        );
+        // a real empty calendar is still empty
+        let d = g.pull(&cal, None, now()).unwrap();
+        assert!(d.full && d.upserts.is_empty());
+        assert_eq!(
+            d.state.as_deref(),
+            Some(format!("2026-11-13|{base}/delta?t=1").as_str())
+        );
     }
 }
