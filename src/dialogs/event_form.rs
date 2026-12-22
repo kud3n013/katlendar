@@ -248,12 +248,11 @@ impl App {
                     .selected_text(name)
                     .show_ui(ui, |ui| {
                         for c in self.data.calendars.iter().filter(|c| c.writable()) {
-                            ui.selectable_value(
-                                &mut ed.ev.calendar,
-                                c.id,
-                                RichText::new(format!("{} {}", icons::CIRCLE, c.name))
-                                    .color(rgb(c.color)),
-                            );
+                            let row = format!("{} {}", icons::CIRCLE, c.name);
+                            let on = ed.ev.calendar == c.id;
+                            if crate::controls::pick_look(ui, on, &row, rgb(c.color)).clicked() {
+                                ed.ev.calendar = c.id;
+                            }
                         }
                     });
                 ui.end_row();
@@ -410,7 +409,7 @@ impl App {
                 .selected_text(name(mode))
                 .show_ui(ui, |ui| {
                     for m in [Mode::Calendar, Mode::Own, Mode::Off] {
-                        ui.selectable_value(&mut mode, m, name(m));
+                        crate::controls::pick_value(ui, &mut mode, m, name(m));
                     }
                 });
             if mode != was {

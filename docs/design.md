@@ -67,7 +67,7 @@ Nothing is lighter than regular.
 | `text` | #1f2328 | #f4f4f5 | primary text |
 | `muted` | #6a6d71 | #9a99a4 | secondary text and placeholders (4.5:1 on `bg`, `rail` and `fill`) |
 | `accent` | #625efc | #625efc | primary fill, selection, toggles on |
-| `on_accent` | #ffffff | #ffffff | text on `accent` (4.6:1) |
+| `on_accent` | #ffffff | #ffffff | text on `accent` (4.6:1); on a pale main colour, `INK` (`theme::on`) |
 | `accent_text` | #5652e8 | #a5a3ff | accent used as text or an icon |
 | `danger` | #d14343 | #eb6262 | destructive text and icons (4.5:1) |
 | `today` | #f3f7fe | #2a2d35 | today's column |
@@ -133,6 +133,9 @@ action that changes the item at once and leaves the dialog open, such as "Skip e
 button right after Delete, named with its object so it can't be read as a way out of the dialog.
 A button that opens another window ends with "…". An icon-only button has a tooltip.
 
+A question at a dialog's foot ("Discard unsaved changes?", "Delete which events?") has a line of
+its own above its buttons, so it is never cut, and they keep the same order.
+
 Anything clickable takes clicks across at least 24 × 24 px (WCAG 2.5.8). A small mark, such as a
 colour dot or the "+" beside an agenda day, keeps its size but sits in a 24 px target, and a row of
 them is laid out on a 24 px pitch or wider.
@@ -159,6 +162,11 @@ edge when off), not a Yes/No combo. A yes/no inside a dialog or list is a checkb
 (`controls::radio_value`). Field and checkbox edges come from `controls::FocusRing`, so a bare
 `ui.checkbox` or `TextEdit` gets them. Day pickers (Mo … Su) are toggle chips: `fill` when off,
 `accent` when on.
+
+A picked thing in a menu, dropdown or row of chips has an `accent` fill with `on_accent` text and
+icon, whatever colour it has at rest. A list or calendar at rest shows its colour in its icon only,
+with the name in `text`. `controls::pick`, `pick_value` and `pick_look` draw them all; a test keeps
+`ui.selectable_label` out. `accent` is the person's main colour everywhere, today's mark included.
 
 A task's tick box is a squircle, like every other box in the app. Open, it is a 16 px box with a
 1.5 px `control_edge` edge (3.2:1 on `side` in light, 3.4:1 in dark) and no fill. Under the
@@ -246,7 +254,9 @@ Pages are built from the helpers in `src/settings/mod.rs` only.
 
 `[‹] [Today] [›]  December 2026 ▾  …  [calendars] [Week ▾]`. The date navigation sits beside
 the dates it moves and shows in every window size. The dates are a ghost button in `TITLE` (the
-month bold, the year `muted`) that opens the small month to go to a date. The calendars menu
+month bold, the year `muted`) that opens the small month to go to a date. `dialogs::small_month` is the same one that date
+fields drop down: today has today's marker, the picked day a 2 px `accent` ring, and the days in
+view a dot. The calendars menu
 (show, hide, subscribe, refresh) has the layers icon, so no two header icons look alike.
 
 ### The task panel's tools
@@ -285,10 +295,10 @@ name's line, and never at the end of the row. `guide::info` draws it everywhere.
 - **Frames** are the frame colour at 8% across the slot, with a 2 px top edge in the full colour
   and the name in `SMALL` `muted`. There is no bottom edge: it would read as the now line. A
   frame never draws over a block's text. A skipped day keeps the frame, greyed.
-- **Today** is marked one way in every view: its date (the day's number in the week header and the
-  month, the word “Today” in the agenda) in `on_accent` on an `accent` capsule, round when it
-  holds a number. `views::today_marker` draws it. Red is never used for today; it means the now
-  line, and overdue in the task panel.
+- **Today** is marked one way in every view: its date (the day's number in the week header, the
+  month view and the small month, the word “Today” in the agenda) in `on_accent` on an `accent`
+  capsule, round when it holds a number. `views::today_marker` draws it. Red is never used for
+  today; it means the now line, and overdue in the task panel.
 - **Hour labels** fade out as they meet the top or bottom of the scrolled grid, so half a label
   never shows under the header.
 - **The now line** is 2 px `now`, with an 8 px dot at the left edge of today's column. It spans

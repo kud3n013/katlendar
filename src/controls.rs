@@ -1,7 +1,7 @@
 //! The buttons of docs/design.md › Buttons. Every button in the app is made
 //! here, so they share one height, padding, corner and set of colours.
 //!
-//! - `Primary`: the accent fill, white text. The action Return runs; one per
+//! - `Primary`: the accent fill, white text (dark on a pale main colour). The action Return runs; one per
 //!   window, rightmost, never destructive.
 //! - `Secondary`: the neutral fill. Cancel and every other action.
 //! - `Danger`: a secondary button with red text, for removing things. In a
@@ -118,10 +118,66 @@ pub fn radio_value<V: PartialEq>(
     .inner
 }
 
-fn accent(ui: &egui::Ui) -> Color32 {
-    ui.ctx()
-        .data(|d| d.get_temp(accent_id()))
+/// The person's main colour, as noted by [`set_accent`].
+pub fn accent(ctx: &egui::Context) -> Color32 {
+    ctx.data(|d| d.get_temp(accent_id()))
         .unwrap_or(theme::ACCENT)
+}
+
+/// A choice in a menu, dropdown or row of chips, filled with the accent
+/// while it is `on`. Its text is then in the colour that reads on the
+/// accent, whatever colour it has at rest: egui alone would keep the text
+/// colour the app sets for everything. So no choice is drawn with
+/// `ui.selectable_label` or `ui.selectable_value`.
+pub fn pick(ui: &mut egui::Ui, on: bool, text: impl Into<RichText>) -> egui::Response {
+    let mut text = text.into();
+    if on {
+        text = text.color(theme::on(accent(ui.ctx())));
+    }
+    ui.add(egui::Button::selectable(on, text))
+}
+
+/// A [`pick`] that sets `current` to `value`.
+pub fn pick_value<T: PartialEq>(
+    ui: &mut egui::Ui,
+    current: &mut T,
+    value: T,
+    text: impl Into<RichText>,
+) -> egui::Response {
+    let mut r = pick(ui, *current == value, text);
+    if r.clicked() && *current != value {
+        *current = value;
+        r.mark_changed();
+    }
+    r
+}
+
+/// A [`pick`] of a list, calendar or tag: the icon that leads `text` is in
+/// its colour `col`, the name in the text colour. Picked, both are in the
+/// colour that reads on the accent.
+pub fn pick_look(ui: &mut egui::Ui, on: bool, text: &str, col: Color32) -> egui::Response {
+    let icon = text
+        .chars()
+        .next()
+        .filter(|c| ('\u{e000}'..='\u{f8ff}').contains(c))
+        .map_or(0, char::len_utf8);
+    let (icon, name) = text.split_at(icon);
+    let (col, ink) = if on {
+        let ink = theme::on(accent(ui.ctx()));
+        (ink, ink)
+    } else {
+        (col, ui.visuals().text_color())
+    };
+    let mut job = egui::text::LayoutJob::default();
+    for (part, c) in [(icon, col), (name, ink)] {
+        RichText::new(part).color(c).append_to(
+            &mut job,
+            ui.style(),
+            egui::TextStyle::Button.into(),
+            egui::Align::Center,
+        );
+    }
+    ui.add(egui::Button::selectable(on, job))
 }
 
 /// A button 28 px tall in UI text.
@@ -138,8 +194,8 @@ fn make(ui: &egui::Ui, kind: Btn, text: String, size: f32, height: f32) -> egui:
     let dark = ui.visuals().dark_mode;
     let words = RichText::new(text).size(size);
     let b = match kind {
-        Btn::Primary => egui::Button::new(words.color(Color32::WHITE))
-            .fill(accent(ui))
+        Btn::Primary => egui::Button::new(words.color(theme::on(accent(ui.ctx()))))
+            .fill(accent(ui.ctx()))
             .stroke(Stroke::NONE),
         Btn::Secondary => egui::Button::new(words),
         Btn::Danger => egui::Button::new(words.color(theme::danger(dark))),
@@ -388,4 +444,76 @@ pub fn paint_slot(p: &egui::Painter, rows: &[egui::Rect], slot: usize, accent: C
         });
     let bar = egui::Rect::from_min_max(egui::pos2(l, y - 1.0), egui::pos2(r, y + 1.0));
     p.rect_filled(bar, 1.0, accent);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The colours of the text drawn by `add`, with the app's own text
+    /// colour set for everything, as `App::frame` does.
+    fn inks(accent: Color32, add: impl Fn(&mut egui::Ui)) -> Vec<Color32> {
+        let ctx = egui::Context::default();
+        crate::fonts::apply(&ctx, "");
+        ctx.global_style_mut(|s| s.visuals.override_text_color = Some(theme::INK));
+        let mut out = vec![];
+        for _ in 0..2 {
+            out.clear();
+            let mut drawn = ctx.run_ui(Default::default(), |ui| {
+                set_accent(ui.ctx(), accent);
+                add(ui);
+            });
+            drawn.textures_delta.clear();
+            for s in drawn.shapes {
+                if let egui::Shape::Text(t) = s.shape {
+                    out.extend(t.galley.job.sections.iter().map(|x| x.format.color));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_picked_row_reads_on_the_accent_whatever_its_colour() {
+        let (own, yellow) = (Color32::from_rgb(0x78, 0x7a, 0xf0), Color32::YELLOW);
+        let list = format!("{} Work", crate::icons::CIRCLE);
+        for (accent, on) in [(theme::ACCENT, theme::ON_ACCENT), (yellow, theme::INK)] {
+            let picked = inks(accent, |ui| {
+                pick(ui, true, "Week");
+                pick(ui, true, RichText::new("#admin").color(own));
+                pick_look(ui, true, &list, own);
+            });
+            // icon and name, now of one colour, may come as one piece
+            assert!(picked.len() >= 3);
+            assert!(picked.iter().all(|c| *c == on), "{picked:?}");
+        }
+        // at rest only the icon keeps the list's colour
+        let rest = inks(theme::ACCENT, |ui| {
+            pick_look(ui, false, &list, own);
+        });
+        assert_eq!(rest, [own, theme::INK]);
+    }
+
+    /// egui's own choices keep the app's text colour on the accent, so
+    /// every one is made with [`pick`], [`pick_value`] or [`pick_look`].
+    #[test]
+    fn every_choice_is_made_here() {
+        let mut dirs = vec![std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src"
+        ))];
+        while let Some(dir) = dirs.pop() {
+            for f in std::fs::read_dir(dir).unwrap() {
+                let f = f.unwrap().path();
+                if f.is_dir() {
+                    dirs.push(f);
+                } else if !f.ends_with("controls.rs") {
+                    let s = std::fs::read_to_string(&f).unwrap_or_default();
+                    for name in [".selectable_label(", ".selectable_value("] {
+                        assert!(!s.contains(name), "{} in {}", name, f.display());
+                    }
+                }
+            }
+        }
+    }
 }

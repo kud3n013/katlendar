@@ -862,3 +862,90 @@ fn the_editors_checklist_ticks_drags_and_opens() {
     );
     assert_eq!(notes(&h), NOTES);
 }
+
+/// The foot of an editor window, asking about unsaved changes or `scope`.
+fn foot(asking: bool, scope: Option<ScopeFor>) -> egui_kittest::Harness<'static, Pressed> {
+    let offer = Offer {
+        delete: true,
+        skip: None,
+        scope,
+    };
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(EDITOR_SIZE[0], 120.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            move |ui, out: &mut Pressed| {
+                ui.set_width(EDITOR_SIZE[0] - 28.0);
+                *out = editor_buttons(ui, offer, asking);
+            },
+            Pressed::default(),
+        );
+    h.run();
+    h
+}
+
+#[test]
+fn a_question_stands_clear_of_its_buttons() {
+    use egui_kittest::kittest::Queryable;
+    for (asking, scope, ask, row) in [
+        (
+            true,
+            None,
+            "Discard unsaved changes?",
+            &["Discard", "Keep editing", "Save"][..],
+        ),
+        (
+            false,
+            Some(ScopeFor::Delete),
+            "Delete which events?",
+            &["This one", "This and following", "All", "Cancel"][..],
+        ),
+        (
+            false,
+            Some(ScopeFor::Save),
+            "Save changes to which events?",
+            &["This one", "This and following", "All", "Cancel"][..],
+        ),
+    ] {
+        let h = foot(asking, scope);
+        let ask = h.get_by_label(ask).rect();
+        let mut x = -6.0;
+        let top = h.get_by_label(row[0]).rect().top();
+        for b in row {
+            let r = h.get_by_label(b).rect();
+            assert!(r.top() >= ask.bottom(), "{b} runs into the question");
+            assert!((r.top() - top).abs() < 1.0, "{b} is on another line");
+            assert!(r.left() >= x + 6.0, "{b} touches the button before it");
+            x = r.right();
+        }
+        assert!(x <= EDITOR_SIZE[0] - 14.0, "the row is too wide: {x}");
+    }
+}
+
+#[test]
+fn the_small_month_turns_and_gives_the_day_clicked() {
+    use egui_kittest::kittest::Queryable;
+    let look = App::new(Some(PathBuf::from("unused.png"))).pick_look();
+    // no month here holds today, whenever the test runs
+    let first = NaiveDate::from_ymd_opt(2001, 5, 1).unwrap();
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(260.0, 260.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            move |ui, got: &mut (Option<NaiveDate>, Option<NaiveDate>)| {
+                let c = small_month(ui, "test", first, None, &[], look);
+                got.0 = got.0.or(c.turn(first));
+                got.1 = got.1.or(c.day);
+            },
+            (None, None),
+        );
+    h.run();
+    h.get_by_label(icons::CHEVRON_LEFT).click();
+    h.run();
+    assert_eq!(h.state().0, NaiveDate::from_ymd_opt(2001, 4, 1));
+    h.get_by_label("Today").click();
+    h.run();
+    assert_eq!(h.state().1, Some(Local::now().date_naive()));
+}

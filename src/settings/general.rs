@@ -233,10 +233,15 @@ impl App {
                     .height(320.0)
                     .selected_text(shown)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut p.font, String::new(), tr("System default"));
+                        crate::controls::pick_value(
+                            ui,
+                            &mut p.font,
+                            String::new(),
+                            tr("System default"),
+                        );
                         ui.separator();
                         for n in names.iter() {
-                            ui.selectable_value(&mut p.font, n.clone(), n);
+                            crate::controls::pick_value(ui, &mut p.font, n.clone(), n);
                         }
                     });
             },

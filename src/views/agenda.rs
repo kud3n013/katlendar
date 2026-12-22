@@ -139,7 +139,7 @@ impl App {
                                     } else {
                                         RichText::new(title)
                                     };
-                                    let r = ui.selectable_label(sel, title);
+                                    let r = crate::controls::pick(ui, sel, title);
                                     if r.clicked() {
                                         self.peek_event(e.id, r.rect);
                                     }

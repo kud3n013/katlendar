@@ -390,20 +390,23 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
                     ui.set_width(map_rect.width() - 12.0 - 14.0);
                     ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
                         for (i, f) in p.results.iter().enumerate() {
+                            // the picked one is on the accent, both its lines
+                            let (name, detail) = if i == p.sel {
+                                let ink = theme::on(crate::controls::accent(ui.ctx()));
+                                (ink, ink)
+                            } else {
+                                (ui.visuals().strong_text_color(), muted)
+                            };
                             let mut job = egui::text::LayoutJob::default();
                             let body = egui::FontId::proportional(theme::size::BODY);
-                            job.append(
-                                &f.name,
-                                0.0,
-                                egui::TextFormat::simple(body, ui.visuals().strong_text_color()),
-                            );
+                            job.append(&f.name, 0.0, egui::TextFormat::simple(body, name));
                             if !f.detail.is_empty() {
                                 job.append(
                                     &format!("\n{}", f.detail),
                                     0.0,
                                     egui::TextFormat::simple(
                                         egui::FontId::proportional(theme::size::SMALL),
-                                        muted,
+                                        detail,
                                     ),
                                 );
                             }
