@@ -201,6 +201,25 @@ need to notice and reload, and its undo history would break); a database
 (SQLite would solve locking but means a migration and a new dependency for
 a one-person data set that fits in memory).
 
+### The local HTTP API
+
+`core::http` serves read-only `GET` requests on `127.0.0.1` for scripts and
+desktop widgets that cannot speak MCP. It turns each request into a `Query`
+and answers through `agent::Client`, the same GUI-first client the CLI and
+MCP server use, so it never writes the files and never holds the lock.
+
+- The window runs it while Settings › MCP has it on (`prefs.local_api`),
+  and only when it owns the IPC endpoint: a picture or a second copy does
+  not serve. `katlendar-cli serve` runs the same server without a window.
+- Every route but `/v1/health` needs `Authorization: Bearer <token>`. The
+  token is a random file beside the data (`api-token`, `0600` on Unix),
+  made on first use and compared in constant time.
+- A browser page cannot use it: a request carrying `Origin` is refused, and
+  so is a `Host` other than `127.0.0.1`, `localhost` or `[::1]`, which stops
+  DNS rebinding.
+- It has no write routes. Writes go through MCP or the CLI, where each
+  becomes a `Command` with its refusals and undo step.
+
 ## Migration plan
 
 Each stage is one PR, keeps behaviour and visible text unchanged, and

@@ -489,6 +489,18 @@ pub struct App {
     pub window_size: Option<egui::Vec2>,
     /// The local IPC endpoint, owned by the GUI process while it is running.
     pub ipc: Option<crate::ipc::Server>,
+    /// The local HTTP API, while Settings › MCP has it on.
+    pub local_api: LocalApi,
+}
+
+/// The local HTTP API as the window runs it.
+#[derive(Default)]
+pub struct LocalApi {
+    pub running: Option<crate::http::Running>,
+    /// the port it was last started on, or failed to start on; None while off
+    pub applied: Option<u16>,
+    /// why it could not start, shown on the settings page
+    pub error: Option<String>,
 }
 
 impl App {
@@ -746,6 +758,7 @@ impl App {
             come_forward: None,
             window_size: None,
             ipc,
+            local_api: LocalApi::default(),
         };
         // test aids for pictures of the new windows and layouts
         let aid = testaid::get();
@@ -1394,6 +1407,32 @@ impl App {
             Ok(_) => self.commit(),
         }
         r
+    }
+
+    /// Starts or stops the local HTTP API to match the settings. It answers
+    /// through the window's own IPC endpoint, so it only runs where that
+    /// does: never for a picture, nor beside another open copy.
+    pub fn sync_local_api(&mut self) {
+        let p = &self.data.prefs;
+        let want = (p.local_api && self.ipc.is_some()).then_some(p.local_api_port);
+        if want == self.local_api.applied {
+            return;
+        }
+        self.local_api.running = None;
+        self.local_api.error = None;
+        self.local_api.applied = want;
+        let Some(port) = want else {
+            return;
+        };
+        let started = crate::http::token()
+            .and_then(|token| crate::http::start(port, token, crate::http::agent_ask()));
+        match started {
+            Ok(running) => self.local_api.running = Some(running),
+            Err(error) => {
+                eprintln!("could not start the local HTTP API: {error}");
+                self.local_api.error = Some(error.to_string());
+            }
+        }
     }
 
     /// Wakes the window's logic when a CLI or MCP request comes in, so it is

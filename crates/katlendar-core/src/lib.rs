@@ -7,6 +7,7 @@
 pub mod agent;
 pub mod api;
 pub mod edits;
+pub mod http;
 pub mod icons;
 pub mod ics;
 pub mod ipc;

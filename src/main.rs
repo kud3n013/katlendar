@@ -8,7 +8,7 @@
 pub use katlendar_core::{
     api, edits, icons, ics, model, notes, platform, secrets, store, strings, sync, tz, worker,
 };
-pub use katlendar_core::{ipc, later, tr, trf, trn};
+pub use katlendar_core::{http, ipc, later, tr, trf, trn};
 mod ids;
 mod maps;
 mod testaid;

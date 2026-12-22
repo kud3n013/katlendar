@@ -22,6 +22,7 @@ base64 = "0.23.1"
 getrandom = "0.4.3"
 rand = "0.8"
 interprocess = "2.4.11"
+tiny_http = "0.12"
 
 # Each desktop's own keyring: Secret Service (KWallet, GNOME Keyring) on
 # Linux, Credential Manager on Windows, the Keychain on macOS.

@@ -5,7 +5,8 @@ stdio: an MCP client starts `katlendar-mcp` and exchanges newline-delimited
 JSON-RPC messages with it. The server reads and changes the local Katlendar
 data; it does not connect to a remote MCP service.
 
-This page covers Claude Desktop, Codex and Google Antigravity. It describes
+This page covers Claude Code, Claude Desktop, Codex, Cursor, Google
+Antigravity and Hermes. It describes
 the setup implemented in this repository. It does not install an agent or
 edit an agent's configuration file for you.
 
@@ -63,7 +64,16 @@ the page displays an error instead of copying a misleading command; if the
 path is known but no `katlendar-mcp` is there, the page says so under the
 snippet:
 
-**Claude Desktop and Google Antigravity** (JSON):
+**Claude Code** (a command; it writes `~/.claude.json`):
+
+```sh
+claude mcp add --scope user katlendar -- /path/to/katlendar-mcp
+```
+
+`--scope user` makes Katlendar available in every folder. A project's own
+`.mcp.json` entry of the same name takes precedence inside that project.
+
+**Claude Desktop, Cursor and Google Antigravity** (JSON):
 
 ```json
 {
@@ -84,6 +94,18 @@ command = "/path/to/katlendar-mcp"
 args = []
 ```
 
+**Hermes** (YAML):
+
+```yaml
+mcp_servers:
+  katlendar:
+    command: "/path/to/katlendar-mcp"
+    args: []
+```
+
+**Any other MCP client** that starts a stdio server: the command is the
+absolute path of `katlendar-mcp`, with no arguments and no environment.
+
 The snippets are examples of the wire shape; the app inserts the concrete
 absolute path it finds. They do not claim that a missing binary was installed.
 
@@ -97,17 +119,20 @@ the current user's home/config environment:
 | Claude Desktop on Linux | `$XDG_CONFIG_HOME/Claude/claude_desktop_config.json`, or `~/.config/Claude/claude_desktop_config.json` when `XDG_CONFIG_HOME` is unset |
 | Claude Desktop on macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` |
 | Claude Desktop on Windows | `%APPDATA%\\Claude\\claude_desktop_config.json` |
+| Claude Code | `~/.claude.json`, written by `claude mcp add` |
 | Codex | `~/.codex/config.toml` |
-| Google Antigravity | `~/.gemini/antigravity/mcp_config.json` |
+| Cursor | `~/.cursor/mcp.json` |
+| Google Antigravity | `~/.gemini/config/mcp_config.json` |
+| Hermes | `~/.hermes/config.yaml` |
 
-Codex and Google Antigravity use the paths above directly; `XDG_CONFIG_HOME`
-does not relocate those two paths in the current implementation. On Windows,
+The clients other than Claude Desktop use the paths above directly;
+`XDG_CONFIG_HOME` does not relocate them in the current implementation. On Windows,
 `HOME`-style notation in examples means the user's profile; use the concrete
 path shown by the app.
 
 The JSON clients use the `mcpServers` object. Codex uses the TOML
-`mcp_servers.<name>` table. Keep the rest of an existing JSON/TOML file and
-merge the `katlendar` entry into it.
+`mcp_servers.<name>` table and Hermes the YAML `mcp_servers` map. Keep the
+rest of an existing file and merge the `katlendar` entry into it.
 
 ## stdout and stderr
 

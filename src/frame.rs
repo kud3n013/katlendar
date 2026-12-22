@@ -102,6 +102,7 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.tray_frame(ctx);
         self.poll_ipc(ctx);
+        self.sync_local_api();
         self.poll_sync(ctx);
         self.auto_update_check(ctx);
     }
@@ -189,6 +190,7 @@ impl eframe::App for App {
                 "appearance" => Page::Appearance,
                 "info" => Page::Info,
                 "maps" => Page::Maps,
+                "mcp" => Page::Mcp,
                 "quick" | "quickadd" => Page::QuickAdd,
                 _ => Page::General,
             };
