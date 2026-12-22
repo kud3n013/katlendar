@@ -715,12 +715,23 @@ impl Data {
             }
         });
         for f in d.tasks {
-            let i = match self
-                .tasks
-                .iter()
-                .position(|t| t.list == list && t.uid.as_deref() == Some(f.uid.as_str()))
-            {
+            let known = |t: &Task| t.list == list && t.uid.as_deref() == Some(f.uid.as_str());
+            // made there by a send whose reply never came: the task sent
+            // takes the server's copy over, keeping what was changed here
+            // since, which goes out on the next push
+            let sent = |t: &Task| {
+                t.list == list && t.sending.is_some() && t.href.is_none() && t.title == f.title
+            };
+            let i = match self.tasks.iter().position(known) {
                 Some(i) => i,
+                None if f.href.is_some() && self.tasks.iter().any(sent) => {
+                    let t = self.tasks.iter_mut().find(|t| sent(t)).unwrap();
+                    t.sending = None;
+                    t.dirty = true;
+                    t.uid = Some(f.uid);
+                    (t.href, t.etag, t.raw) = (f.href, f.etag, f.raw);
+                    continue;
+                }
                 None => {
                     let id = self.new_id();
                     self.tasks.push(Task {

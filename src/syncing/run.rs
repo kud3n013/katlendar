@@ -30,7 +30,7 @@ impl App {
         if self.shot.is_some() {
             return;
         }
-        let job = self.sync.pull(&self.data, account, Self::now());
+        let job = self.sync.pull(&mut self.data, account, Self::now());
         self.run_job(ctx, job);
     }
 
