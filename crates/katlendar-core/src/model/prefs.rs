@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::strings::{tr, trn};
-use chrono::{Datelike, Duration, NaiveDate, NaiveTime, Timelike};
+use chrono::{Datelike, Duration, NaiveDate, NaiveTime, Timelike, Weekday};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize, Debug)]
@@ -289,6 +289,16 @@ impl Prefs {
         let dow = d.weekday().num_days_from_sunday() as i64;
         let back = (dow - self.first_day as i64).rem_euclid(7);
         d - Duration::days(back)
+    }
+    /// The number of the week `d` is in, whichever day weeks start on: the
+    /// ISO week most of its days are in, which is its Thursday's. The one
+    /// rule for every view, so a day has the same number in all of them.
+    pub fn week_number(&self, d: NaiveDate) -> u32 {
+        let start = self.week_start(d);
+        let to_thursday = Weekday::Thu.days_since(start.weekday());
+        (start + Duration::days(to_thursday as i64))
+            .iso_week()
+            .week()
     }
     /// Hour label of the time gutter.
     pub fn fmt_hour(&self, t: NaiveTime) -> String {

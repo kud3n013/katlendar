@@ -1,6 +1,6 @@
 use super::data::write_json_result;
 use super::*;
-use chrono::{Duration, NaiveDate, NaiveDateTime};
+use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime};
 
 #[test]
 fn old_data_file_moves_settings_to_config() {
@@ -2267,4 +2267,76 @@ fn the_panel_names_a_tasks_next_block_else_its_last() {
     assert_eq!(shown(&d, hm(9, 30)), Some((1, 3)), "one under way counts");
     assert_eq!(shown(&d, hm(10, 0)), Some((3, 3)), "by time, not by id");
     assert_eq!(shown(&d, hm(20, 0)), Some((2, 3)), "all past: the last");
+}
+
+fn starting_on(first_day: u8) -> Prefs {
+    Prefs {
+        first_day,
+        ..Prefs::default()
+    }
+}
+
+/// The number of the week `(y, m, d)` is in, with weeks starting on
+/// `first_day` (0 for Sunday).
+fn week_no(first_day: u8, (y, m, d): (i32, u32, u32)) -> u32 {
+    starting_on(first_day).week_number(NaiveDate::from_ymd_opt(y, m, d).unwrap())
+}
+
+#[test]
+fn a_week_is_numbered_by_most_of_its_days() {
+    // Sunday 20 to Saturday 26 December 2026
+    assert_eq!(week_no(0, (2026, 12, 20)), 52);
+    assert_eq!(week_no(0, (2026, 12, 26)), 52);
+    assert_eq!(week_no(0, (2026, 12, 19)), 51);
+    // from Monday that Sunday ends week 51, and from Saturday it is in 52
+    assert_eq!(week_no(1, (2026, 12, 20)), 51);
+    assert_eq!(week_no(1, (2026, 12, 21)), 52);
+    assert_eq!(week_no(6, (2026, 12, 18)), 51);
+    assert_eq!(week_no(6, (2026, 12, 19)), 52);
+    assert_eq!(week_no(6, (2026, 12, 25)), 52);
+}
+
+#[test]
+fn week_numbers_at_the_turn_of_the_year() {
+    // 2026 has a week 53
+    assert_eq!(week_no(1, (2026, 12, 28)), 53);
+    assert_eq!(week_no(1, (2027, 1, 3)), 53);
+    assert_eq!(week_no(1, (2027, 1, 4)), 1);
+    assert_eq!(week_no(0, (2026, 12, 27)), 53);
+    assert_eq!(week_no(0, (2027, 1, 2)), 53);
+    assert_eq!(week_no(0, (2027, 1, 3)), 1);
+    assert_eq!(week_no(6, (2026, 12, 26)), 53);
+    assert_eq!(week_no(6, (2027, 1, 1)), 53);
+    assert_eq!(week_no(6, (2027, 1, 2)), 1);
+    // 2027 has none
+    assert_eq!(week_no(1, (2027, 12, 31)), 52);
+    assert_eq!(week_no(1, (2028, 1, 3)), 1);
+    assert_eq!(week_no(0, (2028, 1, 1)), 52);
+    assert_eq!(week_no(0, (2028, 1, 2)), 1);
+    assert_eq!(week_no(6, (2027, 12, 31)), 52);
+    assert_eq!(week_no(6, (2028, 1, 1)), 1);
+}
+
+/// A view of a few days asks for its first day's number, so every day of
+/// a week has to give the one the week view shows.
+#[test]
+fn every_day_of_a_week_has_its_number() {
+    let from = NaiveDate::from_ymd_opt(2025, 12, 1).unwrap();
+    for first_day in 0..7 {
+        let p = starting_on(first_day);
+        for d in from.iter_days().take(3 * 366) {
+            let week: Vec<u32> = p
+                .week_start(d)
+                .iter_days()
+                .take(7)
+                .map(|d| d.iso_week().week())
+                .collect();
+            let n = p.week_number(d);
+            let days = week.iter().filter(|w| **w == n).count();
+            assert!(days >= 4, "{d}, weeks from {first_day}: W{n} of {week:?}");
+            if first_day == 1 {
+                assert_eq!(n, d.iso_week().week(), "{d}");
+            }
+        }
+    }
 }

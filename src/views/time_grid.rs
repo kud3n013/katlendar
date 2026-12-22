@@ -531,7 +531,8 @@ impl App {
         hp.text(
             pos2(x0 - 8.0, hrect.top() + 22.0),
             Align2::RIGHT_CENTER,
-            format!("W{}", days[0].iso_week().week()),
+            // beside the first day, and its week's when more than one is shown
+            trf("W{}", &[&self.data.prefs.week_number(days[0])]),
             FontId::proportional(theme::size::CAPTION),
             self.pal.muted,
         );
