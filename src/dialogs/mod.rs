@@ -395,17 +395,6 @@ struct Pressed {
     keep: bool,
 }
 
-/// Where an editor window keeps whether it is asking about unsaved changes.
-fn asking_id(name: &str) -> egui::Id {
-    egui::ViewportId::from_hash_of(name).0.with("ask")
-}
-
-/// Has the editor window `name` ask whether to drop its unsaved changes,
-/// instead of closing.
-pub(crate) fn ask_discard(ctx: &egui::Context, name: &str) {
-    ctx.data_mut(|d| d.insert_temp(asking_id(name), true));
-}
-
 /// What an editor window offers besides Save and Cancel.
 #[derive(Clone, Copy, Default)]
 struct Offer {
@@ -992,6 +981,7 @@ impl App {
         {
             self.dlg_frame(ctx);
         }
+        self.open_waiting();
         self.ui_settings_window(ctx);
         self.dlg_command(ctx);
         self.dlg_new_task(ctx);
@@ -1034,7 +1024,7 @@ impl App {
     fn edit_window(
         &mut self,
         ctx: &egui::Context,
-        name: &str,
+        which: crate::Editor,
         title: &str,
         at: egui::Pos2,
         focus: bool,
@@ -1042,8 +1032,7 @@ impl App {
         changed: impl Fn(&App) -> bool,
         mut form: impl FnMut(&mut App, &mut egui::Ui) -> bool,
     ) -> Pressed {
-        let ask = asking_id(name);
-        let asking = ctx.data(|d| d.get_temp::<bool>(ask)).unwrap_or(false);
+        let asking = self.asking.contains(&which);
         let choosing = offer.scope.is_some() && !asking;
         let mut builder = egui::ViewportBuilder::default()
             .with_title(title)
@@ -1059,7 +1048,7 @@ impl App {
         }
         let mut out = Pressed::default();
         ctx.show_viewport_immediate(
-            egui::ViewportId::from_hash_of(name),
+            egui::ViewportId::from_hash_of(which.name()),
             builder,
             |ui, class| {
                 if class == egui::ViewportClass::EmbeddedWindow {
@@ -1166,15 +1155,15 @@ impl App {
             } else if out.cancel || out.keep {
                 out.cancel = false;
                 if out.keep {
-                    ctx.data_mut(|d| d.insert_temp(ask, false));
+                    self.asking.remove(&which);
                 }
             }
         } else if out.cancel && changed(self) {
             out.cancel = false;
-            ask_discard(ctx, name);
+            self.asking.insert(which);
         }
         if out.save || out.cancel || out.delete {
-            ctx.data_mut(|d| d.remove_temp::<bool>(ask));
+            self.asking.remove(&which);
         }
         out
     }

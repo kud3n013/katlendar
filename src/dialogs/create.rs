@@ -205,10 +205,14 @@ impl App {
             } else {
                 24 * 60
             };
-            self.open_new_frame(day, s, e, c.ev.calendar, c.ev.title.clone());
             // the frame's fields take over this window, beside the same block
-            if let Some(fe) = &mut self.frame_editor {
-                fe.from_block = Some((c.ev.clone(), c.anchor_rect));
+            let block = Some((c.ev.clone(), c.anchor_rect));
+            self.open_new_frame(day, s, e, c.ev.calendar, c.ev.title.clone(), block);
+            let opened = |f: &crate::FrameEdit| f.from_block.is_some();
+            if !self.frame_editor.as_ref().is_some_and(opened) {
+                // another editor asks about its changes first
+                self.create = Some(c);
+                return;
             }
             // run the pass again at once, so no frame shows without the window
             ctx.request_discard("the block window turned to Frame");

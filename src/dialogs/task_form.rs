@@ -14,7 +14,7 @@ impl App {
             let ed = std::cell::RefCell::new(&mut ed);
             self.edit_window(
                 ctx,
-                "task_editor",
+                crate::Editor::Task,
                 tr("Task"),
                 at,
                 focus,

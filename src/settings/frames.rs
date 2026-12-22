@@ -127,7 +127,14 @@ impl App {
                 let b = add_button(ui, tr("New frame…"));
                 if ui.add(b).clicked() {
                     let cal = self.data.first_own_calendar();
-                    self.open_new_frame(App::now().date(), 9 * 60, 11 * 60, cal, String::new());
+                    self.open_new_frame(
+                        App::now().date(),
+                        9 * 60,
+                        11 * 60,
+                        cal,
+                        String::new(),
+                        None,
+                    );
                     self.show_frame_editor(ui.ctx());
                 }
             });

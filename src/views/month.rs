@@ -199,7 +199,7 @@ impl App {
                     }
                     None => {
                         if self.editor.is_some() && !self.own_windows {
-                            self.editor = None;
+                            self.close_inline_editor();
                         } else if self.peek.take().is_some() {
                             // a click beside an open card only closes it
                             self.selected = None;

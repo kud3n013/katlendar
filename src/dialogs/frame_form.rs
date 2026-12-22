@@ -31,7 +31,7 @@ impl App {
                 let ed = std::cell::RefCell::new(&mut ed);
                 self.edit_window(
                     ctx,
-                    "frame_editor",
+                    crate::Editor::Frame,
                     title,
                     at,
                     focus,

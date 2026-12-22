@@ -137,6 +137,10 @@ opens a menu keeps its hover fill while the menu is open.
 A question at a dialog's foot ("Discard unsaved changes?", "Delete which events?") has a line of
 its own above its buttons, so it is never cut, and they keep the same order.
 
+There is one event, one task and one frame editor. Opening another over unsaved changes has the open one
+ask "Discard unsaved changes?"; the new one opens after Discard or Save, and Keep editing drops it.
+Everything that opens an editor goes through `App::open_editor`, which does the asking.
+
 Anything clickable takes clicks across at least 24 × 24 px (WCAG 2.5.8). A small mark, such as a
 colour dot or the "+" beside an agenda day, keeps its size but sits in a 24 px target, and a row of
 them is laid out on a 24 px pitch or wider.
