@@ -148,6 +148,19 @@ fn is_done(v: &Value) -> bool {
     v["status"]["type"].as_str() == Some("closed")
 }
 
+/// A reply that is not ClickUp's JSON, or JSON that left out the list
+/// asked for. Treating that as empty would drop every local list or task.
+fn unread() -> SyncError {
+    SyncError::Other(tr("ClickUp's answer could not be read.").into())
+}
+
+fn array<'a>(v: &'a Value, key: &str) -> Result<&'a [Value], SyncError> {
+    v.get(key)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .ok_or_else(unread)
+}
+
 /// A task out of ClickUp's JSON, with the JSON kept to write back from.
 /// None for an archived task.
 fn task_of(v: &Value) -> Option<FeedTask> {
@@ -272,8 +285,17 @@ impl ClickUp {
             .with_config()
             .limit(64 * 1024 * 1024)
             .read_to_string()
-            .unwrap_or_default();
-        let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+            .map_err(|e| SyncError::Network(e.to_string()))?;
+        // an empty 2xx (some deletes) is fine; a 2xx that is not JSON is not
+        let body: Value = if text.trim().is_empty() {
+            Value::Null
+        } else {
+            match serde_json::from_str(&text) {
+                Ok(v) => v,
+                Err(_) if !(200..300).contains(&status) => Value::Null,
+                Err(_) => return Err(unread()),
+            }
+        };
         let code = body["ECODE"].as_str().unwrap_or("");
         match status {
             200..=299 => Ok(body),
@@ -467,12 +489,12 @@ impl Provider for ClickUp {
             self.fetch(&path)
         };
         let teams = get("/team".into())?;
-        for team in teams["teams"].as_array().into_iter().flatten() {
+        for team in array(&teams, "teams")? {
             let Some(team) = text_of(&team["id"]) else {
                 continue;
             };
             let spaces = get(format!("/team/{}/space?archived=false", url_encode(&team)))?;
-            for space in spaces["spaces"].as_array().into_iter().flatten() {
+            for space in array(&spaces, "spaces")? {
                 let Some(sid) = text_of(&space["id"]) else {
                     continue;
                 };
@@ -484,13 +506,14 @@ impl Provider for ClickUp {
                 let sid = url_encode(&sid);
                 let folders = get(format!("/space/{sid}/folder?archived=false"))?;
                 let loose = get(format!("/space/{sid}/list?archived=false"))?;
-                let lists = folders["folders"]
-                    .as_array()
+                let lists = array(&folders, "folders")?
+                    .iter()
+                    .filter(|f| f["archived"].as_bool() != Some(true))
+                    .map(|f| array(f, "lists"))
+                    .collect::<Result<Vec<_>, _>>()?
                     .into_iter()
                     .flatten()
-                    .filter(|f| f["archived"].as_bool() != Some(true))
-                    .flat_map(|f| f["lists"].as_array().into_iter().flatten())
-                    .chain(loose["lists"].as_array().into_iter().flatten());
+                    .chain(array(&loose, "lists")?.iter());
                 for l in lists {
                     let Some(id) = text_of(&l["id"]) else {
                         continue;
@@ -562,7 +585,7 @@ impl Provider for ClickUp {
                 path.push_str(&format!("&date_updated_gt={u}"));
             }
             let reply = self.fetch(&path)?;
-            let tasks = reply["tasks"].as_array().cloned().unwrap_or_default();
+            let tasks = array(&reply, "tasks")?.to_vec();
             for v in &tasks {
                 let Some(id) = text_of(&v["id"]) else {
                     continue;
@@ -1208,6 +1231,34 @@ mod tests {
             c.pull(&list("L1"), None, now()),
             Err(SyncError::Other(_))
         ));
+    }
+
+    #[test]
+    fn an_unreadable_answer_is_not_an_empty_account() {
+        // a 200 that is not ClickUp's JSON, or JSON without the list, used
+        // to look like "no teams" / "no tasks" and the next take-in dropped
+        // every local ClickUp list or every task on the list
+        let (mut c, _) = stand_in(vec![
+            |_| ("200 OK", "<html>sign in</html>".into()),
+            |_| ("200 OK", "{}".into()),
+            |_| ("200 OK", "{}".into()),
+        ]);
+        assert!(c.list_calendars().is_err(), "HTML is not an empty account");
+        assert!(
+            c.list_calendars().is_err(),
+            "JSON with no teams is not an empty account"
+        );
+        assert!(
+            c.pull_tasks(&list("L1"), None, now()).is_err(),
+            "JSON with no tasks is not an empty list"
+        );
+        // a real empty account, or a list with no tasks, is still empty
+        let (mut c, _) = stand_in(vec![|_| ("200 OK", r#"{"teams":[]}"#.into()), |_| {
+            ("200 OK", r#"{"last_page":true,"tasks":[]}"#.into())
+        }]);
+        assert!(c.list_calendars().unwrap().is_empty());
+        let d = c.pull_tasks(&list("L1"), None, now()).unwrap();
+        assert!(d.full && d.tasks.is_empty());
     }
 
     #[test]
