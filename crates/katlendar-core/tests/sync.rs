@@ -513,3 +513,85 @@ fn a_saved_task_keeps_the_servers_copy_while_it_is_edited_again() {
     // server, not with the copy read before it
     assert_eq!(task.raw.as_deref(), Some(r#"{"date_updated":"2"}"#));
 }
+
+#[test]
+fn a_refused_reply_leaves_lists_and_tasks_alone() {
+    // a provider that cannot read the service's answer (a captive portal's
+    // HTML, a cut-off body, `{}`) reports an error; taking that error in
+    // must not drop a list or a task, unsent ones included
+    let mut d = data();
+    let account = d.new_id();
+    d.accounts.push(Account {
+        id: account,
+        server: sync::clickup::API.into(),
+        username: "ClickUp".into(),
+        clickup: true,
+        ..Default::default()
+    });
+    let mut engine = SyncEngine::default();
+    engine.take(
+        &mut d,
+        Report::Listed {
+            account,
+            first: true,
+            home: Some(sync::clickup::API.into()),
+            res: Ok(vec![sync::RemoteCalendar {
+                id: "L1".into(),
+                name: "Errands".into(),
+                tasks: true,
+                events: false,
+                ..Default::default()
+            }]),
+        },
+        now(),
+        0.0,
+    );
+    let list = d
+        .lists
+        .iter()
+        .find(|l| l.account == Some(account))
+        .unwrap()
+        .id;
+    let task = d.new_id();
+    d.tasks.push(Task {
+        id: task,
+        title: "Not sent yet".into(),
+        list,
+        ..Default::default()
+    });
+    let before = (d.lists.len(), d.tasks.len());
+    fn unread<T>() -> Result<T, sync::SyncError> {
+        Err(sync::SyncError::Other(
+            "ClickUp's answer could not be read.".into(),
+        ))
+    }
+    engine.take(
+        &mut d,
+        Report::Listed {
+            account,
+            first: false,
+            home: None,
+            res: unread(),
+        },
+        now(),
+        0.0,
+    );
+    engine.take(
+        &mut d,
+        Report::PulledTasks {
+            list,
+            res: unread(),
+        },
+        now(),
+        0.0,
+    );
+    assert_eq!((d.lists.len(), d.tasks.len()), before);
+    assert!(d.tasks.iter().any(|t| t.id == task && t.list == list));
+    assert!(d
+        .lists
+        .iter()
+        .find(|l| l.id == list)
+        .unwrap()
+        .error
+        .is_some());
+}
