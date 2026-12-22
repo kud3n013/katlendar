@@ -458,9 +458,10 @@ impl App {
             || self.list_edit.is_some()
             || self.new_list_draft.is_some();
         let carried = self.drag_task.is_some();
+        let shown = self.shot.is_some() && crate::testaid::get().flyer.is_some();
         let Some(f) = &mut self.flyer else { return };
         f.rect = rect;
-        if inside || held {
+        if inside || held || shown {
             f.away = None;
         } else if carried {
             self.flyer = None;

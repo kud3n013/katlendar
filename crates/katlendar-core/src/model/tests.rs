@@ -2244,3 +2244,27 @@ fn an_event_takes_the_colour_of_the_label_it_carries_on_its_server() {
         .unwrap()
         .contains("labels"));
 }
+
+#[test]
+fn the_panel_names_a_tasks_next_block_else_its_last() {
+    let mut d = empty();
+    assert!(
+        d.shown_block(5, hm(8, 0)).is_none(),
+        "no block, nothing named"
+    );
+    for (id, h) in [(1, 9), (2, 14), (3, 11)] {
+        d.events.push(Event {
+            id,
+            task_id: Some(5),
+            start: hm(h, 0),
+            end: hm(h + 1, 0),
+            calendar: 1,
+            ..Default::default()
+        });
+    }
+    let shown = |d: &Data, now| d.shown_block(5, now).map(|(e, n)| (e.id, n));
+    assert_eq!(shown(&d, hm(8, 0)), Some((1, 3)), "the first still ahead");
+    assert_eq!(shown(&d, hm(9, 30)), Some((1, 3)), "one under way counts");
+    assert_eq!(shown(&d, hm(10, 0)), Some((3, 3)), "by time, not by id");
+    assert_eq!(shown(&d, hm(20, 0)), Some((2, 3)), "all past: the last");
+}
