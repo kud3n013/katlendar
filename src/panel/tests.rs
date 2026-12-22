@@ -1,5 +1,8 @@
 use super::*;
-use egui_kittest::{kittest::Queryable, Harness};
+use egui_kittest::{
+    kittest::{NodeT, Queryable},
+    Harness,
+};
 
 /// The task panel drawn headless with the sample data, open or folded to
 /// its rail, in a window of `size`.
@@ -181,9 +184,21 @@ fn place(h: &Harness<'static, App>, title: &str) -> usize {
     d.tasks.iter().position(|t| t.title == title).unwrap()
 }
 
-/// The first label of the panel with these words.
+/// Where these words are written in the panel, top to bottom. A task's tick
+/// box goes by the task's name too, so it is left out.
+fn labels(h: &Harness<'static, App>, words: &str) -> Vec<egui::Rect> {
+    let mut all: Vec<_> = h
+        .query_all_by_label(words)
+        .filter(|n| n.accesskit_node().role() != egui::accesskit::Role::CheckBox)
+        .map(|n| n.rect())
+        .collect();
+    all.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    all
+}
+
+/// The first of them.
 fn label(h: &Harness<'static, App>, words: &str) -> egui::Rect {
-    h.query_all_by_label(words).next().unwrap().rect()
+    labels(h, words)[0]
 }
 
 #[test]
@@ -258,12 +273,7 @@ fn subtasks_tick_and_drag_into_another_order() {
 fn a_carried_task_opens_a_slot_where_it_would_land() {
     let mut h = panel(vec2(500.0, 1800.0), true);
     // the rows of the Work list, the last section each task is in
-    let last = |h: &Harness<'static, App>, t: &str| {
-        h.query_all_by_label(t)
-            .map(|n| n.rect())
-            .max_by(|a, b| a.top().total_cmp(&b.top()))
-            .unwrap()
-    };
+    let last = |h: &Harness<'static, App>, t: &str| *labels(h, t).last().unwrap();
     let slides = last(&h, "Prepare slides");
     let first = last(&h, "Send the invoice");
     assert!(first.top() < slides.top());
@@ -312,11 +322,7 @@ fn a_task_let_go_in_another_list_lands_where_it_was_let_go() {
         .unwrap()
         .list;
     // Inbox's task, to between the two tasks of the train's list
-    let renew = h
-        .query_all_by_label("Renew library card")
-        .map(|n| n.rect())
-        .max_by(|a, b| a.top().total_cmp(&b.top()))
-        .unwrap();
+    let renew = *labels(&h, "Renew library card").last().unwrap();
     let tidy = label(&h, "Tidy up the notes").center();
     drag(&mut h, tidy, pos2(tidy.x, renew.top() + 2.0));
     let t = h
@@ -423,4 +429,51 @@ fn a_double_click_renames_a_task_or_a_subtask_in_place() {
         notes.contains("\n- [ ] Use the **new** template\n"),
         "{notes}"
     );
+}
+
+/// The list options are menu rows: one switches what shows, one picks the
+/// order, and each acts wherever on the row it is clicked.
+#[test]
+fn list_options_switch_and_pick_by_their_rows() {
+    let mut h = panel(vec2(500.0, 1400.0), true);
+    let open = |h: &mut Harness<'static, App>| {
+        let at = h.get_by_label("Tasks").rect().center();
+        right_click(h, at);
+        click(h, "List options");
+        h.run_steps(3);
+    };
+    open(&mut h);
+    let shown = h.state().data.prefs.show_due_soon;
+    click(&mut h, "Due soon");
+    h.run_steps(3);
+    assert_eq!(h.state().data.prefs.show_due_soon, !shown);
+    if item(&h, "Importance").is_none() {
+        open(&mut h);
+    }
+    click(&mut h, "Importance");
+    h.run_steps(3);
+    assert_eq!(h.state().sort_by, 2);
+}
+
+#[test]
+fn a_list_without_tasks_says_so() {
+    let mut h = panel(vec2(500.0, 1600.0), true);
+    let before = h.query_all_by_label("No open tasks").count();
+    h.state_mut().new_list("Quiet");
+    h.run_steps(3);
+    assert_eq!(h.query_all_by_label("No open tasks").count(), before + 1);
+}
+
+#[test]
+fn cancel_drops_a_new_list() {
+    let mut h = panel(vec2(500.0, 1400.0), true);
+    let lists = h.state().data.lists.len();
+    h.state_mut()
+        .start_new_list(pos2(40.0, 200.0), Align2::LEFT_TOP);
+    h.state_mut().new_list_draft.as_mut().unwrap().look.0 = "Garden".into();
+    h.run_steps(3);
+    h.get_by_label("Cancel").click();
+    h.run_steps(3);
+    assert!(h.state().new_list_draft.is_none());
+    assert_eq!(h.state().data.lists.len(), lists);
 }

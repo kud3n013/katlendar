@@ -359,7 +359,7 @@ impl CalDav {
     }
 
     fn bad_answer() -> SyncError {
-        SyncError::Other(tr("The server's answer could not be read.").into())
+        SyncError::Other(tr("The server’s answer could not be read.").into())
     }
 
     /// A calendar's change tag and sync token.

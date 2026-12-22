@@ -78,7 +78,7 @@ impl App {
             |app, ui| {
                 // add a calendar of one's own
                 let mut subscribe = false;
-                let added = add_row(ui, &mut app.new_cal_name, tr("New calendar name"), tr("+ Add calendar"), |ui| {
+                let added = add_row(ui, &mut app.new_cal_name, tr("New calendar name"), tr("Add calendar"), |ui| {
                     subscribe = ui.add(controls::button(ui, Btn::Secondary, tr("Subscribe by link…"))).clicked();
                 });
                 if let Some(name) = added {
@@ -118,16 +118,11 @@ impl App {
             } else {
                 events
             };
-            // the buttons first; the name takes what is left. They show on
-            // hover, keeping their room so nothing moves
-            let hover = self.confirm_remove == Some(cid)
-                || ui.rect_contains_pointer(egui::Rect::from_min_size(
-                    ui.cursor().min,
-                    vec2(ui.available_width(), ROW_H),
-                ));
+            let asked = self.confirm_remove == Some(cid);
+            // the buttons first; the name takes what is left
             ui.allocate_ui_with_layout(vec2(ui.available_width(), ROW_H), Layout::right_to_left(Align::Center), |ui| {
                 {
-                    if self.confirm_remove == Some(cid) {
+                    if asked {
                         if ui.add(controls::compact(ui, Btn::Secondary, tr("Cancel"))).clicked() {
                             ask = Some(None);
                         }
@@ -138,10 +133,9 @@ impl App {
                     } else {
                         // an account's calendar goes when the account is signed out
                         let last_own = (!subscribed && own_count <= 1) || synced;
-                        let b = controls::compact(ui, Btn::Danger, if subscribed { tr("Unsubscribe") } else { tr("Remove") });
-                        let resp = ui.add_visible(hover, |ui: &mut egui::Ui| ui.add_enabled(!last_own, b));
+                        let resp = row_remove(ui, !last_own, if subscribed { tr("Unsubscribe") } else { tr("Remove") });
                         if synced {
-                            resp.on_disabled_hover_text(tr("Untick it under Integrations to stop syncing it, or sign out of its account there"));
+                            resp.on_disabled_hover_text(tr("Untick it under Settings › Calendars to stop syncing it, or sign out of its account there"));
                         } else if last_own {
                             resp.on_disabled_hover_text(tr("At least one calendar of your own is needed"));
                         } else if resp.clicked() {
@@ -149,8 +143,9 @@ impl App {
                         }
                     }
                 }
-                // the count only where there is room for it and a name
-                if ui.available_width() > 300.0 {
+                // the count only where there is room for it and a name; the
+                // question says it itself
+                if !asked && ui.available_width() > 300.0 {
                     ui.label(RichText::new(what).size(theme::size::LABEL).color(muted));
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -160,27 +155,9 @@ impl App {
                     let resp = resp.on_hover_text(tr("Colour"));
                     // the palette closes it; one's own colour unfolds a picker in it
                     egui::Popup::from_toggle_button_response(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                        ui.set_min_width(200.0);
-                        ui.set_max_width(236.0);
-                        let own_key = ui.scope_id().with(("own-colour", cid));
-                        ui.horizontal_wrapped(|ui| {
-                            for (col, name) in EVENT_COLORS.iter() {
-                                let (cr, cresp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
-                                ui.painter().circle_filled(cr.center(), 8.0, rgb(*col));
-                                if c.color == *col {
-                                    ui.painter().circle_stroke(cr.center(), 10.0, Stroke::new(1.5, text));
-                                }
-                                if cresp.on_hover_text(*name).clicked() {
-                                    c.color = *col;
-                                    crate::dialogs::close_own(ui.ctx(), own_key);
-                                    ui.close();
-                                }
-                            }
-                            let own = Some(c.color).filter(|x| crate::dialogs::off_palette(*x));
-                            crate::dialogs::own_dot(ui, own_key, own, 22.0, 8.0, 10.0);
-                        });
-                        if let Some(x) = crate::dialogs::own_picker(ui, own_key, c.color) {
-                            c.color = x;
+                        ui.set_max_width(7.0 * 24.0);
+                        if crate::dialogs::swatches_of(ui, &mut c.color) {
+                            ui.close();
                         }
                     });
                     let w = (ui.available_width() - 8.0).clamp(60.0, 280.0);
@@ -236,6 +213,7 @@ impl App {
             );
             return;
         }
+        let ctx = ui.ctx().clone();
         let (muted, side, text) = (self.pal.muted, self.pal.side, self.pal.text);
         self.collection_top(
             ui,
@@ -268,7 +246,7 @@ impl App {
                     ui,
                     &mut app.new_list_name,
                     tr("New list name"),
-                    tr("+ Add list"),
+                    tr("Add list"),
                     |_| {},
                 ) {
                     let _ = app.act(Command::AddList { name });
@@ -299,17 +277,12 @@ impl App {
                 open
             };
             // the button first; the name takes what is left
-            let hover = ui.rect_contains_pointer(egui::Rect::from_min_size(
-                ui.cursor().min,
-                vec2(ui.available_width(), ROW_H),
-            ));
             ui.allocate_ui_with_layout(vec2(ui.available_width(), ROW_H), Layout::right_to_left(Align::Center), |ui| {
                 if lid == 0 {
-                    ui.label(RichText::new(tr("always there")).size(theme::size::LABEL).color(muted));
+                    row_end(ui, |ui| ui.label(RichText::new(tr("always there")).size(theme::size::LABEL).color(muted)));
                 } else {
-                    let b = controls::compact(ui, Btn::Danger, tr("Remove"));
-                    let resp = ui.add_visible(hover, |ui: &mut egui::Ui| ui.add_enabled(!synced, b)).on_hover_text(self.data.removed_tasks_go(lid));
-                    if resp.on_disabled_hover_text(tr("Untick it under Integrations to stop syncing it, or sign out of its account there")).clicked() {
+                    let resp = row_remove(ui, !synced, tr("Remove")).on_hover_text(self.data.removed_tasks_go(lid));
+                    if resp.on_disabled_hover_text(tr("Untick it under Settings › Calendars to stop syncing it, or sign out of its account there")).clicked() {
                         remove = Some(lid);
                     }
                 }
@@ -343,7 +316,8 @@ impl App {
             });
         }
         if let Some(id) = remove {
-            let _ = self.act(Command::RemoveList { id });
+            let r = self.act(Command::RemoveList { id });
+            self.tell(&ctx, &r);
         }
     }
 }

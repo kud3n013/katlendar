@@ -49,7 +49,7 @@ pub fn sync_window(now: NaiveDateTime) -> (NaiveDateTime, NaiveDateTime) {
 pub fn normalize_url(input: &str) -> Result<String, String> {
     let u = input.trim();
     if u.is_empty() {
-        return Err(tr("Paste the calendar's link first").into());
+        return Err(tr("Paste the calendar’s link first").into());
     }
     let u = if let Some(rest) = u.strip_prefix("webcal://") {
         format!("https://{rest}")
@@ -591,7 +591,7 @@ pub fn parse_keeping_outliers(text: &str, now: NaiveDateTime) -> Result<Feed, St
 fn parse_in(text: &str, now: NaiveDateTime, keep_outliers: bool) -> Result<Feed, String> {
     if !text.to_uppercase().contains("BEGIN:VCALENDAR") {
         let hint = if text.trim_start().starts_with('<') || text.trim_start().starts_with('{') {
-            " It looks like a web page: use the calendar's sharing link (it usually ends in .ics)."
+            " It looks like a web page: use the calendar’s sharing link (it usually ends in .ics)."
         } else {
             ""
         };

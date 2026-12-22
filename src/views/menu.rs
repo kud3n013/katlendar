@@ -1,5 +1,4 @@
-//! Right-click menus: the menu of a block, and the menu look the app's
-//! other menus share.
+//! Right-click menus: the menu of a block, and the look every menu shares.
 
 use super::*;
 
@@ -12,7 +11,6 @@ impl App {
             ui.close();
             return;
         };
-        let muted = self.pal.muted;
         let mut m = Menu::start(ui);
         if self.data.locked(&ev).is_some() {
             // a subscribed event can only be copied
@@ -38,7 +36,7 @@ impl App {
             if m.item_keys(
                 ui,
                 icons::PEN,
-                tr("Side notes"),
+                tr("Side notes…"),
                 &self.menu_keys(Cmd::Edit),
                 false,
             )
@@ -52,85 +50,33 @@ impl App {
             m.end(ui);
             return;
         }
-        // colour dots: "no colour" first, then the palette and one's own,
-        // in two rows, each only as wide as its dots, so the menu is as
-        // wide as its longest line and no wider; one's own unfolds a
-        // picker under them
-        let mut pick: Option<Option<[u8; 3]>> = None;
-        let own_key = ui.scope_id().with(("own-colour", id));
-        let own = ev.color.filter(|c| crate::dialogs::off_palette(*c));
-        for row in 0..2 {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = vec2(theme::space::ITEM, theme::space::ITEM);
+        // the same colour dots as in the editor; one's own unfolds a picker
+        // under them
+        let (base, tip) = self.data.event_base_color(&ev);
+        let mut color = ev.color;
+        let clicked = ui
+            .horizontal(|ui| {
                 ui.add_space(theme::space::ITEM);
-                if row == 0 {
-                    let (r, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
-                    let c = if resp.hovered() { self.pal.text } else { muted };
-                    ui.painter().circle_stroke(
-                        r.center(),
-                        8.5,
-                        Stroke::new(theme::stroke::FOCUS, c),
-                    );
-                    ui.painter().line_segment(
-                        [r.center() + vec2(-6.0, -6.0), r.center() + vec2(6.0, 6.0)],
-                        Stroke::new(theme::stroke::FOCUS, c),
-                    );
-                    if resp
-                        .on_hover_text(self.data.event_base_color(&ev).1)
-                        .clicked()
-                    {
-                        pick = Some(None);
-                    }
-                }
-                let (from, to) = if row == 0 {
-                    (0, 6)
-                } else {
-                    (6, EVENT_COLORS.len())
-                };
-                for (i, (col, name)) in EVENT_COLORS.iter().enumerate().take(to).skip(from) {
-                    let (r, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
-                    let grow = ctx.animate_bool_with_time(
-                        ids::colour_dot(i),
-                        resp.hovered(),
-                        motion::HOVER.secs(),
-                    );
-                    ui.painter()
-                        .circle_filled(r.center(), 9.0 + 2.0 * grow, rgb(*col));
-                    if ev.color == Some(*col) {
-                        ui.painter().circle_stroke(
-                            r.center(),
-                            12.0,
-                            Stroke::new(1.5, self.pal.text),
-                        );
-                    }
-                    if resp.on_hover_text(*name).clicked() {
-                        pick = Some(Some(*col));
-                    }
-                }
-                if row == 1 {
-                    crate::dialogs::own_dot(ui, own_key, own, 24.0, 9.0, 12.0);
-                }
-            });
-        }
-        if let Some(c) = pick {
+                // seven to a row, so the menu is no wider than its lines
+                let w = 7.0 * 24.0;
+                ui.allocate_ui(vec2(w, 0.0), |ui| {
+                    ui.set_max_width(w);
+                    crate::dialogs::swatches(ui, base, &tip, &mut color)
+                })
+                .inner
+            })
+            .inner;
+        if clicked {
             self.snapshot();
             if let Some(e) = self.data.event_mut(id) {
-                e.color = c;
+                e.color = color;
             }
             self.commit();
             ui.close();
         }
-        let start = ev.color.unwrap_or_else(|| self.data.event_color(&ev));
-        let picked = ui
-            .horizontal(|ui| {
-                ui.add_space(theme::space::ITEM);
-                ui.vertical(|ui| crate::dialogs::own_picker(ui, own_key, start))
-                    .inner
-            })
-            .inner;
         // a drag in the picker is one undo step, saved once let go
-        let busy = own_key.with("busy");
-        if let Some(c) = picked {
+        let busy = ui.scope_id().with(("own-colour-busy", id));
+        if let Some(c) = color.filter(|c| !clicked && Some(*c) != ev.color) {
             if !ui.data(|d| d.get_temp::<bool>(busy)).unwrap_or(false) {
                 self.snapshot();
                 ui.data_mut(|d| d.insert_temp(busy, true));
@@ -149,7 +95,7 @@ impl App {
         if m.item_keys(
             ui,
             icons::PEN,
-            tr("Edit"),
+            tr("Edit…"),
             &self.menu_keys(Cmd::Edit),
             false,
         )
@@ -216,7 +162,7 @@ impl App {
                 s.line(ui);
                 if s.item_keys(
                     ui,
-                    icons::X,
+                    icons::CALENDAR_X,
                     tr("Unschedule session"),
                     &self.menu_keys(Cmd::Delete),
                     true,
@@ -245,7 +191,7 @@ impl App {
                     theme::size::SMALL,
                 );
                 ui.add_space(theme::space::SNUG);
-                if ui.checkbox(&mut flexible, "").changed() {
+                if crate::controls::checkbox(ui, &mut flexible, "").changed() {
                     self.snapshot();
                     if let Some(t) = self.data.task_mut(tid) {
                         t.flexible = flexible;
@@ -256,7 +202,7 @@ impl App {
             m.line(ui);
             if m.item_keys(
                 ui,
-                icons::X,
+                icons::CALENDAR_X,
                 tr("Unschedule session"),
                 &self.menu_keys(Cmd::Delete),
                 true,
@@ -266,9 +212,7 @@ impl App {
                 self.delete_event(&ctx, id);
                 ui.close();
             }
-            if m.item(ui, icons::TRASH, tr("Unschedule and delete task"), true)
-                .clicked()
-            {
+            if m.item(ui, icons::TRASH, tr("Delete task"), true).clicked() {
                 self.delete_task(&ctx, tid);
                 ui.close();
             }
@@ -374,7 +318,7 @@ pub fn menu_on(
     popup.show(add);
 }
 
-/// Every right-click menu is drawn the same way: this sets it up, adds its
+/// Every menu is drawn the same way: this sets it up, adds its
 /// rows and draws the lines between its parts.
 pub struct Menu {
     /// heights of the lines between parts, drawn once the width is known:
@@ -445,17 +389,84 @@ impl Menu {
         keys: &str,
         red: bool,
     ) -> egui::Response {
-        let w = words(icon, label, red, ui.visuals().dark_mode);
-        let mut b = egui::Button::new(w);
+        let mut b = egui::Button::new(words(icon, label, red, ui.visuals().dark_mode));
         if !keys.is_empty() {
-            use egui::AtomExt as _;
-            let muted = ui.visuals().weak_text_color();
-            b = b.right_text((
-                egui::Atom::grow().atom_size(vec2(theme::space::GROUP, 0.0)),
-                RichText::new(keys).size(theme::size::LABEL).color(muted),
-            ));
+            b = b.right_text(at_end(keys_text(keys, ui.visuals().weak_text_color())));
         }
         ui.add_enabled(enabled, b.min_size(vec2(self.width, 0.0)))
+    }
+
+    /// A choice, filled with the accent across the whole row while it is
+    /// `on`, with all that is on it in the colour that reads there. At rest
+    /// its icon has the colour given with it, if any.
+    pub fn pick(
+        &self,
+        ui: &mut egui::Ui,
+        on: bool,
+        (icon, color): (&str, Option<egui::Color32>),
+        label: &str,
+        keys: &str,
+    ) -> egui::Response {
+        let picked = theme::on(crate::controls::accent(ui.ctx()));
+        let (color, ink, keys_ink) = if on {
+            (picked, picked, picked)
+        } else {
+            let text = ui.visuals().text_color();
+            (color.unwrap_or(text), text, ui.visuals().weak_text_color())
+        };
+        let mut b = egui::Button::selectable(on, two_tone(ui, icon, color, label, ink));
+        if !keys.is_empty() {
+            b = b.right_text(at_end(keys_text(keys, keys_ink)));
+        }
+        ui.add(b.min_size(vec2(self.width, 0.0)))
+    }
+
+    /// A row that switches `on`, with a tick box at its far end. Its icon
+    /// has the colour given with it, if any. Changed when clicked.
+    pub fn toggle(
+        &self,
+        ui: &mut egui::Ui,
+        on: &mut bool,
+        (icon, color): (&str, Option<egui::Color32>),
+        label: &str,
+    ) -> egui::Response {
+        const BOX: f32 = 16.0;
+        let text = ui.visuals().text_color();
+        let words = two_tone(ui, icon, color.unwrap_or(text), label, text);
+        let id = egui::IdSalt::new("menu-tick");
+        let row = egui::Button::new(words)
+            .right_text(at_end(egui::Atom::custom(id, egui::Vec2::splat(BOX))))
+            .min_size(vec2(self.width, 0.0))
+            .atom_ui(ui);
+        let tick = row.rect(id);
+        let mut resp = row.response;
+        if resp.clicked() {
+            *on = !*on;
+            resp.mark_changed();
+        }
+        resp.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::Role::CheckBox,
+                ui.is_enabled(),
+                *on,
+                format!("{icon}   {label}"),
+            )
+        });
+        if let Some(r) = tick {
+            let v = ui.visuals();
+            crate::controls::paint_tick_box(
+                ui.painter(),
+                Rect::from_center_size(r.center(), egui::Vec2::splat(BOX)),
+                *on,
+                crate::controls::TickLook {
+                    fill: crate::controls::accent(ui.ctx()),
+                    edge: crate::controls::edge(v.dark_mode).color,
+                    side: v.window_fill,
+                    hot: 0.0,
+                },
+            );
+        }
+        resp
     }
 
     /// A row that opens a smaller menu beside it.
@@ -468,7 +479,7 @@ impl Menu {
         ui.horizontal(|ui| {
             ui.add_space(theme::space::INSET);
             let c = ui.visuals().weak_text_color();
-            ui.label(RichText::new(text).size(theme::size::BODY).color(c));
+            ui.label(RichText::new(text).size(theme::size::LABEL).color(c));
         });
     }
 
@@ -488,6 +499,42 @@ impl Menu {
             ui.painter().hline(x, y, stroke);
         }
     }
+}
+
+/// What stands at the far end of a row, at least a gap from its words.
+fn at_end<'a>(what: impl Into<egui::Atom<'a>>) -> (egui::Atom<'a>, egui::Atom<'a>) {
+    use egui::AtomExt as _;
+    (
+        egui::Atom::grow().atom_size(vec2(theme::space::GROUP, 0.0)),
+        what.into(),
+    )
+}
+
+fn keys_text(keys: &str, color: egui::Color32) -> RichText {
+    RichText::new(keys).size(theme::size::LABEL).color(color)
+}
+
+/// A row's icon and words in two colours, set as [`words`] sets them.
+fn two_tone(
+    ui: &egui::Ui,
+    icon: &str,
+    color: egui::Color32,
+    label: &str,
+    ink: egui::Color32,
+) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    for (part, c) in [(icon.to_string(), color), (format!("   {label}"), ink)] {
+        RichText::new(part)
+            .size(theme::size::UI)
+            .color(c)
+            .append_to(
+                &mut job,
+                ui.style(),
+                egui::TextStyle::Button.into(),
+                Align::Center,
+            );
+    }
+    job
 }
 
 fn words(icon: &str, label: &str, red: bool, dark: bool) -> RichText {

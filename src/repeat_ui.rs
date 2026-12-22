@@ -2,6 +2,7 @@
 //! usual patterns and, once Custom is picked, rows under it for every so
 //! many days, weeks, months or years, which days, and how it ends.
 
+use crate::controls::{compact, Btn};
 use crate::dialogs::{date_popup, PickLook};
 use crate::model::*;
 use crate::strings::{tr, trf};
@@ -251,8 +252,9 @@ fn ends_field(
             });
         match pick.mode {
             ON => {
+                let shown = fmt_date(pick.until, crate::App::now().date());
                 let b = ui
-                    .button(pick.until.format("%b %-d, %Y").to_string())
+                    .add(compact(ui, Btn::Secondary, shown))
                     .on_hover_text(tr("Pick the last day"));
                 if let Some(d) =
                     date_popup(ui, &b, &format!("{salt}_until"), Some(pick.until), look)

@@ -31,7 +31,7 @@ impl App {
             ui.close();
         }
         m.line(ui);
-        if m.item(ui, icons::PEN, tr("Edit"), false).clicked() {
+        if m.item(ui, icons::PEN, tr("Edit…"), false).clicked() {
             self.list_edit = Some(crate::ListEdit {
                 id: lid,
                 at,
@@ -48,9 +48,10 @@ impl App {
                 .any(|l| l.id == lid && l.account.is_some());
             m.line(ui);
             let b = m.item_if(ui, !synced, icons::TRASH, tr("Remove"), true);
-            let b = b.on_hover_text(self.data.removed_tasks_go(lid)).on_disabled_hover_text(tr("This list comes from an account. It goes when it is switched off under Settings, Calendars."));
+            let b = b.on_hover_text(self.data.removed_tasks_go(lid)).on_disabled_hover_text(tr("This list comes from an account. It goes when it is switched off under Settings › Calendars."));
             if b.clicked() {
-                let _ = self.act(Command::RemoveList { id: lid });
+                let r = self.act(Command::RemoveList { id: lid });
+                self.tell(&ui.ctx().clone(), &r);
                 ui.close();
             }
         }
@@ -135,12 +136,11 @@ impl App {
     }
 
     /// The little window where a new list gets its name, colour and icon.
-    /// Enter or Add makes it; Escape or a click elsewhere drops it.
+    /// Enter or Add makes it; Escape, Cancel or a click elsewhere drops it.
     pub(super) fn ui_new_list(&mut self, ctx: &egui::Context) {
         let Some(mut d) = self.new_list_draft.take() else {
             return;
         };
-        let muted = self.pal.muted;
         let out = egui::Area::new(ids::new_list())
             .order(egui::Order::Foreground)
             .pivot(d.pivot)
@@ -151,30 +151,27 @@ impl App {
                         ui.set_width(236.0);
                         self.look_fields(ui, &mut d.look, "", Some(tr("List name")), d.fresh);
                         ui.add_space(theme::space::ITEM);
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(tr("Enter to add"))
-                                    .size(theme::size::SMALL)
-                                    .color(muted),
-                            );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let named = !d.look.0.trim().is_empty();
-                                ui.add_enabled(
-                                    named,
-                                    crate::controls::button(
-                                        ui,
-                                        crate::controls::Btn::Primary,
-                                        tr("Add list"),
-                                    ),
-                                )
-                                .clicked()
-                            })
-                            .inner
-                        })
-                        .inner
+                        let named = !d.look.0.trim().is_empty();
+                        crate::controls::button_row(
+                            ui,
+                            |_| {},
+                            |ui| {
+                                use crate::controls::{button, Btn};
+                                let add = ui
+                                    .add_enabled(named, button(ui, Btn::Primary, tr("Add list")))
+                                    .on_hover_text(tr("Enter"))
+                                    .clicked();
+                                let cancel = ui
+                                    .add(button(ui, Btn::Secondary, tr("Cancel")))
+                                    .on_hover_text(tr("Esc"))
+                                    .clicked();
+                                (add, cancel)
+                            },
+                        )
                     })
                     .inner
             });
+        let (add, cancel) = out.inner;
         let named = !d.look.0.trim().is_empty();
         let (enter, escape) = ctx.input(|i| {
             (
@@ -182,7 +179,7 @@ impl App {
                 i.key_pressed(egui::Key::Escape),
             )
         });
-        if named && (out.inner || enter) {
+        if named && (add || enter) {
             self.snapshot();
             let id = self.new_list(d.look.0.trim());
             let look = (d.look.0.trim().to_string(), d.look.1, d.look.2);
@@ -190,7 +187,7 @@ impl App {
             self.commit();
             return;
         }
-        if !escape && (d.fresh || !out.response.clicked_elsewhere()) {
+        if !escape && !cancel && (d.fresh || !out.response.clicked_elsewhere()) {
             d.fresh = false;
             self.new_list_draft = Some(d);
         }
@@ -219,28 +216,7 @@ impl App {
             }
             ui.add_space(theme::space::SNUG);
         }
-        // the palette, then one's own colour, which unfolds a picker
-        let own_key = ui.scope_id().with("own-colour");
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
-            for (col, cname) in EVENT_COLORS.iter() {
-                let (cr, cresp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
-                ui.painter().circle_filled(cr.center(), 7.5, rgb(*col));
-                if look.1 == *col {
-                    ui.painter()
-                        .circle_stroke(cr.center(), 10.0, Stroke::new(1.5, text));
-                }
-                if cresp.on_hover_text(*cname).clicked() {
-                    look.1 = *col;
-                    crate::dialogs::close_own(ui.ctx(), own_key);
-                }
-            }
-            let own = Some(look.1).filter(|c| crate::dialogs::off_palette(*c));
-            crate::dialogs::own_dot(ui, own_key, own, 22.0, 7.5, 10.0);
-        });
-        if let Some(c) = crate::dialogs::own_picker(ui, own_key, look.1) {
-            look.1 = c;
-        }
+        crate::dialogs::swatches_of(ui, &mut look.1);
         ui.add_space(theme::space::SNUG);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(2.0, 2.0);

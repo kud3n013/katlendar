@@ -72,17 +72,8 @@ impl App {
         page_top(
             ui,
             tr("MCP"),
-            tr("Connect an AI agent to your local Katlendar data"),
+            tr("Katlendar includes a local MCP server. It lets a supported agent read your calendars and tasks and, when you ask it, make changes through Katlendar. Nothing is sent to a remote MCP service."),
         );
-        ui.add(
-            egui::Label::new(
-                RichText::new(tr("Katlendar includes a local MCP server. It lets a supported agent read your calendars and tasks and, when you ask it, make changes through Katlendar. Nothing is sent to a remote MCP service."))
-                    .size(theme::size::UI)
-                    .color(self.pal.muted),
-            )
-            .wrap(),
-        );
-        ui.add_space(theme::space::GROUP);
 
         let id = ui.scope_id().with("mcp-agent");
         let mut agent = ui
@@ -113,9 +104,13 @@ impl App {
                 &[&tr(agent.name())],
             )
         } else {
-            trf("Add this to {}'s configuration file:", &[&tr(agent.name())])
+            trf("Add this to {}’s configuration file:", &[&tr(agent.name())])
         };
-        ui.label(RichText::new(ask).size(theme::size::UI));
+        ui.label(
+            RichText::new(ask)
+                .size(theme::size::LABEL)
+                .color(self.pal.muted),
+        );
         ui.add_space(theme::space::TIGHT);
         let config = crate::platform::mcp_config_snippet(agent.client());
         let snippet = config
@@ -177,8 +172,8 @@ impl App {
         heading(ui, tr("Local HTTP API"));
         ui.add(
             egui::Label::new(
-                RichText::new(tr("For scripts and desktop widgets that can't use MCP. Katlendar answers on this computer only, read-only, and every request needs a secret token that Katlendar keeps in a file."))
-                    .size(theme::size::UI)
+                RichText::new(tr("For scripts and desktop widgets that can’t use MCP. Katlendar answers on this computer only, read-only, and every request needs a secret token that Katlendar keeps in a file."))
+                    .size(theme::size::LABEL)
                     .color(self.pal.muted),
             )
             .wrap(),
@@ -242,7 +237,11 @@ impl App {
                 .monospace(),
         );
         ui.add_space(theme::space::ITEM);
-        ui.label(RichText::new(tr("Try it from a terminal:")).size(theme::size::UI));
+        ui.label(
+            RichText::new(tr("Try it from a terminal:"))
+                .size(theme::size::LABEL)
+                .color(self.pal.muted),
+        );
         ui.add_space(theme::space::TIGHT);
         let example = format!(
             "curl -H \"Authorization: Bearer $(cat \"{}\")\" http://127.0.0.1:{port}/v1/agenda",
@@ -256,15 +255,11 @@ impl App {
         egui::Frame::new()
             .fill(self.pal.side)
             .stroke(Stroke::new(theme::stroke::HAIR, self.pal.border))
-            .corner_radius(8.0)
+            .corner_radius(theme::radius::BLOCK)
             .inner_margin(Margin::same(theme::space::INSET as i8))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.add(
-                        egui::Label::new(RichText::new(text).monospace().size(theme::size::UI))
-                            .selectable(true)
-                            .wrap(),
-                    );
+                    // the button first, so the text wraps before it
                     ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
                         if ui
                             .add_enabled(enabled, controls::button(ui, Btn::Secondary, tr("Copy")))
@@ -276,6 +271,15 @@ impl App {
                                     .push(egui::output::OutputCommand::CopyText(text.to_string()))
                             });
                         }
+                        ui.with_layout(Layout::left_to_right(Align::TOP), |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(text).monospace().size(theme::size::UI),
+                                )
+                                .selectable(true)
+                                .wrap(),
+                            );
+                        });
                     });
                 });
             });

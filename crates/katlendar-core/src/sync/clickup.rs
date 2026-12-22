@@ -153,7 +153,7 @@ fn is_done(v: &Value) -> bool {
 /// A reply that is not ClickUp's JSON, or JSON that left out the list
 /// asked for. Treating that as empty would drop every local list or task.
 fn unread() -> SyncError {
-    SyncError::Other(tr("ClickUp's answer could not be read.").into())
+    SyncError::Other(tr("ClickUp’s answer could not be read.").into())
 }
 
 fn array<'a>(v: &'a Value, key: &str) -> Result<&'a [Value], SyncError> {
@@ -349,9 +349,9 @@ impl ClickUp {
             .map(str::to_string)
             .ok_or_else(|| {
                 SyncError::Other(if done {
-                    tr("This ClickUp list has no closed status, so its tasks can't be ticked off here.").into()
+                    tr("This ClickUp list has no closed status, so its tasks can’t be ticked off here.").into()
                 } else {
-                    tr("This ClickUp list has no open status, so its tasks can't be opened again here.").into()
+                    tr("This ClickUp list has no open status, so its tasks can’t be opened again here.").into()
                 })
             })
     }
@@ -532,7 +532,7 @@ impl Provider for ClickUp {
             calls += 1;
             if calls > MAX_LISTING_CALLS {
                 return Err(SyncError::Other(
-                    tr("The server's list did not end.").into(),
+                    tr("The server’s list did not end.").into(),
                 ));
             }
             self.fetch(&path)
@@ -658,7 +658,7 @@ impl Provider for ClickUp {
         }
         if !ended {
             return Err(SyncError::Other(
-                tr("The server's list did not end.").into(),
+                tr("The server’s list did not end.").into(),
             ));
         }
         let whole_at = match since {
@@ -702,7 +702,7 @@ impl Provider for ClickUp {
 const TYPE_CAP_CODE: &str = "ITEM_246";
 
 fn type_cap() -> String {
-    tr("ClickUp's plan allows no more tasks of this List's custom type.").to_string()
+    tr("ClickUp’s plan allows no more tasks of this List’s custom type.").to_string()
 }
 
 #[cfg(test)]

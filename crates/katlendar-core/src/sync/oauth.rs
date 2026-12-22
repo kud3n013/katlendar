@@ -139,7 +139,7 @@ fn safe(url: &str) -> bool {
 fn token_request(app: &OAuthApp, form: &[(&str, &str)]) -> Result<Tokens, SyncError> {
     if !safe(&app.token_url) {
         return Err(SyncError::Other(
-            tr("The sign-in service's address must start with https://.").into(),
+            tr("The sign-in service’s address must start with https://.").into(),
         ));
     }
     let mut form: Vec<(&str, &str)> = form.to_vec();
@@ -172,7 +172,7 @@ fn token_request(app: &OAuthApp, form: &[(&str, &str)]) -> Result<Tokens, SyncEr
         });
     }
     let access = v["access_token"].as_str().ok_or_else(|| {
-        SyncError::Other(tr("The sign-in service's answer could not be read.").into())
+        SyncError::Other(tr("The sign-in service’s answer could not be read.").into())
     })?;
     Ok(Tokens {
         access: access.to_string(),
@@ -193,8 +193,8 @@ pub fn refresh(app: &OAuthApp, refresh_token: &str) -> Result<Tokens, SyncError>
     )
 }
 
-const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>katlendar</title><body style=\"font-family:sans-serif;margin:3em\"><h2>You are signed in.</h2><p>You can close this page and go back to katlendar.</p>";
-const FAILED_PAGE: &str = "<!doctype html><meta charset=utf-8><title>katlendar</title><body style=\"font-family:sans-serif;margin:3em\"><h2>Sign-in did not go through.</h2><p>Go back to katlendar to see why.</p>";
+const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Katlendar</title><body style=\"font-family:sans-serif;margin:3em\"><h2>You are signed in.</h2><p>You can close this page and go back to Katlendar.</p>";
+const FAILED_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Katlendar</title><body style=\"font-family:sans-serif;margin:3em\"><h2>Sign-in did not go through.</h2><p>Go back to Katlendar to see why.</p>";
 
 fn answer(stream: &mut std::net::TcpStream, status: &str, page: &str) {
     let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len());

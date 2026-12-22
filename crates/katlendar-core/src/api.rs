@@ -317,7 +317,12 @@ pub enum Outcome {
     ListAdded {
         id: u64,
     },
-    ListRemoved,
+    /// Its `tasks` tasks went to the list called `to`.
+    ListRemoved {
+        name: String,
+        to: String,
+        tasks: usize,
+    },
     DefaultSet,
     /// `to` is None when the tags were removed.
     TagsChanged {
@@ -401,7 +406,7 @@ pub enum Answer {
 }
 
 /// How a time is written in the messages below.
-const WHEN: &str = "%a %b %-d, %H:%M";
+const WHEN: &str = "%a, %b %-d, %H:%M";
 
 impl Outcome {
     /// What the window says about it, if anything.
@@ -417,7 +422,6 @@ impl Outcome {
             | Outcome::DueSet
             | Outcome::CalendarAdded { .. }
             | Outcome::ListAdded { .. }
-            | Outcome::ListRemoved
             | Outcome::DefaultSet
             | Outcome::Unchanged
             | Outcome::EventsAdded { count: 0..=1, .. }
@@ -426,7 +430,20 @@ impl Outcome {
                 trn(*n, "Added 1 event", "Added {} events", &[n])
             }
             Outcome::FrameDeleted => tr("Frame deleted").into(),
-            Outcome::CalendarRemoved { name, .. } => trf("Calendar \"{}\" removed", &[name]),
+            Outcome::CalendarRemoved { name, .. } => trf("Calendar “{}” removed", &[name]),
+            Outcome::ListRemoved { name, to, tasks } => {
+                let what = trf("List “{}” removed", &[name]);
+                if *tasks == 0 {
+                    return Some(what);
+                }
+                let went = trn(
+                    *tasks,
+                    "1 task went to “{1}”",
+                    "{} tasks went to “{}”",
+                    &[tasks, to],
+                );
+                format!("{what} · {went}")
+            }
             Outcome::TagsChanged { from, to, tasks } => {
                 let what = match (to, from.len()) {
                     (Some(to), 1) => trf("Renamed #{} to #{}", &[&from[0], to]),
@@ -450,7 +467,10 @@ impl Outcome {
             Outcome::SessionSplit {
                 minutes,
                 moved_to: Some(at),
-            } => trf("Remaining {} min moved to {}", &[minutes, &at.format(WHEN)]),
+            } => trf(
+                "Remaining {} moved to {}",
+                &[&fmt_duration(*minutes), &at.format(WHEN)],
+            ),
             Outcome::SessionSplit { moved_to: None, .. } => {
                 tr("Session shortened; no free time found for the rest").into()
             }
@@ -647,8 +667,11 @@ impl Data {
                     .iter()
                     .find(|l| l.id == id)
                     .ok_or(Refusal::NotFound)?;
+                let name = self.list_title(id);
+                let tasks = self.tasks.iter().filter(|t| t.list == id).count();
                 self.remove_own_list(id);
-                Ok(Outcome::ListRemoved)
+                let to = self.list_title(self.default_list());
+                Ok(Outcome::ListRemoved { name, to, tasks })
             }
             Command::SetDefaultList { id } => {
                 self.prefs.default_list = Some(id).filter(|id| *id != 0);

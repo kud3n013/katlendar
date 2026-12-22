@@ -29,7 +29,7 @@ pub fn to_b64(bytes: &[u8]) -> String {
 /// The sign-in modulus out of its signed wrapping, once the signature
 /// is shown to be Proton's.
 pub fn signed_modulus(signed: &str) -> Result<Vec<u8>, String> {
-    let bad = || tr("Proton's sign-in numbers are not signed by Proton.").to_string();
+    let bad = || tr("Proton’s sign-in numbers are not signed by Proton.").to_string();
     let (key, _) = SignedPublicKey::from_string(MODULUS_KEY).map_err(|e| e.to_string())?;
     let (msg, _) = CleartextSignedMessage::from_string(signed.trim()).map_err(|_| bad())?;
     msg.verify(&key).map_err(|_| bad())?;
@@ -121,7 +121,7 @@ impl Key {
                 }
             }
         }
-        Err(tr("The event's key could not be opened.").into())
+        Err(tr("The event’s key could not be opened.").into())
     }
 
     fn encrypt(

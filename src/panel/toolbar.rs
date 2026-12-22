@@ -30,97 +30,85 @@ impl App {
         }
     }
 
-    /// The menu that shows and hides calendars.
-    fn calendars_menu(&mut self, ui: &mut egui::Ui) {
-        let muted = self.pal.muted;
-        let ctx = &ui.ctx().clone();
-        ui.menu_button(
-            RichText::new(icons::LAYERS)
-                .size(theme::size::UI)
-                .color(muted),
-            |ui| {
-                ui.label(RichText::new(tr("Calendars")).color(muted));
-                let mut changed = false;
-                for cal in self.data.calendars.iter_mut() {
-                    changed |= ui
-                        .checkbox(
-                            &mut cal.visible,
-                            RichText::new(format!("{} {}", icons::CIRCLE, cal.name))
-                                .color(rgb(cal.color)),
-                        )
-                        .changed();
-                }
-                if changed {
-                    self.commit();
-                }
-                ui.separator();
-                if ui.button(tr("Subscribe to a calendar…")).clicked() {
-                    self.open_settings(crate::settings::Page::Calendars);
-                    ui.close();
-                }
-                if ui.button(tr("Refresh")).clicked() {
-                    self.run(ctx, Cmd::Refresh);
-                    ui.close();
-                }
-            },
-        )
-        .response
-        .on_hover_text(tr("Calendars: show, hide, refresh"));
+    /// The button and menu that show and hide calendars.
+    fn calendars_menu(&mut self, ui: &mut egui::Ui, c: (Color32, Color32, Color32)) {
+        let tip = tr("Calendars: show, hide, refresh");
+        let b = icon_btn(ui, icons::LAYERS, 16.0, tip, c);
+        egui::Popup::menu(&b).show(|ui| {
+            let mut m = Menu::start(ui);
+            m.heading(ui, tr("Calendars"));
+            let mut changed = false;
+            for cal in self.data.calendars.iter_mut() {
+                let icon = (icons::CIRCLE, Some(rgb(cal.color)));
+                changed |= m.toggle(ui, &mut cal.visible, icon, &cal.name).changed();
+            }
+            if changed {
+                self.commit();
+            }
+            m.line(ui);
+            if m.item(ui, icons::PLUS, tr("Subscribe to a calendar…"), false)
+                .clicked()
+            {
+                self.open_settings(crate::settings::Page::Calendars);
+                ui.close();
+            }
+            let keys = self.menu_keys(Cmd::Refresh);
+            if m.item_keys(ui, icons::REFRESH, tr("Refresh"), &keys, false)
+                .clicked()
+            {
+                let ctx = ui.ctx().clone();
+                self.run(&ctx, Cmd::Refresh);
+                ui.close();
+            }
+            m.end(ui);
+        });
     }
 
-    /// The menu that picks the view: day, week, month and so on.
+    /// The button and menu that pick the view: day, week, month and so on.
     fn view_menu(&mut self, ui: &mut egui::Ui) {
-        let muted = self.pal.muted;
-        let mut v = self.view;
-        ui.menu_button(
-            RichText::new(format!("{}  {}", v.label(), icons::CHEVRON_DOWN))
-                .size(theme::size::LABEL)
-                .color(muted),
-            |ui| {
-                // just wide enough for the names and their keys
-                ui.set_width(130.0);
-                for (o, key) in [
-                    (View::Days(1), "D"),
-                    (View::Week, "W"),
-                    (View::Month, "M"),
-                    (View::Agenda, "A"),
-                    (View::TwoWeeks, "X"),
-                ] {
-                    ui.horizontal(|ui| {
-                        if crate::controls::pick(ui, v == o, o.label()).clicked() {
-                            v = o;
-                            ui.close();
-                        }
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(key)
-                                    .monospace()
-                                    .size(theme::size::CAPTION)
-                                    .color(muted),
-                            );
-                        });
-                    });
+        let words = RichText::new(format!("{}  {}", self.view.label(), icons::CHEVRON_DOWN))
+            .size(theme::size::LABEL)
+            .color(self.pal.muted);
+        // a ghost button, filled as when hovered while its menu is open
+        let mut b = egui::Button::new(words).frame_when_inactive(false);
+        let id = ui.next_auto_id().with("popup");
+        if egui::Popup::is_id_open(ui.ctx(), id) {
+            b = b
+                .frame_when_inactive(true)
+                .fill(ui.visuals().widgets.hovered.weak_bg_fill);
+        }
+        let b = ui.add(b).on_hover_text(tr("Calendar view"));
+        egui::Popup::menu(&b).id(id).show(|ui| {
+            let mut m = Menu::start(ui);
+            for (v, icon, cmd) in [
+                (View::Days(1), icons::SUN, Cmd::ViewDay),
+                (View::Week, icons::CALENDAR_DAYS, Cmd::ViewWeek),
+                (View::Month, icons::CALENDAR, Cmd::ViewMonth),
+                (View::Agenda, icons::ALIGN_LEFT, Cmd::ViewAgenda),
+                (View::TwoWeeks, icons::CALENDAR_DAYS, Cmd::ViewTwoWeeks),
+            ] {
+                let keys = self.menu_keys(cmd);
+                if m.pick(ui, self.view == v, (icon, None), &v.label(), &keys)
+                    .clicked()
+                {
+                    self.view = v;
+                    ui.close();
                 }
-                ui.separator();
-                ui.menu_button(tr("Number of days"), |ui| {
-                    for n in 2..=9u8 {
-                        if crate::controls::pick(
-                            ui,
-                            v == View::Days(n),
-                            trn(n, "1 day", "{} days", &[&n]),
-                        )
-                        .clicked()
-                        {
-                            v = View::Days(n);
-                            ui.close();
-                        }
+            }
+            m.line(ui);
+            m.sub(ui, icons::CALENDAR_DAYS, tr("Number of days"), |ui| {
+                let s = Menu::start(ui);
+                for v in (2..=9).map(View::Days) {
+                    let icon = (icons::CALENDAR_DAYS, None);
+                    if s.pick(ui, self.view == v, icon, &v.label(), "").clicked() {
+                        self.view = v;
+                        ui.close();
                     }
-                });
-            },
-        )
-        .response
-        .on_hover_text(tr("Calendar view"));
-        self.view = v;
+                }
+                s.end(ui);
+            });
+            m.end(ui);
+        });
     }
 
     // ------------------------------------------------------------ top bar
@@ -251,7 +239,7 @@ impl App {
                     // the view menu sits in the far corner
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         self.view_menu(ui);
-                        self.calendars_menu(ui);
+                        self.calendars_menu(ui, c);
                     });
                 });
             });
