@@ -119,19 +119,46 @@ impl Running {
 }
 
 impl Drop for Running {
-    /// Stops taking requests. The thread is not waited for: the window
-    /// drops this on its own thread, and a request being answered may be
-    /// waiting on that very thread to answer it.
+    /// Stops taking requests and frees the port, so the API can start
+    /// again on it at once. The thread is waited for only briefly: the
+    /// window drops this on its own thread, and a request being answered
+    /// may be waiting on that very thread to answer it.
     fn drop(&mut self) {
         self.server.unblock();
-        drop(self.thread.take());
+        let Some(thread) = self.thread.take() else {
+            return;
+        };
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        while !thread.is_finished() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        if thread.is_finished() {
+            let _ = thread.join();
+        }
     }
 }
 
 /// Starts answering on 127.0.0.1:`port` on a thread of its own.
 pub fn start(port: u16, token: String, ask: Box<Ask>) -> io::Result<Running> {
-    let server = tiny_http::Server::http(("127.0.0.1", port))
-        .map_err(|error| io::Error::new(io::ErrorKind::AddrInUse, error.to_string()))?;
+    // A server just stopped lets go of its port a moment later, on its
+    // own thread, so a port in use is tried again for a short while.
+    let mut tries = 0;
+    let server = loop {
+        match tiny_http::Server::http(("127.0.0.1", port)) {
+            Ok(server) => break server,
+            Err(error) => {
+                let in_use = error
+                    .downcast_ref::<io::Error>()
+                    .is_some_and(|e| e.kind() == io::ErrorKind::AddrInUse);
+                tries += 1;
+                if !in_use || tries >= 20 {
+                    let kind = if in_use { io::ErrorKind::AddrInUse } else { io::ErrorKind::Other };
+                    return Err(io::Error::new(kind, error.to_string()));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+        }
+    };
     let port = server
         .server_addr()
         .to_ip()
@@ -466,6 +493,17 @@ mod tests {
         assert_eq!(decode("a+b"), "a b");
         assert_eq!(decode("50%"), "50%");
         assert_eq!(decode("%zz"), "%zz");
+    }
+
+    #[test]
+    fn stopping_frees_the_port_at_once() {
+        let ask: Box<Ask> = Box::new(|_| Err("unused".into()));
+        let first = start(0, "t".repeat(64), ask).unwrap();
+        let port = first.port();
+        drop(first);
+        let ask: Box<Ask> = Box::new(|_| Err("unused".into()));
+        let again = start(port, "t".repeat(64), ask);
+        assert!(again.is_ok(), "{:?}", again.err());
     }
 
     #[test]

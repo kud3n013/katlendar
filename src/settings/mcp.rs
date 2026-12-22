@@ -164,7 +164,7 @@ impl App {
         heading(ui, tr("Local HTTP API"));
         ui.add(
             egui::Label::new(
-                RichText::new(tr("For scripts and desktop widgets that can't use MCP. Katlendar answers on this computer only, read-only, and every request needs the token in the file below."))
+                RichText::new(tr("For scripts and desktop widgets that can't use MCP. Katlendar answers on this computer only, read-only, and every request needs a secret token that Katlendar keeps in a file."))
                     .size(theme::size::UI)
                     .color(self.pal.muted),
             )
