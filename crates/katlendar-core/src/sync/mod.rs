@@ -12,7 +12,9 @@ pub mod proton_keys;
 pub mod proton_srp;
 pub mod todoist;
 
-pub use engine::{account_error, open_account, Job, Report, SyncEngine, Taken, TokenCache};
+pub use engine::{
+    account_error, open_account, Connect, Job, Report, SyncEngine, Taken, TokenCache,
+};
 
 use crate::ics::{FeedEvent, FeedTask};
 use crate::model::{Event, RemoteKey, Task};

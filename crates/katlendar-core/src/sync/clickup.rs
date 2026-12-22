@@ -144,8 +144,10 @@ fn minutes(v: &Value) -> Option<i64> {
         .filter(|m| *m > 0)
 }
 
+/// Done: a status of the Closed kind, or of the Done group ClickUp's
+/// newer lists have between the active ones and Closed.
 fn is_done(v: &Value) -> bool {
-    v["status"]["type"].as_str() == Some("closed")
+    matches!(v["status"]["type"].as_str(), Some("closed" | "done"))
 }
 
 /// A reply that is not ClickUp's JSON, or JSON that left out the list
@@ -353,7 +355,48 @@ impl ClickUp {
             })
     }
 
+    /// The task an earlier send made, if its reply was lost: one of the
+    /// same name, made on the list since that send began. ClickUp's clock
+    /// and this one may differ by a little, so it looks a few minutes back.
+    fn made_before(&mut self, list: &str, t: &Task) -> Result<Option<Value>, SyncError> {
+        let Some(at) = t.sending else {
+            return Ok(None);
+        };
+        let since = Local
+            .from_local_datetime(&at)
+            .earliest()
+            .map(|x| x.timestamp_millis())
+            .unwrap_or_else(|| at.and_utc().timestamp_millis())
+            - 10 * 60_000;
+        let page = self.call(
+            "GET",
+            &format!(
+                "/list/{}/task?include_closed=true&subtasks=true&include_markdown_description=true\
+                 &order_by=created&date_created_gt={since}",
+                url_encode(list)
+            ),
+            None,
+        )?;
+        Ok(page["tasks"]
+            .as_array()
+            .and_then(|all| {
+                all.iter()
+                    .find(|x| x["name"].as_str() == Some(t.title.as_str()))
+            })
+            .cloned())
+    }
+
     fn create(&mut self, cal: &RemoteCalendar, t: &Task) -> Result<PushResult, SyncError> {
+        if let Some(made) = self.made_before(&cal.id, t)? {
+            if let Some(id) = text_of(&made["id"]) {
+                // already there: brought up to date rather than made again
+                let found = Task {
+                    raw: Some(made.to_string()),
+                    ..t.clone()
+                };
+                return self.update(cal, &found, &id);
+            }
+        }
         let mut a = Map::new();
         a.insert("name".into(), json!(t.title));
         if !t.notes.trim().is_empty() {

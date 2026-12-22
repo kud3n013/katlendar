@@ -227,6 +227,11 @@ impl Taken {
     }
 }
 
+/// How a job reaches an account's server in place of the keyring and the
+/// real service: a stand-in server in tests.
+pub type Connect =
+    std::sync::Arc<dyn Fn(&Account) -> Result<Box<dyn Provider>, sync::SyncError> + Send + Sync>;
+
 /// What is being synced, and what waits after a failure. One per window or
 /// command line; the jobs it makes share its access tokens.
 #[derive(Default)]
@@ -236,6 +241,9 @@ pub struct SyncEngine {
     /// after failures: how many in a row, and when to try again
     pub backoff: HashMap<u64, (u32, f64)>,
     pub tokens: TokenCache,
+    /// when set, accounts are reached through it and no secret is read or
+    /// kept; for tests
+    pub connect: Option<Connect>,
 }
 
 impl SyncEngine {
@@ -265,6 +273,23 @@ impl SyncEngine {
         let allow_file = data.prefs.plaintext_secrets;
         let first = password.is_some();
         let tokens = self.tokens.clone();
+        if let Some(connect) = self.connect.clone() {
+            return Some(Job(Box::new(move |send| {
+                let (home, res) = match connect(&a) {
+                    Ok(mut dav) => {
+                        let res = dav.list_calendars();
+                        (dav.home(), res)
+                    }
+                    Err(e) => (None, Err(e)),
+                };
+                send(Report::Listed {
+                    account,
+                    first,
+                    home,
+                    res,
+                });
+            })));
+        }
         Some(Job(Box::new(move |send| {
             let key = secrets::account_key(account);
             let pass = match password {
@@ -302,8 +327,31 @@ impl SyncEngine {
 
     /// Sends what was changed here and pulls the shown calendars and the
     /// task lists of an account, one after the other.
-    pub fn pull(&mut self, data: &Data, account: u64, now: NaiveDateTime) -> Option<Job> {
+    pub fn pull(&mut self, data: &mut Data, account: u64, now: NaiveDateTime) -> Option<Job> {
         let a = data.account(account).cloned()?;
+        // tasks about to be made on a server that names them itself: noted
+        // once the job is built, so a reply that never came does not make
+        // them twice. The first send goes with no note; only a later one
+        // looks for what an earlier send may have made.
+        let first_sends: Vec<u64> = if a.clickup || a.todoist {
+            let lists: Vec<u64> = data
+                .lists
+                .iter()
+                .filter(|l| l.account == Some(account) && l.is_synced_writable())
+                .map(|l| l.id)
+                .collect();
+            data.tasks
+                .iter()
+                .filter(|t| {
+                    t.dirty && t.href.is_none() && t.sending.is_none() && lists.contains(&t.list)
+                })
+                .map(|t| t.id)
+                .collect()
+        } else {
+            vec![]
+        };
+        let marks = data;
+        let data = &*marks;
         // the last part says whether it is a task list
         let mut jobs: Vec<(
             u64,
@@ -393,11 +441,22 @@ impl SyncEngine {
         }
         let allow_file = data.prefs.plaintext_secrets;
         let tokens = self.tokens.clone();
+        let connect = self.connect.clone();
+        for t in marks
+            .tasks
+            .iter_mut()
+            .filter(|t| first_sends.contains(&t.id))
+        {
+            t.sending = Some(now);
+        }
         Some(Job(Box::new(move |send| {
             // the keyring's answer and the sign-in both have to work out
-            let pass = secrets::get(&secrets::account_key(account), allow_file)
-                .map_err(sync::SyncError::Other);
-            let opened = pass.and_then(|p| open_account(&a, &p, &tokens, allow_file));
+            let opened = match connect {
+                Some(connect) => connect(&a),
+                None => secrets::get(&secrets::account_key(account), allow_file)
+                    .map_err(sync::SyncError::Other)
+                    .and_then(|p| open_account(&a, &p, &tokens, allow_file)),
+            };
             let (mut dav, pass) = match opened {
                 Ok(d) => (Some(d), Ok(())),
                 Err(e) => (None, Err(e)),
@@ -813,6 +872,7 @@ impl Data {
                         continue;
                     };
                     t.dirty = !t.same_content(&sent);
+                    t.sending = None;
                     (t.uid, t.href, t.etag) = (Some(uid), Some(href), etag);
                     // the server's copy as the write left it, for services
                     // that diff and spot conflicts against it (ClickUp);

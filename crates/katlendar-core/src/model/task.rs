@@ -45,6 +45,13 @@ pub struct Task {
     pub raw: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dirty: bool,
+    /// When it was first sent to a server that gives each task its own id
+    /// (ClickUp, Todoist), while the server's copy is not known
+    /// here yet. A send whose reply was lost may still have made it there:
+    /// the next sync looks for that copy and takes it over rather than
+    /// making a second one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sending: Option<NaiveDateTime>,
     /// its blocks' colour here, over its list's; never sent to a server
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<[u8; 3]>,
@@ -247,6 +254,7 @@ impl Task {
     }
     pub fn detach(&mut self) {
         self.dirty = false;
+        self.sending = None;
         (self.uid, self.href, self.etag, self.raw) = (None, None, None, None);
     }
     /// The parts a server keeps are the same in both.
