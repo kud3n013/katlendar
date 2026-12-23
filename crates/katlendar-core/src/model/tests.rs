@@ -2340,3 +2340,84 @@ fn every_day_of_a_week_has_its_number() {
         }
     }
 }
+
+#[test]
+fn a_task_dropped_by_sync_takes_its_blocks_with_it() {
+    let mut d = empty();
+    d.lists.push(TaskList {
+        id: 60,
+        ..Default::default()
+    });
+    d.tasks.push(Task {
+        id: 61,
+        list: 60,
+        title: "Gone".into(),
+        uid: Some("t".into()),
+        href: Some("/t".into()),
+        ..Default::default()
+    });
+    d.tasks.push(Task {
+        id: 63,
+        list: 60,
+        title: "Stays".into(),
+        uid: Some("u".into()),
+        href: Some("/u".into()),
+        dirty: true,
+        ..Default::default()
+    });
+    d.events.push(Event {
+        id: 62,
+        task_id: Some(61),
+        title: "Gone".into(),
+        start: ymd(11, 16).and_hms_opt(9, 0, 0).unwrap(),
+        end: ymd(11, 16).and_hms_opt(10, 0, 0).unwrap(),
+        ..Default::default()
+    });
+    d.events.push(Event {
+        id: 64,
+        task_id: Some(63),
+        title: "Stays".into(),
+        start: ymd(11, 16).and_hms_opt(11, 0, 0).unwrap(),
+        end: ymd(11, 16).and_hms_opt(12, 0, 0).unwrap(),
+        ..Default::default()
+    });
+    d.events.push(Event {
+        id: 65,
+        title: "Plain".into(),
+        start: ymd(11, 16).and_hms_opt(13, 0, 0).unwrap(),
+        end: ymd(11, 16).and_hms_opt(14, 0, 0).unwrap(),
+        ..Default::default()
+    });
+    d.apply_tasks(
+        60,
+        crate::sync::Delta {
+            full: true,
+            tasks: vec![],
+            ..Default::default()
+        },
+    );
+    assert!(d.task(61).is_none(), "the task left with the server");
+    assert!(
+        d.event(62).is_none(),
+        "its calendar block should leave with it"
+    );
+    assert!(
+        d.task(63).is_some() && d.event(64).is_some(),
+        "a task changed here and not yet sent keeps its block"
+    );
+    assert!(d.event(65).is_some(), "an event that is not a block stays");
+
+    // an incremental read that says the kept task is gone drops it too
+    d.task_mut(63).unwrap().dirty = false;
+    d.apply_tasks(
+        60,
+        crate::sync::Delta {
+            full: false,
+            deletes: vec![RemoteKey::Href("/u".into())],
+            ..Default::default()
+        },
+    );
+    assert!(d.task(63).is_none());
+    assert!(d.event(64).is_none());
+    assert!(d.event(65).is_some());
+}

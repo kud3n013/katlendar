@@ -752,6 +752,12 @@ impl Data {
                     || (d.changed.contains(href) && !named))
             }
         });
+        // a task deleted here takes its blocks with it; a pull that drops
+        // the task has to do the same, or the calendar keeps a block whose
+        // task is gone and the planner still treats that time as busy
+        let kept: HashSet<u64> = self.tasks.iter().map(|t| t.id).collect();
+        self.events
+            .retain(|e| e.task_id.is_none_or(|id| kept.contains(&id)));
         for f in d.tasks {
             let known = |t: &Task| t.list == list && t.uid.as_deref() == Some(f.uid.as_str());
             // made there by a send whose reply never came: the task sent
