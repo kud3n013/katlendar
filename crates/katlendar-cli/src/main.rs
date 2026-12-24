@@ -30,7 +30,7 @@ enum Request {
         task: u64,
     },
     /// a change to a task's subtasks
-    Subtask(Command),
+    Subtask(Box<Command>),
     Events {
         from: NaiveDate,
         days: u32,
@@ -43,6 +43,10 @@ enum Request {
     Serve {
         port: u16,
     },
+}
+
+fn subtask(command: Command) -> Request {
+    Request::Subtask(Box::new(command))
 }
 
 fn usage() -> &'static str {
@@ -115,14 +119,14 @@ fn parse_subtasks(action: &str, args: &[String]) -> Result<Request, String> {
             only(1)?;
             Request::Subtasks { task }
         }
-        "add" => Request::Subtask(Command::AddSubtask {
+        "add" => subtask(Command::AddSubtask {
             of,
             text: need(1, "the subtask's text")?.clone(),
             spot: parse_spot(&args[2..])?,
         }),
         _ => {
             let index = parse_number(need(1, "a subtask's number")?)?;
-            Request::Subtask(if action == "move" {
+            subtask(if action == "move" {
                 let spot = parse_spot(&args[2..])?
                     .ok_or("task move needs --before N, --after N or --under N")?;
                 Command::PlaceSubtask { of, index, spot }
@@ -482,7 +486,7 @@ fn run(request: Request, json_output: bool) -> i32 {
             Ok(answer) => print_answer(answer, json_output),
             Err(error) => return print_agent_error(error, json_output),
         },
-        Request::Subtask(command) => match client.run(command, now) {
+        Request::Subtask(command) => match client.run(*command, now) {
             Ok(outcome) => print_outcome(outcome, json_output),
             Err(error) => return print_agent_error(error, json_output),
         },
@@ -608,7 +612,7 @@ mod tests {
         assert_eq!(parse("task subtasks 7"), Ok(Request::Subtasks { task: 7 }));
         assert_eq!(
             parse("task untick 7 2"),
-            Ok(Request::Subtask(Command::TickSubtask {
+            Ok(subtask(Command::TickSubtask {
                 of,
                 index: 2,
                 done: false
@@ -616,7 +620,7 @@ mod tests {
         );
         assert_eq!(
             parse("task add 7 Call --under 1"),
-            Ok(Request::Subtask(Command::AddSubtask {
+            Ok(subtask(Command::AddSubtask {
                 of,
                 spot: Some(Spot::Under(1)),
                 text: "Call".into()
@@ -624,7 +628,7 @@ mod tests {
         );
         assert_eq!(
             parse("task move 7 3 --before 0"),
-            Ok(Request::Subtask(Command::PlaceSubtask {
+            Ok(subtask(Command::PlaceSubtask {
                 of,
                 index: 3,
                 spot: Spot::Before(0)

@@ -23,8 +23,9 @@ use serde::{Deserialize, Serialize};
 /// Which lines count as items, and how a first nested line is indented.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rules {
-    /// Any one character may stand in the box, as in `- [/]`; else only
-    /// a space, `x` and `X`.
+    /// Any one character may stand in the box. Else a space, `x` and `X`,
+    /// and after a list marker a sign, as in Obsidian's `- [/]`: a digit
+    /// or a letter there is more likely a source, `- [1] The book`.
     pub any_mark: bool,
     /// `[ ] text` is an item without a list marker before it.
     pub bare: bool,
@@ -62,7 +63,8 @@ pub struct Item {
     pub next: usize,
     /// the character in its box
     pub mark: char,
-    /// whether the box holds an `x`
+    /// whether the box holds an `x`, or a `-` as Obsidian has it for one
+    /// that is cancelled: nothing is left to do there
     pub done: bool,
     /// what follows the box, as written, without the space around it
     pub text: String,
@@ -200,14 +202,15 @@ pub(crate) fn is_rule(t: &str) -> bool {
 fn box_of<'a>(line: &'a str, rules: &Rules) -> Option<(usize, char, &'a str)> {
     let line = line.strip_suffix('\r').unwrap_or(line);
     let t = line.trim_start_matches(BLANK);
-    let rest = match list_marker(t) {
-        Some((_, rest)) => rest,
-        None if rules.bare => t,
+    let (rest, bare) = match list_marker(t) {
+        Some((_, rest)) => (rest, false),
+        None if rules.bare => (t, true),
         None => return None,
     };
     let mut chars = rest.strip_prefix('[')?.chars();
     let mark = chars.next()?;
-    if !(rules.any_mark || matches!(mark, ' ' | 'x' | 'X')) {
+    let sign = !bare && mark.is_ascii_punctuation();
+    if !(rules.any_mark || sign || matches!(mark, ' ' | 'x' | 'X')) {
         return None;
     }
     let after = chars.as_str().strip_prefix(']')?;
@@ -276,7 +279,7 @@ impl<'a> Checklist<'a> {
                         depth: parent.map_or(0, |p| items[p].depth + 1),
                         next: 0,
                         mark,
-                        done: matches!(mark, 'x' | 'X'),
+                        done: matches!(mark, 'x' | 'X' | '-'),
                         text: text.to_string(),
                         done_under: 0,
                         cols,
@@ -780,9 +783,22 @@ mod tests {
     }
 
     #[test]
-    fn other_marks_are_items_when_the_rules_say_so() {
-        let text = "- [/] half\n  - [-] é\n[ ] bare";
-        assert_eq!(drawn(text), ["bare"]);
+    fn signs_in_the_box_are_kept_until_it_is_ticked() {
+        let text = "- [/] half\n  - [-] cancelled\n  - [ ] a\n- [1] a source\n[?] words";
+        let c = Checklist::read(text);
+        let got: Vec<_> = c.items.iter().map(|i| (i.mark, i.done, i.depth)).collect();
+        assert_eq!(got, [('/', false, 0), ('-', true, 1), (' ', false, 1)]);
+        assert_eq!(c.progress(), Some((1, 3)));
+        assert_eq!(c.tick(0, false), None, "open already, so the / stays");
+        assert_eq!(c.tick(0, true).unwrap(), text.replace("[/]", "[x]"));
+        assert_eq!(c.tick(1, false).unwrap(), text.replace("[-]", "[ ]"));
+        assert_eq!(c.rename(0, "b").unwrap(), text.replace("half", "b"));
+    }
+
+    #[test]
+    fn any_mark_is_an_item_when_the_rules_say_so() {
+        let text = "- [é] half\n  - [-] é\n[ ] bare";
+        assert_eq!(drawn(text), ["é", "bare"]);
         let any = Rules {
             any_mark: true,
             bare: false,
@@ -790,7 +806,7 @@ mod tests {
         };
         let c = Checklist::read_with(text, any);
         let got: Vec<_> = c.items.iter().map(|i| (i.mark, i.done, i.depth)).collect();
-        assert_eq!(got, [('/', false, 0), ('-', false, 1)]);
+        assert_eq!(got, [('é', false, 0), ('-', true, 1)]);
         assert_eq!(
             c.set_mark(0, '✓').unwrap(),
             "- [✓] half\n  - [-] é\n[ ] bare"
