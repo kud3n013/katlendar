@@ -572,8 +572,10 @@ fn a_deleted_issue_leaves_and_one_of_its_number_is_another() {
         i.id = 50;
         i.title = "Another".into();
     });
+    let old = a.plan("Two");
     a.sync();
     assert_eq!(a.titles(), ["Another"]);
+    assert_eq!(a.blocks(old), 0);
     assert!(a.task("Another").due.is_none());
 }
 
@@ -681,6 +683,32 @@ fn a_refused_token_says_so_and_keeps_the_tasks() {
         .unwrap()
         .contains("read access"));
     a.planned("One", id);
+}
+
+#[test]
+fn a_new_token_replaces_one_that_ran_out() {
+    let mut a = two();
+    let id = a.plan("One");
+    let account = a.d.accounts[0].id;
+    let paste = |a: &mut App| {
+        let job = a.engine.account(&a.d, account, Some("new".into())).unwrap();
+        let got = Mutex::new(vec![]);
+        job.run(&|r| got.lock().unwrap().push(r));
+        for r in got.into_inner().unwrap() {
+            let taken = a.engine.take(&mut a.d, r, a.now, 0.0);
+            assert!(!matches!(taken, Taken::SignInFailed { .. }));
+        }
+    };
+    // one that GitHub refuses too must not take the account away
+    a.fault("/user", Fault::Status(401, &[]));
+    paste(&mut a);
+    assert!(a.d.accounts[0].error.is_some());
+    a.planned("One", id);
+    paste(&mut a);
+    assert!(a.d.accounts[0].error.is_none());
+    a.sync();
+    a.planned("One", id);
+    assert_eq!(a.titles(), ["One", "Two"]);
 }
 
 #[test]

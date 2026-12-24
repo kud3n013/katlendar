@@ -306,6 +306,9 @@ impl App {
                     9 => {
                         help(ui, tr("The open issues and pull requests assigned to you come in as tasks, in a list called GitHub. A task is done once its issue is closed or its pull request is merged or closed. Nothing you do here changes anything on GitHub."));
                         help(ui, tr("Paste a personal access token. A fine-grained one with read access to Issues and Pull requests is enough. It covers what one owner has, you or one organisation; the guide says what to do about others. It is kept in your desktop’s keyring, never in Katlendar’s files. Anyone with the token can read those issues, so don’t share it."));
+                        if self.data.accounts.iter().any(|a| a.github && a.home.is_some()) {
+                            help(ui, tr("GitHub is connected. Paste a new token here when the old one runs out: your tasks stay as you planned them."));
+                        }
                         setup_links(ui, &[
                             (tr("Make a token on GitHub"), crate::sync::github::TOKEN_PAGE),
                             (tr("Which token to make"), crate::guide::url(crate::guide::page::GITHUB, "").as_str()),

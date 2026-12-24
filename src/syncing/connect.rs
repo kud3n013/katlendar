@@ -191,20 +191,29 @@ impl App {
 
     /// Connects GitHub with the access token pasted in preferences, as
     /// Todoist is: the token leaves the form at once, and is kept in the
-    /// keyring only once GitHub took it.
+    /// keyring only once GitHub took it. With an account connected already,
+    /// the token takes the place of its old one, and the tasks stay.
     pub fn connect_github(&mut self, ctx: &egui::Context) {
         if self.acct_pass.trim().is_empty() {
             self.acct_error = Some(tr("Paste your GitHub access token first.").into());
             return;
         }
-        if self.data.accounts.iter().any(|a| a.github) {
-            self.acct_error = Some(tr("A GitHub account is already connected.").into());
+        let old = self.data.accounts.iter().find(|a| a.github).map(|a| a.id);
+        if old.is_some_and(|id| self.sync.syncing.contains(&id)) {
+            self.acct_error =
+                Some(tr("GitHub is syncing right now. Try again in a moment.").into());
             return;
         }
         if self.shot.is_some() {
             return;
         }
         self.acct_error = None;
+        if let Some(id) = old {
+            let token = std::mem::take(&mut self.acct_pass).trim().to_string();
+            self.sync.backoff.remove(&id);
+            self.sync_account(ctx, id, Some(token));
+            return;
+        }
         let id = self.data.new_id();
         self.data.accounts.push(Account {
             id,
