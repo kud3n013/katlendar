@@ -461,7 +461,7 @@ impl crate::App {
                 &mut state.diagnostics,
                 crate::tr("Include technical details"),
             );
-            ui.label(egui::RichText::new(crate::tr("Version, operating system, language and the current view. Never calendar or task contents.")).size(crate::theme::size::SMALL).color(muted));
+            ui.label(egui::RichText::new(crate::tr("Version, operating system, processor type, language and the current view. Never calendar or task contents.")).size(crate::theme::size::SMALL).color(muted));
         });
     }
 

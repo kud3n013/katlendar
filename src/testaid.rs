@@ -107,6 +107,8 @@ pub struct Aids {
     /// rail, as when its icon is hovered, under the new name if one is
     /// given; with `KATLENDAR_MORPH=0` *(picture)*
     pub flyer: Option<(String, Option<String>)>,
+    /// `KATLENDAR_SHOW_FEEDBACK`: the feedback window is open *(picture)*
+    pub show_feedback: bool,
     /// `KATLENDAR_GO_TO`: the small month of the header's date title open *(picture)*
     pub go_to: bool,
     /// `KATLENDAR_UPDATE=<version>`: the notice that that version is out *(picture)*
@@ -193,6 +195,7 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         quick: set("QUICK"),
         list_edit: set("LIST_EDIT"),
         new_list: on("NEW_LIST"),
+        show_feedback: on("SHOW_FEEDBACK"),
         go_to: on("GO_TO"),
         update: set("UPDATE"),
         repeat: set("REPEAT"),

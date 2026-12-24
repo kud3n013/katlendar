@@ -975,6 +975,9 @@ impl App {
                 url: crate::update::RELEASES_PAGE.into(),
             });
         }
+        if app.shot.is_some() && aid.show_feedback {
+            app.open_feedback();
+        }
         if app.shot.is_some() && aid.show_frame {
             if let Some(id) = app.data.frames.first().map(|f| f.id) {
                 app.edit_frame(id);
