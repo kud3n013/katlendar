@@ -52,6 +52,10 @@ pub struct Task {
     /// making a second one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sending: Option<NaiveDateTime>,
+    /// The `href` of the task it is a subtask of on its server. Only read
+    /// from there, to show it under that one; never sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_href: Option<String>,
     /// its blocks' colour here, over its list's; never sent to a server
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<[u8; 3]>,
@@ -97,6 +101,44 @@ pub struct TaskList {
 pub const INBOX_COLOR: [u8; 3] = [0x35, 0x85, 0xe1];
 
 impl Data {
+    /// `ids` in their order, but each task that is a subtask of another on
+    /// its server comes under that one, when both are among them and in one
+    /// list. With how many tasks it is under, one inside the other.
+    pub fn nested(&self, ids: &[u64]) -> Vec<(u64, usize)> {
+        use std::collections::HashMap;
+        if self.tasks.iter().all(|t| t.parent_href.is_none()) {
+            return ids.iter().map(|id| (*id, 0)).collect();
+        }
+        let by_id: HashMap<u64, &Task> = self.tasks.iter().map(|t| (t.id, t)).collect();
+        let tasks: Vec<&Task> = ids.iter().filter_map(|i| by_id.get(i).copied()).collect();
+        let at: HashMap<(u64, &str), u64> = tasks
+            .iter()
+            .filter_map(|t| Some(((t.list, t.href.as_deref()?), t.id)))
+            .collect();
+        let mut under: HashMap<u64, Vec<u64>> = HashMap::new();
+        let mut open = vec![];
+        for t in &tasks {
+            let parent = t.parent_href.as_deref().and_then(|p| at.get(&(t.list, p)));
+            match parent.filter(|p| **p != t.id) {
+                Some(p) => under.entry(*p).or_default().push(t.id),
+                None => open.push((t.id, 0)),
+            }
+        }
+        open.reverse();
+        let mut out = vec![];
+        while let Some((id, depth)) = open.pop() {
+            out.push((id, depth));
+            let children = under.remove(&id).unwrap_or_default();
+            open.extend(children.into_iter().rev().map(|c| (c, depth + 1)));
+        }
+        // tasks under each other in a ring hang from none: shown as they are
+        for t in &tasks {
+            if under.values().flatten().any(|id| *id == t.id) {
+                out.push((t.id, 0));
+            }
+        }
+        out
+    }
     /// A list's colour: list 0, or one that is gone, is the Inbox.
     pub fn color_of_list(&self, id: u64) -> [u8; 3] {
         self.lists.iter().find(|l| l.id == id).map_or_else(

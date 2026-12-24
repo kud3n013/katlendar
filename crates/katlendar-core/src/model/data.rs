@@ -811,6 +811,7 @@ impl Data {
                 t.tags = x.tags;
                 t.duration_min = x.duration_min.unwrap_or(t.duration_min);
                 t.earliest = x.earliest.unwrap_or(t.earliest);
+                t.parent_href = x.parent;
             }
             let id = t.id;
             self.sync_blocks(id);

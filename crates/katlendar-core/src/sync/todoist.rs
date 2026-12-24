@@ -120,6 +120,7 @@ fn task_of(v: &Value) -> Option<FeedTask> {
                 .unwrap_or_default(),
             duration_min: Some(minutes(&v["duration"])),
             earliest: None,
+            parent: v["parent_id"].as_str().map(str::to_string),
         }),
     })
 }
@@ -605,7 +606,8 @@ mod tests {
             Some(TaskExtra {
                 tags: vec!["work".into()],
                 duration_min: Some(Some(45)),
-                earliest: None
+                earliest: None,
+                parent: None,
             })
         );
         assert!(d.deletes.is_empty());

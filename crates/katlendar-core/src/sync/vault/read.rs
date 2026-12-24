@@ -372,6 +372,7 @@ pub fn feed(uid: &str, f: &Found, opts: &VaultOptions) -> FeedTask {
         raw: Some(f.raw.clone()),
         extra: Some(TaskExtra {
             tags: x.tags,
+            parent: None,
             duration_min: x.minutes,
             earliest: Some(x.earliest),
         }),

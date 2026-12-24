@@ -266,6 +266,37 @@ fn subtasks_tick_and_drag_into_another_order() {
     );
 }
 
+/// Tasks that are subtasks on their server are drawn under their parent in
+/// their list, and a task dragged among them goes beside the parent.
+#[test]
+fn a_servers_subtasks_are_under_their_parent() {
+    let mut h = panel(vec2(500.0, 1800.0), true);
+    {
+        let d = &mut h.state_mut().data;
+        let id =
+            |d: &crate::model::Data, t: &str| d.tasks.iter().find(|x| x.title == t).unwrap().id;
+        let (a, b) = (id(d, "Send the invoice"), id(d, "Prepare slides"));
+        d.task_mut(a).unwrap().href = Some("A".into());
+        d.task_mut(b).unwrap().parent_href = Some("A".into());
+        // out of the pinned groups, so each shows once
+        for t in &mut d.tasks {
+            t.due = None;
+        }
+    }
+    h.run_steps(3);
+    let (a, b) = (label(&h, "Send the invoice"), label(&h, "Prepare slides"));
+    assert!((b.left() - a.left() - 16.0).abs() < 1.0, "{a:?} {b:?}");
+    let next = label(&h, "Write the monthly report");
+    assert!(a.top() < b.top() && b.top() < next.top());
+    // dropped between the two, a task goes after both
+    let from = label(&h, "Review the budget").center();
+    drag(&mut h, from, b.center_top());
+    let (a, b) = (label(&h, "Send the invoice"), label(&h, "Prepare slides"));
+    let moved = label(&h, "Review the budget");
+    let next = label(&h, "Write the monthly report");
+    assert!(a.top() < b.top() && b.top() < moved.top() && moved.top() < next.top());
+}
+
 /// In the panel subtasks nest to any depth: the menu adds one under
 /// another, Enter goes on beside it, and Tab changes the level.
 #[test]

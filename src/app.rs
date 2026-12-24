@@ -882,6 +882,18 @@ impl App {
                 t.notes = text;
             }
         }
+        if let Some((title, parent)) = aid.under.as_deref().and_then(|v| v.split_once('=')) {
+            app.data.tasks.iter_mut().for_each(|t| t.due = None);
+            let list = app.data.tasks.iter_mut().find(|t| t.title == parent);
+            let list = list.map(|t| {
+                t.href = Some("parent".into());
+                t.list
+            });
+            let child = app.data.tasks.iter_mut().find(|t| t.title == title);
+            if let (Some(list), Some(t)) = (list, child) {
+                (t.parent_href, t.list) = (Some("parent".into()), list);
+            }
+        }
         if let Some(v) = &aid.rename {
             let (title, sub) = match v.rsplit_once('#') {
                 Some((t, n)) => (t, n.parse::<usize>().ok()),
@@ -896,7 +908,10 @@ impl App {
                         .unwrap_or_default(),
                     None => t.title.clone(),
                 };
-                let section = format!("list{}", t.list);
+                let section = match t.due {
+                    Some(d) if d < Self::now().date() => "overdue".into(),
+                    _ => format!("list{}", t.list),
+                };
                 app.renaming = Some(crate::panel::Renaming::new(
                     t.id,
                     sub.map(crate::subtasks::Typed::Item),

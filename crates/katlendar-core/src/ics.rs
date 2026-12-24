@@ -1174,6 +1174,8 @@ pub struct TaskExtra {
     pub duration_min: Option<Option<i64>>,
     /// not to be planned before this day; None as for the length
     pub earliest: Option<Option<NaiveDate>>,
+    /// the service's id of the task it is a subtask of
+    pub parent: Option<String>,
 }
 
 /// The tasks (VTODO) in a calendar text. Repeating tasks are left out:
