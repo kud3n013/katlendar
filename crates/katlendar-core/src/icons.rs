@@ -100,3 +100,4 @@ pub const LIST_ICONS: [&str; 19] = [
 pub const TODOIST: &str = "\u{f8e0}";
 pub const NEXTCLOUD: &str = "\u{f8e1}";
 pub const CLICKUP: &str = "\u{f8e2}";
+pub const GITHUB: &str = "\u{f8e3}";

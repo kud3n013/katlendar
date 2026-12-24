@@ -1,0 +1,761 @@
+//! GitHub from end to end: the sync engine, the GitHub provider, and a
+//! stand-in GitHub that keeps issues the way GitHub does. Each test checks
+//! that an issue is here exactly once, and that what the person set on its
+//! task outlives the sync.
+
+use chrono::{Duration, NaiveDate, NaiveDateTime};
+use katlendar_core::api::{Command, Refusal};
+use katlendar_core::edits::Shadow;
+use katlendar_core::model::*;
+use katlendar_core::sync::{github::GitHub, SyncEngine, Taken};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+const ME: u64 = 7;
+
+#[derive(Clone)]
+struct Issue {
+    id: u64,
+    repo: String,
+    number: u64,
+    title: String,
+    labels: Vec<&'static str>,
+    open: bool,
+    mine: bool,
+    pull: bool,
+}
+
+/// What goes wrong with one request.
+#[derive(Clone, Copy, PartialEq)]
+enum Fault {
+    /// this status, with these headers
+    Status(u16, &'static [(&'static str, &'static str)]),
+    /// a 200 that is no JSON
+    Html,
+    /// a 200 with JSON that is not what was asked for
+    Odd,
+}
+
+#[derive(Default)]
+struct Fake {
+    issues: Vec<Issue>,
+    /// where an old address leads now, as path to path
+    moved: HashMap<String, String>,
+    deleted: Vec<String>,
+    /// repositories the token can't see
+    hidden: Vec<String>,
+    /// organisations are left out for want of single sign-on
+    partial: bool,
+    per_page: usize,
+    /// what the next requests whose path starts so meet
+    faults: Vec<(&'static str, Fault)>,
+    /// issues left out of the list although they are in it
+    skipped: Vec<u64>,
+    log: Vec<String>,
+}
+
+type Answer = (u16, String, Vec<(String, String)>);
+
+impl Fake {
+    fn json(&self, base: &str, i: &Issue) -> Value {
+        let kind = if i.pull { "pull" } else { "issues" };
+        let mut v = json!({
+            "id": i.id, "number": i.number, "title": i.title,
+            "state": if i.open { "open" } else { "closed" },
+            "url": format!("{base}/repos/{}/issues/{}", i.repo, i.number),
+            "html_url": format!("https://github.com/{}/{kind}/{}", i.repo, i.number),
+            "labels": i.labels.iter().map(|l| json!({"name": l})).collect::<Vec<_>>(),
+            "assignees": if i.mine { json!([{"id": 3}, {"id": ME}]) } else { json!([{"id": 3}]) },
+            "body": "words of the issue",
+        });
+        if i.pull {
+            v["pull_request"] = json!({ "merged_at": null });
+        }
+        v
+    }
+
+    fn answer(&mut self, base: &str, url: &str) -> Answer {
+        self.log.push(url.to_string());
+        if let Some(at) = self.faults.iter().position(|(p, _)| url.starts_with(p)) {
+            return match self.faults.remove(at).1 {
+                Fault::Status(code, heads) => (
+                    code,
+                    json!({"message": "no"}).to_string(),
+                    heads
+                        .iter()
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .collect(),
+                ),
+                Fault::Html => (200, "<html>sign in</html>".into(), vec![]),
+                Fault::Odd => (200, "{}".into(), vec![]),
+            };
+        }
+        if url == "/user" {
+            return (200, json!({"id": ME, "login": "me"}).to_string(), vec![]);
+        }
+        let (path, query) = url.split_once('?').unwrap_or((url, ""));
+        if path == "/issues" {
+            assert!(query.contains("filter=assigned") && query.contains("state=open"));
+            let page: usize = query
+                .split('&')
+                .find_map(|q| q.strip_prefix("page="))
+                .map_or(1, |p| p.parse().unwrap());
+            let all: Vec<&Issue> = self
+                .issues
+                .iter()
+                .filter(|i| i.open && i.mine && !self.hidden.contains(&i.repo))
+                .filter(|i| !self.skipped.contains(&i.id))
+                .collect();
+            let n = self.per_page.max(1);
+            let part: Vec<Value> = all
+                .iter()
+                .skip((page - 1) * n)
+                .take(n)
+                .map(|i| self.json(base, i))
+                .collect();
+            let mut heads = vec![];
+            if all.len() > page * n {
+                let q = "filter=assigned&state=open&page";
+                heads.push((
+                    "Link".to_string(),
+                    format!("<{base}/issues?{q}={}>; rel=\"next\"", page + 1),
+                ));
+            }
+            if self.partial {
+                heads.push((
+                    "X-GitHub-SSO".into(),
+                    "partial-results; organizations=1".into(),
+                ));
+            }
+            return (200, Value::from(part).to_string(), heads);
+        }
+        let no = |code| (code, json!({"message": "Not Found"}).to_string(), vec![]);
+        if let Some(to) = self.moved.get(path) {
+            return (
+                301,
+                json!({"message": "Moved Permanently"}).to_string(),
+                vec![("Location".into(), format!("{base}{to}"))],
+            );
+        }
+        if self.deleted.iter().any(|d| d == path) {
+            return no(410);
+        }
+        match self
+            .issues
+            .iter()
+            .find(|i| format!("/repos/{}/issues/{}", i.repo, i.number) == path)
+        {
+            Some(i) if !self.hidden.contains(&i.repo) => {
+                (200, self.json(base, i).to_string(), vec![])
+            }
+            _ => no(404),
+        }
+    }
+}
+
+fn serve(fake: Arc<Mutex<Fake>>) -> String {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let base = format!(
+        "http://127.0.0.1:{}",
+        server.server_addr().to_ip().unwrap().port()
+    );
+    let own = base.clone();
+    std::thread::spawn(move || {
+        for req in server.incoming_requests() {
+            let head = |name: &'static str| {
+                req.headers()
+                    .iter()
+                    .find(|h| h.field.equiv(name))
+                    .map(|h| h.value.as_str().to_string())
+                    .unwrap_or_default()
+            };
+            assert_eq!(req.method().as_str(), "GET", "GitHub is only read");
+            assert_eq!(head("Authorization"), "Bearer test_token");
+            assert_eq!(head("User-Agent"), "katlendar");
+            assert_eq!(head("X-GitHub-Api-Version"), "2026-03-10");
+            let (code, body, heads) = fake.lock().unwrap().answer(&own, req.url());
+            let mut resp = tiny_http::Response::from_string(body).with_status_code(code);
+            for (k, v) in heads {
+                resp.add_header(tiny_http::Header::from_bytes(k, v).unwrap());
+            }
+            let _ = req.respond(resp);
+        }
+    });
+    base
+}
+
+struct App {
+    d: Data,
+    shadow: Shadow,
+    engine: SyncEngine,
+    now: NaiveDateTime,
+    list: u64,
+    fake: Arc<Mutex<Fake>>,
+}
+
+fn engine(base: &str) -> SyncEngine {
+    let base = base.to_string();
+    SyncEngine {
+        connect: Some(Arc::new(move |_| {
+            Ok(Box::new(GitHub::at(&base, "test_token")))
+        })),
+        ..Default::default()
+    }
+}
+
+impl App {
+    fn new(issues: Vec<Issue>) -> App {
+        let fake = Arc::new(Mutex::new(Fake {
+            issues,
+            per_page: 100,
+            ..Default::default()
+        }));
+        let base = serve(fake.clone());
+        let now = NaiveDate::from_ymd_opt(2026, 12, 21)
+            .unwrap()
+            .and_hms_opt(9, 0, 0)
+            .unwrap();
+        let mut d = Data::sample(now.date());
+        d.accounts.clear();
+        d.calendars
+            .retain(|c| c.url.is_none() && c.account.is_none());
+        let account = d.new_id();
+        d.accounts.push(Account {
+            id: account,
+            server: base.clone(),
+            username: "GitHub".into(),
+            github: true,
+            ..Default::default()
+        });
+        let shadow = Shadow::of(&d);
+        let mut app = App {
+            d,
+            shadow,
+            engine: engine(&base),
+            now,
+            list: 0,
+            fake,
+        };
+        app.sync();
+        app.list = app
+            .d
+            .lists
+            .iter()
+            .find(|l| l.account == Some(account))
+            .expect("the GitHub list")
+            .id;
+        app
+    }
+
+    fn sync(&mut self) -> Vec<Taken> {
+        self.shadow.note(&mut self.d);
+        let taken = self.engine.sync_now(&mut self.d, self.now);
+        self.shadow = Shadow::of(&self.d);
+        taken
+    }
+
+    /// Saves, quits and starts again: what is not in the files is gone.
+    fn restart(&mut self) {
+        let text = serde_json::to_string(&self.d).unwrap();
+        self.d = Data::from_json(&text).unwrap();
+        self.shadow = Shadow::of(&self.d);
+        let base = self.d.accounts[0].server.clone();
+        self.engine = engine(&base);
+    }
+
+    fn run(&mut self, cmd: Command) -> Result<(), Refusal> {
+        self.d.run(cmd, self.now).map(|_| ())?;
+        self.shadow.note(&mut self.d);
+        Ok(())
+    }
+
+    fn at(&self, id: u64) -> std::sync::MutexGuard<'_, Fake> {
+        let f = self.fake.lock().unwrap();
+        assert!(f.issues.iter().any(|i| i.id == id));
+        f
+    }
+
+    fn change(&self, id: u64, how: impl FnOnce(&mut Issue)) {
+        how(self.at(id).issues.iter_mut().find(|i| i.id == id).unwrap());
+    }
+
+    fn fault(&self, path: &'static str, f: Fault) {
+        self.fake.lock().unwrap().faults.push((path, f));
+    }
+
+    fn tasks(&self) -> Vec<&Task> {
+        self.d
+            .tasks
+            .iter()
+            .filter(|t| t.list == self.list)
+            .collect()
+    }
+
+    fn titles(&self) -> Vec<String> {
+        let mut t: Vec<String> = self.tasks().iter().map(|t| t.title.clone()).collect();
+        t.sort();
+        t
+    }
+
+    fn task(&self, title: &str) -> &Task {
+        let all: Vec<&Task> = self.d.tasks.iter().filter(|t| t.title == title).collect();
+        assert_eq!(all.len(), 1, "{title} is here {} times", all.len());
+        all[0]
+    }
+
+    /// Gives a task a due date, a length and a priority, a session
+    /// yesterday and one tomorrow, as a person would.
+    fn plan(&mut self, title: &str) -> u64 {
+        let id = self.task(title).id;
+        let due = self.now.date() + Duration::days(5);
+        let t = self.d.task_mut(id).unwrap();
+        (t.due, t.duration_min, t.priority) = (Some(due), Some(90), 1);
+        t.tags.push("mine".into());
+        t.notes += "\n\nmy own words";
+        for days in [-1, 1] {
+            let start = self.now + Duration::days(days);
+            let (event, _) = self.d.place_task(id, start).unwrap();
+            assert!(self.d.event(event).is_some());
+        }
+        id
+    }
+
+    fn planned(&self, title: &str, id: u64) {
+        let t = self.task(title);
+        assert_eq!(t.id, id, "the same task");
+        assert_eq!(t.due, Some(self.now.date() + Duration::days(5)));
+        assert_eq!((t.duration_min, t.priority), (Some(90), 1));
+        assert!(t.tags.contains(&"mine".to_string()));
+        assert!(t.notes.ends_with("my own words"));
+        assert_eq!(self.blocks(id), 2);
+    }
+
+    fn blocks(&self, id: u64) -> usize {
+        self.d
+            .events
+            .iter()
+            .filter(|e| e.task_id == Some(id))
+            .count()
+    }
+}
+
+fn issue(id: u64, title: &str) -> Issue {
+    Issue {
+        id,
+        repo: "o/r".into(),
+        number: id,
+        title: title.into(),
+        labels: vec![],
+        open: true,
+        mine: true,
+        pull: false,
+    }
+}
+
+fn two() -> App {
+    App::new(vec![issue(1, "One"), issue(2, "Two")])
+}
+
+#[test]
+fn issues_and_pull_requests_come_in_once_with_labels_and_link() {
+    let mut a = App::new(vec![
+        Issue {
+            labels: vec!["bug", "good first issue"],
+            ..issue(1, "Crash on start")
+        },
+        Issue {
+            pull: true,
+            ..issue(2, "Fix the crash")
+        },
+        Issue {
+            mine: false,
+            ..issue(3, "Someone else's")
+        },
+    ]);
+    for _ in 0..4 {
+        a.sync();
+        a.restart();
+    }
+    assert_eq!(a.titles(), ["Crash on start", "Fix the crash"]);
+    let t = a.task("Crash on start");
+    assert_eq!(t.tags, ["bug", "good-first-issue"]);
+    assert_eq!(t.notes, "[o/r#1](https://github.com/o/r/issues/1)");
+    assert!(!t.done && t.due.is_none());
+    assert_eq!(
+        a.task("Fix the crash").notes,
+        "[o/r#2](https://github.com/o/r/pull/2)"
+    );
+    assert_eq!(a.d.list_title(a.list), "GitHub");
+    // nothing of the issue's text is kept
+    assert!(!serde_json::to_string(&a.d)
+        .unwrap()
+        .contains("words of the issue"));
+}
+
+#[test]
+fn what_the_person_set_outlives_every_sync() {
+    let mut a = two();
+    let id = a.plan("One");
+    a.sync();
+    a.planned("One", id);
+    a.change(1, |i| {
+        i.title = "One, renamed".into();
+        i.labels = vec!["bug"];
+    });
+    a.sync();
+    a.planned("One, renamed", id);
+    assert_eq!(a.task("One, renamed").tags, ["mine", "bug"]);
+    a.change(1, |i| i.labels = vec!["docs"]);
+    a.sync();
+    assert_eq!(a.task("One, renamed").tags, ["mine", "docs"]);
+    // its blocks took the new title
+    assert!(a
+        .d
+        .events
+        .iter()
+        .filter(|e| e.task_id == Some(id))
+        .all(|e| e.title == "One, renamed"));
+    // a title of one's own stays until GitHub's changes
+    a.d.task_mut(id).unwrap().title = "Mine".into();
+    a.sync();
+    a.planned("Mine", id);
+}
+
+#[test]
+fn a_closed_issue_is_done_and_a_reopened_one_open_again() {
+    let mut a = two();
+    let id = a.plan("One");
+    a.change(1, |i| i.open = false);
+    a.sync();
+    assert!(a.task("One").done);
+    a.planned("One", id);
+    // it is not asked for again
+    a.fake.lock().unwrap().log.clear();
+    a.sync();
+    assert!(!a
+        .fake
+        .lock()
+        .unwrap()
+        .log
+        .iter()
+        .any(|l| l.contains("/repos/")));
+    a.change(1, |i| i.open = true);
+    a.restart();
+    a.sync();
+    assert!(!a.task("One").done);
+    a.planned("One", id);
+    assert_eq!(a.titles(), ["One", "Two"]);
+}
+
+#[test]
+fn a_tick_here_stays_here() {
+    let mut a = two();
+    let id = a.task("One").id;
+    a.run(Command::ToggleTask { id }).unwrap();
+    a.sync();
+    a.restart();
+    a.sync();
+    assert!(a.task("One").done, "GitHub still has it open");
+    // closed there too, then opened again: that is news
+    a.change(1, |i| i.open = false);
+    a.sync();
+    assert!(a.task("One").done);
+    a.change(1, |i| i.open = true);
+    a.sync();
+    assert!(!a.task("One").done);
+}
+
+#[test]
+fn no_longer_assigned_leaves_with_the_blocks_ahead() {
+    let mut a = two();
+    let id = a.plan("One");
+    let before = a.d.events.len();
+    a.change(1, |i| i.mine = false);
+    a.sync();
+    assert_eq!(a.titles(), ["Two"]);
+    assert_eq!(a.blocks(id), 0);
+    assert_eq!(
+        a.d.events.len(),
+        before - 1,
+        "yesterday's stays, as an event"
+    );
+    // assigned again: it comes in once, as a new task
+    a.change(1, |i| i.mine = true);
+    a.sync();
+    a.sync();
+    assert_eq!(a.titles(), ["One", "Two"]);
+}
+
+#[test]
+fn an_issue_moved_to_another_repository_stays_one_task() {
+    // GitHub does not say whether a moved issue keeps its id: both ways
+    for new_id in [1, 91] {
+        let mut a = two();
+        let id = a.plan("One");
+        a.change(1, |i| {
+            i.id = new_id;
+            i.repo = "o/other".into();
+            i.number = 40;
+        });
+        a.fake.lock().unwrap().moved.insert(
+            "/repos/o/r/issues/1".into(),
+            "/repos/o/other/issues/40".into(),
+        );
+        a.sync();
+        a.restart();
+        a.sync();
+        a.planned("One", id);
+        assert_eq!(a.titles(), ["One", "Two"]);
+        assert!(a
+            .task("One")
+            .notes
+            .starts_with("[o/other#40](https://github.com/o/other/issues/40)"));
+    }
+}
+
+#[test]
+fn an_issue_moved_and_closed_or_given_away_is_not_a_second_one() {
+    let mut a = two();
+    let (one, two) = (a.plan("One"), a.plan("Two"));
+    for (id, open, mine) in [(1, false, true), (2, true, false)] {
+        a.change(id, |i| {
+            (i.id, i.repo) = (90 + id, "o/other".into());
+            (i.open, i.mine) = (open, mine);
+        });
+        a.fake.lock().unwrap().moved.insert(
+            format!("/repos/o/r/issues/{id}"),
+            format!("/repos/o/other/issues/{id}"),
+        );
+    }
+    a.sync();
+    a.sync();
+    assert_eq!(a.titles(), ["One"]);
+    assert!(a.task("One").done);
+    a.planned("One", one);
+    assert_eq!(a.blocks(two), 0);
+}
+
+#[test]
+fn a_renamed_repository_changes_only_the_link() {
+    let mut a = two();
+    let id = a.plan("One");
+    for i in &mut a.fake.lock().unwrap().issues {
+        i.repo = "o/new-name".into();
+    }
+    a.sync();
+    a.sync();
+    a.planned("One", id);
+    assert_eq!(a.titles(), ["One", "Two"]);
+    assert!(a.task("One").notes.starts_with("[o/new-name#1]"));
+    // closed after the rename, and the old name leads there: still the same
+    a.change(1, |i| i.open = false);
+    a.sync();
+    assert!(a.task("One").done);
+    a.planned("One", id);
+}
+
+#[test]
+fn a_deleted_issue_leaves_and_one_of_its_number_is_another() {
+    let mut a = two();
+    a.plan("One");
+    a.fake.lock().unwrap().issues.retain(|i| i.id != 1);
+    a.fake
+        .lock()
+        .unwrap()
+        .deleted
+        .push("/repos/o/r/issues/1".into());
+    a.sync();
+    assert_eq!(a.titles(), ["Two"]);
+    // the repository was deleted, and one of its name has a new issue 2
+    a.change(2, |i| {
+        i.id = 50;
+        i.title = "Another".into();
+    });
+    a.sync();
+    assert_eq!(a.titles(), ["Another"]);
+    assert!(a.task("Another").due.is_none());
+}
+
+#[test]
+fn an_answer_that_is_lost_or_odd_changes_nothing() {
+    const LIMIT: &[(&str, &str)] = &[];
+    for fault in [
+        Fault::Status(500, LIMIT),
+        Fault::Status(502, LIMIT),
+        Fault::Html,
+        Fault::Odd,
+    ] {
+        for path in ["/issues", "/repos/", "/user"] {
+            let mut a = two();
+            let id = a.plan("One");
+            a.change(2, |i| i.open = false);
+            // the first /user is the listing's, and the second the pull's
+            a.fault(path, fault);
+            a.sync();
+            assert_eq!(a.titles(), ["One", "Two"], "after a fault at {path}");
+            a.planned("One", id);
+            assert!(!a.task("Two").done);
+            a.sync();
+            a.sync();
+            assert_eq!(a.titles(), ["One", "Two"]);
+            a.planned("One", id);
+            assert!(a.task("Two").done, "the next sync catches up");
+            assert!(a.d.accounts[0].error.is_none());
+        }
+    }
+}
+
+#[test]
+fn an_issue_left_out_of_the_list_is_asked_for_before_it_goes() {
+    let mut a = two();
+    let id = a.plan("One");
+    a.fake.lock().unwrap().skipped = vec![1, 2];
+    a.sync();
+    a.planned("One", id);
+    assert_eq!(a.titles(), ["One", "Two"]);
+}
+
+#[test]
+fn organisations_left_out_for_single_sign_on_keep_their_tasks() {
+    let mut a = two();
+    let id = a.plan("One");
+    {
+        let mut f = a.fake.lock().unwrap();
+        f.partial = true;
+        f.hidden = vec!["o/r".into()];
+    }
+    a.sync();
+    a.planned("One", id);
+    // without that word from GitHub, what can't be seen is gone
+    a.fake.lock().unwrap().partial = false;
+    a.sync();
+    assert!(a.titles().is_empty());
+}
+
+#[test]
+fn many_pages_are_read_whole() {
+    let mut a = App::new((1..=23).map(|n| issue(n, &format!("T{n:02}"))).collect());
+    a.fake.lock().unwrap().per_page = 5;
+    a.fake.lock().unwrap().log.clear();
+    a.sync();
+    assert_eq!(a.tasks().len(), 23);
+    let f = a.fake.lock().unwrap();
+    assert_eq!(f.log.iter().filter(|l| l.starts_with("/issues")).count(), 5);
+}
+
+#[test]
+fn nothing_is_sent_before_the_time_github_names() {
+    let mut a = two();
+    a.fault("/user", Fault::Status(403, &[("Retry-After", "2")]));
+    a.sync();
+    a.fake.lock().unwrap().log.clear();
+    a.sync();
+    a.sync();
+    assert!(a.fake.lock().unwrap().log.is_empty());
+    assert_eq!(a.titles(), ["One", "Two"]);
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    a.sync();
+    assert!(!a.fake.lock().unwrap().log.is_empty());
+    assert!(a.d.accounts[0].error.is_none());
+}
+
+#[test]
+fn a_refused_token_says_so_and_keeps_the_tasks() {
+    let mut a = two();
+    let id = a.plan("One");
+    a.fault("/user", Fault::Status(401, &[]));
+    a.sync();
+    assert!(a.d.accounts[0]
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("GitHub refused the token"));
+    a.planned("One", id);
+    // a token without the permission: what to give it
+    a.fault("/issues", Fault::Status(403, &[]));
+    a.sync();
+    assert!(a.d.accounts[0]
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("read access"));
+    a.planned("One", id);
+}
+
+#[test]
+fn an_undo_or_an_old_backup_does_not_double_anything() {
+    let mut a = two();
+    let id = a.plan("One");
+    let old = a.d.clone();
+    a.change(1, |i| i.open = false);
+    a.change(2, |i| i.mine = false);
+    a.fake.lock().unwrap().issues.push(issue(3, "Three"));
+    a.sync();
+    assert_eq!(a.titles(), ["One", "Three"]);
+    a.d = old;
+    a.shadow = Shadow::of(&a.d);
+    a.sync();
+    a.sync();
+    assert_eq!(a.titles(), ["One", "Three"]);
+    assert!(a.task("One").done);
+    a.planned("One", id);
+}
+
+#[test]
+fn a_github_task_stays_in_its_list() {
+    let mut a = two();
+    let id = a.plan("One");
+    let other = a.d.tasks.iter().find(|t| t.list == 0).unwrap().id;
+    let locked = |r: Result<(), Refusal>| assert!(matches!(r, Err(Refusal::Locked { .. })));
+    locked(a.run(Command::DeleteTask { id }));
+    locked(a.run(Command::MoveTask {
+        id,
+        next_to: other,
+        after: true,
+        list: Some(0),
+    }));
+    // the task window saves the rest and leaves the list
+    let mut edit = a.d.task(id).unwrap().clone();
+    (edit.list, edit.duration_min) = (0, Some(30));
+    a.run(Command::SaveTask { task: edit }).unwrap();
+    assert_eq!(a.task("One").list, a.list);
+    assert_eq!(a.task("One").duration_min, Some(30));
+    a.sync();
+    assert_eq!(a.titles(), ["One", "Two"]);
+    // closed on GitHub, it can go, and does not come back
+    a.change(1, |i| i.open = false);
+    a.sync();
+    a.run(Command::DeleteTask { id }).unwrap();
+    a.sync();
+    assert_eq!(a.titles(), ["Two"]);
+}
+
+#[test]
+fn a_repeat_set_here_leaves_a_task_of_ones_own() {
+    let mut a = two();
+    let id = a.plan("One");
+    a.d.task_mut(id).unwrap().repeat = Repeat::Daily;
+    a.run(Command::ToggleTask { id }).unwrap();
+    a.change(1, |i| i.open = false);
+    a.sync();
+    a.sync();
+    let of_github: Vec<&Task> =
+        a.d.tasks
+            .iter()
+            .filter(|t| t.uid.as_deref() == Some("1"))
+            .collect();
+    assert_eq!(of_github.len(), 1);
+    assert!(of_github[0].done);
+    assert_eq!(a.titles(), ["One", "One", "Two"], "the next time, open");
+}
+
+#[test]
+fn an_account_whose_mark_was_dropped_is_github_again_on_load() {
+    let mut a = two();
+    a.d.accounts[0].server = katlendar_core::sync::github::API.into();
+    let mut v = serde_json::to_value(&a.d).unwrap();
+    v["accounts"][0].as_object_mut().unwrap().remove("github");
+    let d = Data::from_json(&v.to_string()).unwrap();
+    assert!(d.accounts[0].github);
+}
