@@ -114,6 +114,22 @@ fn subtask_rows(
     .inner
 }
 
+/// Which of `rows` (tasks, and how many each is under) a task `held` goes
+/// beside when it is let go at `near`: `near`, or the one over it on the
+/// level of `held`, as a task on a server stays under its parent.
+fn beside(rows: &[(u64, usize)], held: u64, near: u64) -> u64 {
+    let depth_of = |id| rows.iter().find(|r| r.0 == id).map_or(0, |r| r.1);
+    let level = depth_of(held);
+    let Some(at) = rows.iter().position(|r| r.0 == near) else {
+        return near;
+    };
+    rows[..=at]
+        .iter()
+        .rev()
+        .find(|r| r.1 <= level)
+        .map_or(near, |r| r.0)
+}
+
 /// The rail's shelf a panel section stands for, from the section's key.
 fn shelf_of(key: &str) -> Option<Shelf> {
     match key {
@@ -1311,13 +1327,19 @@ impl App {
         let gen: u32 = ctx.data(|d| d.get_temp(gen_id)).unwrap_or(0);
         let target: Option<Option<u64>> = place.and_then(|_| ctx.data(|d| d.get_temp(slot_id)));
         let row_h: f32 = ctx.data(|d| d.get_temp(ids::drag_row_h())).unwrap_or(40.0);
+        // in a list, tasks that are subtasks on their server come under
+        // their parent; a day's group shows each where it is due
+        let rows = match list {
+            Some(_) => self.data.nested(items),
+            None => items.iter().map(|id| (*id, 0)).collect(),
+        };
         // the rows other than the one held, where they are drawn
         let mut others: Vec<(u64, Rect)> = vec![];
         let mut drawn: Vec<Rect> = vec![];
         if a > 0.0 {
             ui.scope(|ui| {
                 ui.set_opacity(a);
-                for &id in items {
+                for &(id, depth) in &rows {
                     let open = target == Some(Some(id));
                     if let Some(r) = self.landing(ui, ids::drop_gap((key, gen, id)), open, row_h) {
                         drawn.push(r);
@@ -1331,7 +1353,17 @@ impl App {
                         held && target.is_some(),
                     );
                     let dim = eased(ctx, ids::drop_gap((key, gen, "dim", id)), held);
-                    let r = self.carried_row(ui, ctx, id, key, tint, lift, dim);
+                    // a subtask on its server is further in than its parent
+                    let x = crate::subtasks::inset(depth, ui.available_width());
+                    let room = Rect::from_min_max(
+                        ui.cursor().min + vec2(x, 0.0),
+                        ui.available_rect_before_wrap().max,
+                    );
+                    let r = ui
+                        .scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
+                            self.carried_row(ui, ctx, id, key, tint, lift, dim)
+                        })
+                        .inner;
                     drawn.push(r);
                     if !held {
                         others.push((id, r));
@@ -1381,9 +1413,14 @@ impl App {
                 ctx.data_mut(|d| d.remove_temp::<Option<u64>>(slot_id));
             }
         }
-        let placed: Option<(u64, bool)> = now.map(|t| match t {
-            Some(next) => (next, false),
-            None => (others[others.len() - 1].0, true),
+        let placed: Option<(u64, bool)> = now.zip(place).map(|(t, held)| {
+            let (near, after) = match t {
+                Some(next) => (next, false),
+                None => (others[others.len() - 1].0, true),
+            };
+            // under a parent it goes after the whole of what it is not under
+            let beside = beside(&rows, held, near);
+            (beside, after || beside != near)
         });
         let released = ctx.input(|i| i.pointer.any_released());
         if let (Some(tid), Some((next_to, after)), true) = (place, placed, released) {

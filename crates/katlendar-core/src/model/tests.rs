@@ -170,6 +170,54 @@ fn frame_filter_matching() {
     assert_eq!(f.filter.specificity(), 3);
 }
 
+/// Tasks that are subtasks on their server come right under their parent,
+/// whatever is odd about it: each is shown once, none is lost.
+#[test]
+fn tasks_under_their_servers_parent() {
+    let mut d = Data {
+        tasks: vec![],
+        ..Data::sample(ymd(11, 16))
+    };
+    let t = |id: u64, list: u64, parent: Option<&str>| Task {
+        id,
+        list,
+        href: Some(format!("h{id}")),
+        parent_href: parent.map(str::to_string),
+        ..Default::default()
+    };
+    d.tasks = vec![
+        t(1, 1, Some("h3")), // before its parent
+        t(2, 1, None),
+        t(3, 1, None),
+        t(4, 1, Some("h1")),   // two deep
+        t(5, 1, Some("gone")), // its parent isn't here
+        t(6, 2, Some("h2")),   // its parent is in another list
+        t(7, 1, Some("h7")),   // its own parent
+        t(8, 1, Some("h9")),   // a ring
+        t(9, 1, Some("h8")),
+        t(10, 1, Some("h3")),
+    ];
+    let all: Vec<u64> = (1..=10).collect();
+    let shown = d.nested(&all);
+    assert_eq!(
+        shown,
+        [
+            (2, 0),
+            (3, 0),
+            (1, 1),
+            (4, 2),
+            (10, 1),
+            (5, 0),
+            (6, 0),
+            (7, 0),
+            (8, 0),
+            (9, 0)
+        ]
+    );
+    // a parent that isn't among those shown
+    assert_eq!(d.nested(&[4, 2]), [(4, 0), (2, 0)]);
+}
+
 fn sessions(d: &Data) -> Vec<String> {
     let mut v: Vec<String> = d
         .events
