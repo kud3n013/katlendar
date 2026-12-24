@@ -114,6 +114,61 @@ pub struct Account {
     /// a ClickUp account, its Lists task lists; the keyring holds the
     /// personal API token the person pasted
     pub clickup: bool,
+    /// a folder of an Obsidian vault on this computer, one task list; the
+    /// keyring holds nothing for it
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vault: Option<VaultOptions>,
+}
+
+/// Which checkbox lines of a vault's notes are tasks.
+#[derive(Clone, Copy, Serialize, Deserialize, Default, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VaultLines {
+    Off,
+    /// the ones with the task tag
+    #[default]
+    Tagged,
+    All,
+}
+
+/// A folder of an Obsidian vault, and what in it is a task.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct VaultOptions {
+    pub folder: String,
+    /// a note with the task tag is a task, and its checkbox lines are its
+    /// subtasks
+    pub notes: bool,
+    pub lines: VaultLines,
+    /// without its `#`
+    pub tag: String,
+    /// the note new tasks are written into, as a path in the folder without
+    /// its ending; not used when only notes are tasks
+    pub new_note: String,
+}
+
+impl Default for VaultOptions {
+    fn default() -> Self {
+        VaultOptions {
+            folder: String::new(),
+            notes: true,
+            lines: VaultLines::Tagged,
+            tag: "task".into(),
+            new_note: "Tasks".into(),
+        }
+    }
+}
+
+impl VaultOptions {
+    pub fn new_note(&self) -> &str {
+        let n = self.new_note.trim().trim_matches('/');
+        let n = n.strip_suffix(".md").unwrap_or(n);
+        if n.is_empty() {
+            "Tasks"
+        } else {
+            n
+        }
+    }
 }
 
 /// An event deleted here that the server still has.
@@ -127,7 +182,9 @@ pub struct PendingDelete {
 impl Account {
     /// The service's name, as a synced list's title starts with it.
     pub fn service(&self) -> &'static str {
-        if self.todoist {
+        if self.vault.is_some() {
+            "Obsidian"
+        } else if self.todoist {
             "Todoist"
         } else if self.clickup {
             "ClickUp"
@@ -147,7 +204,9 @@ impl Account {
     /// logo, or a server for one reached by its address.
     pub fn icon(&self) -> &'static str {
         use crate::icons;
-        if self.todoist {
+        if self.vault.is_some() {
+            icons::OBSIDIAN
+        } else if self.todoist {
             icons::TODOIST
         } else if self.clickup {
             icons::CLICKUP
@@ -158,10 +217,10 @@ impl Account {
         }
     }
 
-    /// A service of tasks alone, signed in to with a pasted token, whose
-    /// collections are all task lists: Todoist or ClickUp.
+    /// A service of tasks alone, whose collections are all task lists:
+    /// Todoist, ClickUp or a vault.
     pub fn tasks_only(&self) -> bool {
-        self.todoist || self.clickup
+        self.todoist || self.clickup || self.vault.is_some()
     }
 
     /// "name @ server" for lists.

@@ -184,7 +184,8 @@ fn task_of(v: &Value) -> Option<FeedTask> {
         raw: Some(v.to_string()),
         extra: Some(TaskExtra {
             tags: tags_of(v),
-            duration_min: minutes(v),
+            duration_min: Some(minutes(v)),
+            earliest: None,
         }),
     })
 }
@@ -939,7 +940,8 @@ mod tests {
             f.extra,
             Some(TaskExtra {
                 tags: vec!["work".into(), "home".into()],
-                duration_min: Some(90)
+                duration_min: Some(Some(90)),
+                earliest: None
             })
         );
         let raw: Value = serde_json::from_str(f.raw.as_deref().unwrap()).unwrap();
@@ -949,7 +951,7 @@ mod tests {
             (f.notes.as_str(), f.priority, f.done, f.due),
             ("no markdown", 0, false, None)
         );
-        assert_eq!(f.extra.as_ref().unwrap().duration_min, None);
+        assert_eq!(f.extra.as_ref().unwrap().duration_min, Some(None));
         let f = &d.tasks[2];
         assert_eq!(
             (f.priority, f.done, f.due),
