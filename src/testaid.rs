@@ -92,6 +92,9 @@ pub struct Aids {
     /// `KATLENDAR_NOTES=<title>=<file>`: the task of that name has the text
     /// of that file as its notes, for long and deep checklists
     pub notes: Option<String>,
+    /// `KATLENDAR_UNDER=<title>=<parent>`: that task is a subtask of the
+    /// other on its server, in its list, and nothing is due *(picture)*
+    pub under: Option<String>,
     /// `KATLENDAR_FOLD=<words>`: the subtasks with those words are folded
     pub fold: Option<String>,
     /// `KATLENDAR_RENAME=<title>[#<n>]`: the task of that name is being
@@ -197,6 +200,7 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         show_task: set("SHOW_TASK"),
         subtasks: set("SUBTASKS"),
         notes: set("NOTES"),
+        under: set("UNDER"),
         fold: set("FOLD"),
         rename: set("RENAME"),
         quick: set("QUICK"),
