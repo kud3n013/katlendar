@@ -2,6 +2,24 @@
 
 use super::*;
 
+/// The times of an event or a task's block; it may end the day after.
+pub(super) fn event_times(
+    ui: &mut egui::Ui,
+    salt: &str,
+    ev: &mut Event,
+    hour12: bool,
+    muted: egui::Color32,
+) {
+    let day = midnight(ev.start.date());
+    let was = ((ev.start - day).num_minutes(), (ev.end - day).num_minutes());
+    let (mut s, mut e) = was;
+    super::pickers::time_range(ui, salt, &mut s, &mut e, true, hour12, muted);
+    if (s, e) != was {
+        ev.start = day + Duration::minutes(s);
+        ev.end = day + Duration::minutes(e);
+    }
+}
+
 impl App {
     pub(super) fn dlg_event(&mut self, ctx: &egui::Context) {
         let Some(mut ed) = self.editor.take() else {
@@ -30,7 +48,7 @@ impl App {
             let ed = std::cell::RefCell::new(&mut ed);
             self.edit_window(
                 ctx,
-                "event_editor",
+                crate::Editor::Event,
                 title,
                 at,
                 focus,
@@ -77,9 +95,8 @@ impl App {
     }
 
     /// The event editor's fields; returns whether to save.
-    fn event_form(&mut self, ui: &mut egui::Ui, ed: &mut EventEdit) -> bool {
+    pub(super) fn event_form(&mut self, ui: &mut egui::Ui, ed: &mut EventEdit) -> bool {
         let is_task = ed.ev.task_id.is_some();
-        let hour12 = self.data.prefs.hour12;
         let look = self.pick_look();
         let muted = self.pal.muted;
         // a read-only event: only Skip and the side notes can change
@@ -121,150 +138,36 @@ impl App {
                 },
                 &mut to_title,
             );
-            let was_all_day = ed.ev.all_day;
-            ui.checkbox(&mut ed.ev.all_day, tr("All day"));
-            if ed.ev.all_day && !was_all_day {
-                ed.ev.start = midnight(ed.ev.start.date());
-                ed.ev.end = ed.ev.start + Duration::days(1);
-            } else if !ed.ev.all_day && was_all_day {
-                ed.ev.start = midnight(ed.ev.start.date()) + Duration::hours(NEW_EVENT_NOON_H);
-                ed.ev.end = ed.ev.start + Duration::minutes(NEW_EVENT_MIN);
+            // a task's block shows the whole task, as its own editor does
+            if let Some(t) = ed.task.as_mut() {
+                return self.task_fields(ui, t, Some(&mut ed.ev));
             }
             editor_grid(ui, "eventgrid", |ui| {
-                editor_label(ui, tr("Date"), muted);
-                ui.horizontal(|ui| {
-                    if ui.small_button(icons::CHEVRON_LEFT).clicked() {
-                        ed.ev.start -= Duration::days(1);
-                        ed.ev.end -= Duration::days(1);
-                    }
-                    ui.label(ed.ev.start.format("%a, %b %-d %Y").to_string());
-                    if ui.small_button(icons::CHEVRON_RIGHT).clicked() {
-                        ed.ev.start += Duration::days(1);
-                        ed.ev.end += Duration::days(1);
-                    }
-                    // moves the whole event, keeping its times and length
-                    if let Some(d) = date_pick(ui, "edate", Some(ed.ev.start.date()), look) {
-                        let by = d - ed.ev.start.date();
-                        ed.ev.start += by;
-                        ed.ev.end += by;
-                    }
-                });
-                ui.end_row();
-                if ed.ev.all_day {
-                    let mut n = (ed.ev.end.date() - ed.ev.start.date()).num_days().max(1);
-                    editor_label(ui, tr("Days"), muted);
-                    ui.add(egui::DragValue::new(&mut n).range(1..=60));
-                    ui.end_row();
-                    ed.ev.end = midnight(ed.ev.start.date()) + Duration::days(n);
-                } else {
-                    let len = ed.ev.end - ed.ev.start;
-                    let (mut sh, mut sm) = (ed.ev.start.hour(), ed.ev.start.minute());
-                    let (mut eh, mut em) = (ed.ev.end.hour(), ed.ev.end.minute());
-                    let start_m = (sh * 60 + sm) as i64;
-                    // the end's list runs a day on from the start, as it may end tomorrow
-                    let time = |ui: &mut egui::Ui,
-                                h: &mut u32,
-                                m: &mut u32,
-                                after: Option<String>|
-                     -> bool {
-                        let mut ch = false;
-                        ui.horizontal(|ui| {
-                            let end = after.is_some();
-                            let (salt, lo, hi, from) = if end {
-                                ("eend", start_m + 15, start_m + 24 * 60, Some(start_m))
-                            } else {
-                                ("estart", 0, 24 * 60 - 15, None)
-                            };
-                            ch |= super::pickers::clock_fields(ui, |ui| {
-                                let hc = ui
-                                    .add(
-                                        egui::DragValue::new(h)
-                                            .range(0..=23)
-                                            .speed(0.1)
-                                            .custom_formatter(|v, _| format!("{:02}", v as u32)),
-                                    )
-                                    .changed();
-                                ui.label(":");
-                                hc | ui
-                                    .add(
-                                        egui::DragValue::new(m)
-                                            .range(0..=59)
-                                            .speed(0.25)
-                                            .custom_formatter(|v, _| format!("{:02}", v as u32)),
-                                    )
-                                    .changed()
-                            });
-                            if let Some(v) =
-                                time_pick(ui, salt, (*h * 60 + *m) as i64, lo, hi, from, hour12)
-                            {
-                                let v = v.rem_euclid(24 * 60) as u32;
-                                (*h, *m) = (v / 60, v % 60);
-                                ch = true;
-                            }
-                            if hour12 {
-                                let h12 = if *h % 12 == 0 { 12 } else { *h % 12 };
-                                let ap = if *h < 12 { "AM" } else { "PM" };
-                                ui.label(
-                                    RichText::new(format!("{h12}:{:02} {ap}", *m)).color(muted),
-                                );
-                            }
-                            if let Some(a) = after {
-                                ui.label(RichText::new(a).color(muted).size(theme::size::SMALL));
-                            }
-                        });
-                        ch
-                    };
-                    editor_label(ui, tr("Start"), muted);
-                    if time(ui, &mut sh, &mut sm, None) {
-                        ed.ev.start = ed.ev.start.date().and_hms_opt(sh, sm, 0).unwrap();
-                        ed.ev.end = ed.ev.start + len;
-                    }
-                    ui.end_row();
-                    let mins = ed.ev.minutes();
-                    let length = if mins % 60 == 0 {
-                        trf("{} h", &[&(mins / 60)])
-                    } else if mins > 60 {
-                        trf("{} h {} min", &[&(mins / 60), &(mins % 60)])
-                    } else {
-                        trf("{} min", &[&mins])
-                    };
-                    editor_label(ui, tr("End"), muted);
-                    if time(ui, &mut eh, &mut em, Some(length)) {
-                        let mut e = ed.ev.start.date().and_hms_opt(eh, em, 0).unwrap();
-                        if e <= ed.ev.start {
-                            e += Duration::days(1);
-                        }
-                        ed.ev.end = e;
-                    }
-                    ui.end_row();
-                }
-                editor_label(ui, tr("Calendar"), muted);
-                let name = self
-                    .data
-                    .calendar(ed.ev.calendar)
-                    .map(|c| c.name.clone())
-                    .unwrap_or_default();
-                egui::ComboBox::from_id_salt("cal")
-                    .selected_text(name)
-                    .show_ui(ui, |ui| {
-                        for c in self.data.calendars.iter().filter(|c| c.writable()) {
-                            ui.selectable_value(
-                                &mut ed.ev.calendar,
-                                c.id,
-                                RichText::new(format!("{} {}", icons::CIRCLE, c.name))
-                                    .color(rgb(c.color)),
-                            );
-                        }
-                    });
-                ui.end_row();
+                self.event_calendar_row(ui, &mut ed.ev);
                 if !is_task {
-                    // a task's block takes its list's colour and its task's repeat
                     editor_label(ui, tr("Colour"), muted);
                     // a label the event carries on its server stands in for the calendar's
                     let (base, tip) = self.data.event_base_color(&ed.ev);
                     swatches(ui, base, &tip, &mut ed.ev.color);
                     ui.end_row();
-                    // a task's block has its task's place, in the task's fields
+                }
+                self.event_when_rows(ui, &mut ed.ev);
+                if !is_task {
+                    let day = ed.ev.start.date();
+                    let label = |ui: &mut egui::Ui, t: &str| editor_label(ui, t, muted);
+                    let tip = tr("Saving adds a copy of this event each time, up to the last one");
+                    repeat_ui::repeat_rows(
+                        ui,
+                        "erep",
+                        &mut ed.repeat,
+                        &mut ed.ends,
+                        day,
+                        look,
+                        false,
+                        &label,
+                        Some(tip),
+                        None,
+                    );
                     editor_label(ui, tr("Location"), muted);
                     place_field(ui, "event", &mut ed.ev.place, open, provider);
                     ui.end_row();
@@ -292,30 +195,8 @@ impl App {
                         place_map(ui, "event", spot, provider);
                         ui.end_row();
                     }
-                    let day = ed.ev.start.date();
-                    let label = |ui: &mut egui::Ui, t: &str| editor_label(ui, t, muted);
-                    let tip = tr("Saving adds a copy of this event each time, up to the last one");
-                    repeat_ui::repeat_rows(
-                        ui,
-                        "erep",
-                        &mut ed.repeat,
-                        &mut ed.ends,
-                        day,
-                        look,
-                        false,
-                        &label,
-                        Some(tip),
-                        None,
-                    );
                 }
             });
-            // a task's block shows the whole task, as its own editor does
-            if let Some(t) = ed.task.as_mut() {
-                ui.add_space(theme::space::SNUG);
-                ui.separator();
-                ui.add_space(theme::space::HAIR);
-                self.task_fields(ui, t);
-            }
         });
         if let (Some(url), Some(at)) = (&maps_link, maps_at) {
             let b = open_place_button(
@@ -378,6 +259,67 @@ impl App {
         save
     }
 
+    /// The calendar an event or a task's block is in.
+    pub(super) fn event_calendar_row(&self, ui: &mut egui::Ui, ev: &mut Event) {
+        editor_label(ui, tr("Calendar"), self.pal.muted);
+        calendar_pick(
+            ui,
+            "cal",
+            self.data.calendars.iter().filter(|c| c.writable()),
+            self.data.calendar(ev.calendar),
+            &mut ev.calendar,
+        );
+        ui.end_row();
+    }
+
+    /// When an event or a task's block is: its day, and its times or, all
+    /// day, how many days it takes.
+    pub(super) fn event_when_rows(&self, ui: &mut egui::Ui, ev: &mut Event) {
+        use crate::controls::{compact, Btn};
+        let muted = self.pal.muted;
+        editor_label(ui, tr("Date"), muted);
+        ui.horizontal(|ui| {
+            // each moves the whole event, keeping its times and length
+            let day = ev.start.date();
+            let mut to = day;
+            let arrow = |ui: &mut egui::Ui, icon| ui.add(compact(ui, Btn::Secondary, icon));
+            if arrow(ui, icons::CHEVRON_LEFT).clicked() {
+                to = day - Duration::days(1);
+            }
+            ui.label(fmt_date(day, App::now().date()));
+            if arrow(ui, icons::CHEVRON_RIGHT).clicked() {
+                to = day + Duration::days(1);
+            }
+            if let Some(d) = date_pick(ui, "edate", Some(day), self.pick_look()) {
+                to = d;
+            }
+            ev.start += to - day;
+            ev.end += to - day;
+        });
+        ui.end_row();
+        editor_label(ui, tr("All day"), muted);
+        if crate::controls::checkbox(ui, &mut ev.all_day, "").changed() {
+            ev.start = midnight(ev.start.date());
+            if ev.all_day {
+                ev.end = ev.start + Duration::days(1);
+            } else {
+                ev.start += Duration::hours(NEW_EVENT_NOON_H);
+                ev.end = ev.start + Duration::minutes(NEW_EVENT_MIN);
+            }
+        }
+        ui.end_row();
+        if ev.all_day {
+            let mut n = (ev.end.date() - ev.start.date()).num_days().max(1);
+            editor_label(ui, tr("Days"), muted);
+            ui.add(egui::DragValue::new(&mut n).range(1..=60));
+            ev.end = midnight(ev.start.date()) + Duration::days(n);
+        } else {
+            editor_label(ui, tr("Time"), muted);
+            event_times(ui, "e", ev, self.data.prefs.hour12, muted);
+        }
+        ui.end_row();
+    }
+
     /// An event's buffer: its calendar's, its own before and after, or none.
     fn event_buffer_row(&self, ui: &mut egui::Ui, ev: &mut Event) {
         #[derive(PartialEq, Clone, Copy)]
@@ -401,7 +343,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             let name = |m: Mode| match m {
-                Mode::Calendar => tr("Calendar's"),
+                Mode::Calendar => tr("Calendar’s"),
                 Mode::Own => tr("Own"),
                 Mode::Off => tr("None"),
             };
@@ -410,7 +352,7 @@ impl App {
                 .selected_text(name(mode))
                 .show_ui(ui, |ui| {
                     for m in [Mode::Calendar, Mode::Own, Mode::Off] {
-                        ui.selectable_value(&mut mode, m, name(m));
+                        crate::controls::pick_value(ui, &mut mode, m, name(m));
                     }
                 });
             if mode != was {

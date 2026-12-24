@@ -253,18 +253,20 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
     );
 }
 
-/// Today's marker, the same in every view: `text` in `on_accent` on an
+/// Today's marker, the same in every view and small month: `text` on an
 /// `accent` capsule `h` tall, round when the text is short (a day's number).
 /// Longer text gets half the height as room at each side. Gives back where
 /// it is.
-fn today_marker(
+pub(crate) fn today_marker(
     p: &egui::Painter,
     center: Pos2,
     text: impl Into<String>,
     font: FontId,
     h: f32,
 ) -> Rect {
-    let g = p.layout_no_wrap(text.into(), font, theme::ON_ACCENT);
+    let accent = crate::controls::accent(p.ctx());
+    let ink = theme::on(accent);
+    let g = p.layout_no_wrap(text.into(), font, ink);
     let tw = g.size().x;
     let w = if tw + 2.0 * theme::space::HAIR <= h {
         h
@@ -272,8 +274,8 @@ fn today_marker(
         tw + h
     };
     let r = Rect::from_center_size(center, vec2(w, h));
-    p.rect_filled(r, h / 2.0, theme::ACCENT);
-    p.galley(r.center() - g.size() / 2.0, g, theme::ON_ACCENT);
+    p.rect_filled(r, h / 2.0, accent);
+    p.galley(r.center() - g.size() / 2.0, g, ink);
     r
 }
 

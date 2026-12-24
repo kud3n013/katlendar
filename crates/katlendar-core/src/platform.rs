@@ -224,6 +224,16 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn a_web_address_reaches_the_opener_whole() {
+        let url = "https://katlendar.date/issues/new#title=A%20b&body=1%0A2%23%26";
+        let cmd = opener(url);
+        let args: Vec<_> = cmd.get_args().collect();
+        assert_eq!(*args.last().unwrap(), url);
+        let before = if cfg!(windows) { 1 } else { 0 };
+        assert_eq!(args.len(), before + 1, "in one piece");
+    }
+
+    #[test]
     fn finds_mcp_beside_release_or_debug_binary() {
         let root = tempfile_dir("mcp-path");
         let debug = root.join("debug");
@@ -354,6 +364,14 @@ mod tests {
 
 /// Opens a web page in the default browser, without waiting for it.
 pub fn open_url(url: &str) {
+    if let Err(e) = opener(url).spawn() {
+        eprintln!("could not open {url}: {e}");
+    }
+}
+
+/// The system's command that opens `url`, which goes to it whole: no shell
+/// reads its `&`, `%` or `#`.
+fn opener(url: &str) -> std::process::Command {
     #[cfg(windows)]
     let mut cmd = {
         // not `cmd /c start`, which would read & in the link as its own
@@ -365,7 +383,6 @@ pub fn open_url(url: &str) {
     let mut cmd = std::process::Command::new("open");
     #[cfg(not(any(windows, target_os = "macos")))]
     let mut cmd = std::process::Command::new("xdg-open");
-    if let Err(e) = cmd.arg(url).spawn() {
-        eprintln!("could not open {url}: {e}");
-    }
+    cmd.arg(url);
+    cmd
 }

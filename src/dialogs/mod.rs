@@ -10,7 +10,7 @@ use crate::strings::{tr, trf};
 use crate::theme;
 use crate::views::midnight;
 use crate::{mix, rgb, App, Cmd, CreateKind, EventEdit, ScopeFor, TaskEdit, COMMANDS};
-use chrono::{Duration, Local, NaiveDate, Timelike};
+use chrono::{Duration, Local, NaiveDate};
 use eframe::egui::{self, pos2, Align, Align2, FontId, Id, Layout, Margin, RichText, Stroke};
 
 mod bars;
@@ -23,7 +23,7 @@ mod pickers;
 mod task_form;
 mod toast;
 pub(crate) use colour::{close as close_own, off_palette, own_dot, own_picker};
-pub(crate) use pickers::{date_field, date_pick, date_popup, time_pick, PickLook};
+pub(crate) use pickers::{date_field, date_pick, date_popup, small_month, MonthClick, PickLook};
 
 /// Where a window of about `size` goes beside the block `r`: to its right,
 /// else its left, else below, else above, kept on screen. Once the window
@@ -108,14 +108,14 @@ fn pick_many(
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show_ui(ui, |ui| {
             // the first row clears every pick
-            if ui.selectable_label(on.is_empty(), none).clicked() && !on.is_empty() {
+            if crate::controls::pick(ui, on.is_empty(), none).clicked() && !on.is_empty() {
                 hit = Some(CLEAR);
             }
             if items.is_empty() {
                 ui.label(RichText::new(tr("Nothing yet; add one with +")).weak());
             }
             for (i, (name, col, ticked)) in items.iter().enumerate() {
-                if pick_row(ui, *ticked, name, *col).clicked() {
+                if crate::controls::pick_look(ui, *ticked, name, *col).clicked() {
                     hit = Some(i);
                 }
             }
@@ -123,25 +123,17 @@ fn pick_many(
     hit
 }
 
-/// One row of a dropdown, the same in every dropdown: the text in its
-/// colour, lit while it is picked.
-pub(crate) fn pick_row(
-    ui: &mut egui::Ui,
-    on: bool,
-    text: &str,
-    col: egui::Color32,
-) -> egui::Response {
-    ui.selectable_label(on, RichText::new(text).color(col))
-}
-
+/// The margin of an editor window, as in every dialog.
+const EDITOR_MARGIN: f32 = theme::space::GROUP;
 /// The event and task editor windows share one size and one layout, so an
 /// event, a task's session and a task look alike wherever they are opened.
-const EDITOR_SIZE: [f32; 2] = [420.0, 540.0];
+/// Their fields are as wide as those of the new block window.
+const EDITOR_SIZE: [f32; 2] = [POPUP_W + 2.0 * EDITOR_MARGIN, 540.0];
 /// Width of the label column in an editor's field grid, shared by the
 /// event and task editors, the new block window and the frame editor.
 const EDITOR_LABEL_W: f32 = 96.0;
-/// Width of the new block window and the frame editor: room for the label
-/// column and a from–to time row.
+/// Width of the fields of every editor: room for the label column and a
+/// from–to time row.
 const POPUP_W: f32 = 420.0;
 
 /// Puts the typing cursor in the field `r`, after its last letter, when
@@ -175,6 +167,7 @@ fn editor_title(ui: &mut egui::Ui, text: &mut String, hint: &str, focus: &mut bo
             .desired_width(f32::INFINITY),
     );
     grab_focus(ui, &r, text.chars().count(), focus);
+    ui.add_space(theme::space::TIGHT);
     r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
 }
 
@@ -205,19 +198,17 @@ pub(crate) fn buffer_pick(
         .selected_text(buffer_len(*value))
         .show_ui(ui, |ui| {
             for m in BUFFER_CHOICES {
-                ui.selectable_value(value, m, buffer_len(m));
+                crate::controls::pick_value(ui, value, m, buffer_len(m));
             }
         });
 }
 
-/// A buffer's length as shown: "None", "15 min" or "2 h".
+/// A buffer's length as shown: "None", "15m" or "2h".
 pub(crate) fn buffer_len(m: i64) -> String {
     if m == 0 {
         tr("None").to_string()
-    } else if m % 60 == 0 {
-        trf("{} h", &[&(m / 60)])
     } else {
-        trf("{} min", &[&m])
+        fmt_duration(m)
     }
 }
 
@@ -351,7 +342,11 @@ fn subtask_row(ui: &mut egui::Ui, notes: &mut String, hint: &str, muted: egui::C
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = theme::space::TIGHT;
         let add = ui
-            .small_button(format!("{} {}", icons::PLUS, tr("Add subtask")))
+            .add(crate::controls::compact(
+                ui,
+                crate::controls::Btn::Ghost,
+                format!("{} {}", icons::PLUS, tr("Add subtask")),
+            ))
             .on_hover_text(tr("Adds a - [ ] line to the notes"));
         if add.clicked() {
             *notes = crate::notes::add_subtask(notes, "");
@@ -400,19 +395,8 @@ struct Pressed {
     keep: bool,
 }
 
-/// Where an editor window keeps whether it is asking about unsaved changes.
-fn asking_id(name: &str) -> egui::Id {
-    egui::ViewportId::from_hash_of(name).0.with("ask")
-}
-
-/// Has the editor window `name` ask whether to drop its unsaved changes,
-/// instead of closing.
-pub(crate) fn ask_discard(ctx: &egui::Context, name: &str) {
-    ctx.data_mut(|d| d.insert_temp(asking_id(name), true));
-}
-
 /// What an editor window offers besides Save and Cancel.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Offer {
     delete: bool,
     /// Some(is it skipped now) shows Skip or Unskip
@@ -425,13 +409,15 @@ struct Offer {
 /// [Delete] [Skip event] … [Cancel] [Save], kept at the foot of the editor
 /// window whatever its size.
 fn editor_buttons(ui: &mut egui::Ui, offer: Offer, asking: bool) -> Pressed {
+    use crate::controls::{button, button_row, Btn};
     let mut out = Pressed::default();
+    // a question stands on its own line over its buttons, so it is never cut
     if asking {
-        // closing would lose what was typed: say so where the buttons were
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(tr("Discard unsaved changes?")).strong());
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                use crate::controls::{button, Btn};
+        ui.label(RichText::new(tr("Discard unsaved changes?")).strong());
+        button_row(
+            ui,
+            |ui| out.discard = ui.add(button(ui, Btn::Danger, tr("Discard"))).clicked(),
+            |ui| {
                 out.save = ui
                     .add(button(ui, Btn::Primary, tr("Save")))
                     .on_hover_text(tr("Ctrl+Enter"))
@@ -440,53 +426,44 @@ fn editor_buttons(ui: &mut egui::Ui, offer: Offer, asking: bool) -> Pressed {
                     .add(button(ui, Btn::Secondary, tr("Keep editing")))
                     .on_hover_text(tr("Esc"))
                     .clicked();
-                out.discard = ui.add(button(ui, Btn::Danger, tr("Discard"))).clicked();
-            });
-        });
+            },
+        );
         return out;
     }
     if let Some(what) = offer.scope {
         // one of a repeat's events: the edit or the deletion may be for the
         // others too
-        let ask = if what == ScopeFor::Delete {
-            tr("Delete")
-        } else {
-            tr("Save changes to")
+        let (ask, kind) = match what {
+            ScopeFor::Delete => (tr("Delete which events?"), Btn::Danger),
+            ScopeFor::Save => (tr("Save changes to which events?"), Btn::Secondary),
         };
         ui.label(RichText::new(ask).strong());
-        ui.horizontal_wrapped(|ui| {
-            for (scope, text) in [
-                (SeriesScope::This, tr("This event")),
-                (SeriesScope::Following, tr("This and following")),
-                (SeriesScope::All, tr("All events")),
-            ] {
-                let kind = if what == ScopeFor::Delete {
-                    crate::controls::Btn::Danger
-                } else {
-                    crate::controls::Btn::Secondary
-                };
-                if ui.add(crate::controls::button(ui, kind, text)).clicked() {
-                    out.scope = Some(scope);
-                    match what {
-                        ScopeFor::Save => out.save = true,
-                        ScopeFor::Delete => out.delete = true,
+        button_row(
+            ui,
+            |ui| {
+                for (scope, text) in [
+                    (SeriesScope::This, tr("This one")),
+                    (SeriesScope::Following, tr("This and following")),
+                    (SeriesScope::All, tr("All")),
+                ] {
+                    if ui.add(button(ui, kind, text)).clicked() {
+                        out.scope = Some(scope);
+                        match what {
+                            ScopeFor::Save => out.save = true,
+                            ScopeFor::Delete => out.delete = true,
+                        }
                     }
                 }
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            },
+            |ui| {
                 out.keep = ui
-                    .add(crate::controls::button(
-                        ui,
-                        crate::controls::Btn::Secondary,
-                        tr("Back"),
-                    ))
+                    .add(button(ui, Btn::Secondary, tr("Cancel")))
                     .on_hover_text(tr("Esc"))
                     .clicked();
-            });
-        });
+            },
+        );
         return out;
     }
-    use crate::controls::{button, button_row, Btn};
     button_row(
         ui,
         |ui| {
@@ -540,9 +517,95 @@ fn pick_one(
         .height(320.0)
         .show_ui(ui, |ui| {
             for (v, text, col) in items {
-                if pick_row(ui, *v == *current, text, *col).clicked() {
+                if crate::controls::pick_look(ui, *v == *current, text, *col).clicked() {
                     *current = *v;
                 }
+            }
+        });
+}
+
+/// A calendar out of `from`.
+fn calendar_pick<'a>(
+    ui: &mut egui::Ui,
+    salt: &str,
+    from: impl Iterator<Item = &'a Calendar>,
+    shown: Option<&Calendar>,
+    current: &mut u64,
+) {
+    egui::ComboBox::from_id_salt(salt)
+        .selected_text(shown.map(|c| c.name.clone()).unwrap_or_default())
+        .height(320.0)
+        .show_ui(ui, |ui| {
+            for c in from {
+                let row = format!("{} {}", icons::CIRCLE, c.name);
+                if crate::controls::pick_look(ui, *current == c.id, &row, rgb(c.color)).clicked() {
+                    *current = c.id;
+                }
+            }
+        });
+}
+
+/// A task's list out of `items`, with a "+" for a new one, whose name it
+/// gives back.
+fn list_pick(
+    ui: &mut egui::Ui,
+    salt: &str,
+    items: &[(u64, String, egui::Color32)],
+    current: &mut u64,
+) -> Option<String> {
+    ui.horizontal(|ui| {
+        pick_one(ui, salt, items, current);
+        add_button(ui, salt, tr("New list"))
+    })
+    .inner
+}
+
+/// Tags ticked in the list of `all`, or typed after the "+".
+fn tag_pick(ui: &mut egui::Ui, salt: &str, all: &[String], tags: &mut Vec<String>) {
+    let has = |tags: &[String], t: &str| tags.iter().any(|x| x.eq_ignore_ascii_case(t));
+    ui.horizontal(|ui| {
+        let text = ui.visuals().text_color();
+        let items: Vec<(String, egui::Color32, bool)> = all
+            .iter()
+            .map(|t| (format!("#{t}"), text, has(tags, t)))
+            .collect();
+        match pick_many(ui, salt, tr("No tags"), &items) {
+            Some(CLEAR) => tags.clear(),
+            Some(i) if items[i].2 => tags.retain(|t| !t.eq_ignore_ascii_case(&all[i])),
+            Some(i) => tags.push(all[i].clone()),
+            None => {}
+        }
+        // a tag is one word, so several typed at once are several tags
+        let typed = add_button(ui, salt, tr("New tag")).unwrap_or_default();
+        for tag in typed.split_whitespace() {
+            let tag = tag.trim_start_matches('#');
+            if !tag.is_empty() && !has(tags, tag) {
+                tags.push(tag.to_string());
+            }
+        }
+    });
+}
+
+fn priority_pick(ui: &mut egui::Ui, salt: &str, priority: &mut u8) {
+    egui::ComboBox::from_id_salt(salt)
+        .selected_text(priority_name(*priority))
+        .show_ui(ui, |ui| {
+            for v in [0u8, 1, 5, 9] {
+                crate::controls::pick_value(ui, priority, v, priority_name(v));
+            }
+        });
+}
+
+/// The lengths a task may be given or a frame may take at most; `none`
+/// names the choice of no length.
+fn length_pick(ui: &mut egui::Ui, salt: &str, none: &str, length: &mut Option<i64>) {
+    let name = |d: Option<i64>| d.map(fmt_duration).unwrap_or_else(|| none.to_string());
+    egui::ComboBox::from_id_salt(salt)
+        .selected_text(name(*length))
+        .show_ui(ui, |ui| {
+            crate::controls::pick_value(ui, length, None, name(None));
+            for m in [15, 30, 45, 60, 90, 120, 180, 240] {
+                crate::controls::pick_value(ui, length, Some(m), name(Some(m)));
             }
         });
 }
@@ -553,32 +616,49 @@ fn color_row(ui: &mut egui::Ui, cal_color: [u8; 3], color: &mut Option<[u8; 3]>)
     swatches(ui, cal_color, tr("Calendar colour"), color);
 }
 
-/// Mo to Su as round toggles over a weekday mask: bit 0 Monday to bit 6
-/// Sunday.
-pub(crate) fn weekday_chips(ui: &mut egui::Ui, days: &mut u8) {
-    repeat_ui::day_chips(ui, days, 1, false);
-}
-
-/// A row of colour dots: the first, `base`, for None, then the palette,
-/// then one of one's own, which unfolds a picker under them. Each dot
-/// takes clicks across 24 px, the smallest target. Where one row doesn't
-/// fit, they go in rows of seven, as in the right-click menu.
+/// The colour dots of an item that takes `base`, its calendar's or list's
+/// colour, while it has none of its own: the first dot is that one, for
+/// None. Tells whether a dot was clicked, rather than the picker used.
 pub(crate) fn swatches(
     ui: &mut egui::Ui,
     base: [u8; 3],
     base_tip: &str,
     color: &mut Option<[u8; 3]>,
-) {
+) -> bool {
+    swatch_grid(ui, Some((base, base_tip)), color)
+}
+
+/// The colour dots of a calendar, list or tag, which always has a colour.
+/// Tells whether a dot was clicked, rather than the picker used.
+pub(crate) fn swatches_of(ui: &mut egui::Ui, color: &mut [u8; 3]) -> bool {
+    let mut c = Some(*color);
+    let clicked = swatch_grid(ui, None, &mut c);
+    *color = c.unwrap_or(*color);
+    clicked
+}
+
+/// Every palette is drawn here: the base colour if there is one, then the
+/// palette, then one of one's own, which unfolds a picker under them. Each
+/// dot takes clicks across 24 px, the smallest target. Where one row
+/// doesn't fit, they go in rows of seven.
+fn swatch_grid(
+    ui: &mut egui::Ui,
+    base: Option<([u8; 3], &str)>,
+    color: &mut Option<[u8; 3]>,
+) -> bool {
     const CELL: f32 = 24.0;
     let key = ui.scope_id().with("own-colour");
-    let own = color.filter(|c| off_palette(*c) && *c != base);
+    let own = color.filter(|c| off_palette(*c) && base.is_none_or(|b| b.0 != *c));
     // (what picking it sets, the colour shown, its name)
     type Dot<'a> = (Option<[u8; 3]>, [u8; 3], &'a str);
-    let dots: Vec<Dot> = std::iter::once((None, base, base_tip))
+    let dots: Vec<Dot> = base
+        .iter()
+        .map(|(c, tip)| (None, *c, *tip))
         .chain(EVENT_COLORS.iter().map(|(c, n)| (Some(*c), *c, tr(n))))
         .collect();
     // the palette and the own-colour dot
     let one_row = ui.available_width() >= CELL * (dots.len() + 1) as f32 + theme::space::SNUG;
+    let mut clicked = false;
     // in a column of its own, as it may stand in a grid's cell
     ui.vertical(|ui| {
         let spacing = ui.spacing().item_spacing;
@@ -600,10 +680,11 @@ pub(crate) fn swatches(
                     }
                     if resp.on_hover_text(*tip).clicked() {
                         *color = *pick;
+                        clicked = true;
                         close_own(ui.ctx(), key);
                     }
                     // in one row the calendar's own colour stands apart
-                    if one_row && k == 0 && i == 0 {
+                    if one_row && base.is_some() && k == 0 && i == 0 {
                         ui.add_space(theme::space::SNUG);
                     }
                 }
@@ -614,10 +695,12 @@ pub(crate) fn swatches(
         }
         // the picker keeps the usual spacing
         ui.spacing_mut().item_spacing = spacing;
-        if let Some(c) = own_picker(ui, key, color.unwrap_or(base)) {
+        let start = color.or(base.map(|b| b.0)).unwrap_or_default();
+        if let Some(c) = own_picker(ui, key, start) {
             *color = Some(c);
         }
     });
+    clicked
 }
 
 /// The place of an event or task, as one line of text. Typing a new
@@ -867,6 +950,21 @@ impl App {
         .collect()
     }
 
+    /// Every tag in use on a task, and the ones in `own`, by name.
+    fn all_tags(&self, own: &[String]) -> Vec<String> {
+        let mut all: Vec<String> = self
+            .data
+            .tasks
+            .iter()
+            .flat_map(|t| &t.tags)
+            .chain(own)
+            .cloned()
+            .collect();
+        all.sort_by_key(|t| t.to_lowercase());
+        all.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        all
+    }
+
     pub fn ui_dialogs(&mut self, ctx: &egui::Context) {
         let had_frame = self.frame_editor.is_some();
         self.dlg_peek(ctx);
@@ -883,6 +981,7 @@ impl App {
         {
             self.dlg_frame(ctx);
         }
+        self.open_waiting();
         self.ui_settings_window(ctx);
         self.dlg_command(ctx);
         self.dlg_new_task(ctx);
@@ -911,7 +1010,7 @@ impl App {
             ));
         let p = match anchor {
             Some(r) => main.min + egui::vec2(r.right() + 12.0, r.top().max(40.0)),
-            None => egui::pos2(main.right() - 400.0, main.top() + 64.0),
+            None => egui::pos2(main.right() - EDITOR_SIZE[0], main.top() + 64.0),
         };
         ctx.data_mut(|d| d.insert_temp(key, p));
         p
@@ -925,7 +1024,7 @@ impl App {
     fn edit_window(
         &mut self,
         ctx: &egui::Context,
-        name: &str,
+        which: crate::Editor,
         title: &str,
         at: egui::Pos2,
         focus: bool,
@@ -933,8 +1032,7 @@ impl App {
         changed: impl Fn(&App) -> bool,
         mut form: impl FnMut(&mut App, &mut egui::Ui) -> bool,
     ) -> Pressed {
-        let ask = asking_id(name);
-        let asking = ctx.data(|d| d.get_temp::<bool>(ask)).unwrap_or(false);
+        let asking = self.asking.contains(&which);
         let choosing = offer.scope.is_some() && !asking;
         let mut builder = egui::ViewportBuilder::default()
             .with_title(title)
@@ -950,16 +1048,23 @@ impl App {
         }
         let mut out = Pressed::default();
         ctx.show_viewport_immediate(
-            egui::ViewportId::from_hash_of(name),
+            egui::ViewportId::from_hash_of(which.name()),
             builder,
             |ui, class| {
                 if class == egui::ViewportClass::EmbeddedWindow {
                     self.own_windows = false;
-                    ui.set_width(EDITOR_SIZE[0] - 28.0);
-                    let save = form(self, ui);
-                    ui.add_space(theme::space::TIGHT);
-                    out = editor_buttons(ui, offer, asking);
-                    out.save |= save;
+                    // the window egui draws has a margin of its own, a
+                    // smaller one
+                    let own = ui.spacing().window_margin.left as f32;
+                    egui::Frame::new()
+                        .inner_margin(EDITOR_MARGIN - own)
+                        .show(ui, |ui| {
+                            ui.set_width(POPUP_W);
+                            let save = form(self, ui);
+                            ui.add_space(theme::space::TIGHT);
+                            out = editor_buttons(ui, offer, asking);
+                            out.save |= save;
+                        });
                     return;
                 }
                 self.own_windows = true;
@@ -974,10 +1079,8 @@ impl App {
                         egui::Frame::new()
                             .fill(self.pal.bg)
                             .inner_margin(egui::Margin {
-                                left: 14,
-                                right: 14,
-                                top: 8,
-                                bottom: 14,
+                                top: theme::space::ITEM as i8,
+                                ..Margin::same(EDITOR_MARGIN as i8)
                             }),
                     )
                     .show(ui, |ui| out = editor_buttons(ui, offer, asking));
@@ -988,10 +1091,8 @@ impl App {
                         egui::Frame::new()
                             .fill(self.pal.bg)
                             .inner_margin(egui::Margin {
-                                left: 14,
-                                right: 14,
-                                top: 14,
                                 bottom: 0,
+                                ..Margin::same(EDITOR_MARGIN as i8)
                             }),
                     )
                     .show(ui, |ui| {
@@ -1012,8 +1113,8 @@ impl App {
                 // its size is the size of what is drawn in it)
                 if ctx.cumulative_pass_nr() < 6 {
                     let want = egui::vec2(
-                        content.x + 28.0,
-                        content.y + 14.0 + foot.response.rect.height(),
+                        content.x + 2.0 * EDITOR_MARGIN,
+                        content.y + EDITOR_MARGIN + foot.response.rect.height(),
                     )
                     .max(EDITOR_SIZE.into());
                     let screen = ctx.input(|i| i.viewport().monitor_size);
@@ -1054,15 +1155,15 @@ impl App {
             } else if out.cancel || out.keep {
                 out.cancel = false;
                 if out.keep {
-                    ctx.data_mut(|d| d.insert_temp(ask, false));
+                    self.asking.remove(&which);
                 }
             }
         } else if out.cancel && changed(self) {
             out.cancel = false;
-            ask_discard(ctx, name);
+            self.asking.insert(which);
         }
         if out.save || out.cancel || out.delete {
-            ctx.data_mut(|d| d.remove_temp::<bool>(ask));
+            self.asking.remove(&which);
         }
         out
     }

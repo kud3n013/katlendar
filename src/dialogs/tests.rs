@@ -329,27 +329,150 @@ fn create_window(kind: CreateKind) -> egui_kittest::Harness<'static, App> {
 #[test]
 fn the_event_and_task_tabs_line_up() {
     use egui_kittest::kittest::Queryable;
-    let ys = |kind, labels: [&str; 3]| -> Vec<f32> {
-        let h = create_window(kind);
-        labels
-            .iter()
-            .map(|l| h.get_by_label(l).rect().min.y)
-            .collect()
+    let at = |h: &egui_kittest::Harness<'static, App>, labels: &[&str]| -> Vec<egui::Pos2> {
+        let at = |l: &&str| h.get_by_label(l).rect().min;
+        labels.iter().map(at).collect()
     };
-    let event = ys(CreateKind::Event, ["Calendar", "Colour", "Time"]);
-    let task = ys(CreateKind::Task, ["List", "Colour", "Time"]);
-    for (a, b) in event.iter().zip(&task) {
-        assert!(
-            (a - b).abs() < 1.0,
-            "the tabs don't line up: {event:?} against {task:?}"
-        );
-    }
+    let same = |a: Vec<egui::Pos2>, b: Vec<egui::Pos2>| {
+        for (p, q) in a.iter().zip(&b) {
+            assert!(
+                (*p - *q).length() < 1.0,
+                "the forms don't line up: {a:?} against {b:?}"
+            );
+        }
+    };
+    same(
+        at(
+            &create_window(CreateKind::Event),
+            &["Calendar", "Colour", "Time", "Repeat"],
+        ),
+        at(
+            &create_window(CreateKind::Task),
+            &["List", "Colour", "Time", "Repeat"],
+        ),
+    );
+    // so do the editors, down to where an event has its time
+    same(
+        at(&editor_with(Form::Event), &["Calendar", "Colour"]),
+        at(&editor_with(Form::Task), &["List", "Colour"]),
+    );
     assert!(
         create_window(CreateKind::Task)
             .query_by_label("Calendar")
             .is_none(),
         "a task picks its list, not a calendar"
     );
+}
+
+/// The forms something is made or edited in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Form {
+    NewTask,
+    NewEvent,
+    Task,
+    Event,
+    /// a task's block
+    Session,
+    Frame,
+}
+
+/// The fields of the editor of `form` drawn headless.
+fn editor_with(form: Form) -> egui_kittest::Harness<'static, App> {
+    let (mut app, tid, sid) = app_with_task();
+    match form {
+        Form::NewTask => return create_window(CreateKind::Task),
+        Form::NewEvent => return create_window(CreateKind::Event),
+        Form::Task => app.edit_task(tid),
+        Form::Event => app.edit_event(700),
+        Form::Session => app.edit_event(sid),
+        Form::Frame => {
+            let day = App::now().date();
+            app.open_new_frame(day, 540, 600, 0, "Deep work".into(), None);
+        }
+    }
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(EDITOR_SIZE[0], 1100.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, app: &mut App| {
+                if let Some(mut ed) = app.task_editor.take() {
+                    app.task_form(ui, &mut ed);
+                    app.task_editor = Some(ed);
+                } else if let Some(mut ed) = app.editor.take() {
+                    app.event_form(ui, &mut ed);
+                    app.editor = Some(ed);
+                } else if let Some(mut ed) = app.frame_editor.take() {
+                    app.frame_form(ui, &mut ed, &mut None);
+                    app.frame_editor = Some(ed);
+                }
+            },
+            app,
+        );
+    h.run_steps(3);
+    h
+}
+
+/// Every form has its fields in the one order, their names in one column.
+#[test]
+fn the_fields_of_every_form_come_in_one_order() {
+    use egui_kittest::kittest::Queryable;
+    const ORDER: [&str; 17] = [
+        "List",
+        "Calendar",
+        "Colour",
+        "Date",
+        "All day",
+        "Time",
+        "Days",
+        "Repeat",
+        "Until",
+        "Tags",
+        "Due",
+        "Priority",
+        "Location",
+        "Buffer",
+        "Duration",
+        "Earliest start",
+        "Flexible",
+    ];
+    let event = ["Calendar", "Colour", "Date", "All day", "Time", "Repeat"];
+    let task = [
+        "List", "Colour", "Repeat", "Tags", "Due", "Priority", "Location",
+    ];
+    for (form, has) in [
+        (Form::NewTask, [&task[..], &["Time"]].concat()),
+        (
+            Form::NewEvent,
+            vec!["Calendar", "Colour", "Time", "Repeat", "Location"],
+        ),
+        (Form::Task, [&task[..], &["Duration", "Flexible"]].concat()),
+        (Form::Event, [&event[..], &["Location", "Buffer"]].concat()),
+        (
+            Form::Session,
+            [&event[..], &task[..], &["Duration"]].concat(),
+        ),
+        (
+            Form::Frame,
+            vec![
+                "Calendar", "Colour", "Time", "Days", "Repeat", "Until", "Tags",
+            ],
+        ),
+    ] {
+        let h = editor_with(form);
+        let seen: Vec<(&str, egui::Pos2)> = ORDER
+            .iter()
+            .filter_map(|l| Some((*l, h.query_by_label(l)?.rect().min)))
+            .collect();
+        for l in has {
+            assert!(seen.iter().any(|s| s.0 == l), "{form:?} has no {l}");
+        }
+        for w in seen.windows(2) {
+            let ((a, p), (b, q)) = (w[0], w[1]);
+            assert!(p.y < q.y, "{form:?}: {a} should be above {b}");
+            assert!((p.x - q.x).abs() < 1.0, "{form:?}: {a} and {b} not in line");
+        }
+    }
 }
 
 /// A task made on the calendar looks like its list, the default one,
@@ -861,4 +984,251 @@ fn the_editors_checklist_ticks_drags_and_opens() {
         "the text field took its place"
     );
     assert_eq!(notes(&h), NOTES);
+}
+
+/// The foot of an editor window, asking about unsaved changes or `scope`.
+fn foot(asking: bool, scope: Option<ScopeFor>) -> egui_kittest::Harness<'static, Pressed> {
+    let offer = Offer {
+        delete: true,
+        skip: None,
+        scope,
+    };
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(EDITOR_SIZE[0], 120.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            move |ui, out: &mut Pressed| {
+                ui.set_width(POPUP_W);
+                *out = editor_buttons(ui, offer, asking);
+            },
+            Pressed::default(),
+        );
+    h.run();
+    h
+}
+
+#[test]
+fn a_question_stands_clear_of_its_buttons() {
+    use egui_kittest::kittest::Queryable;
+    for (asking, scope, ask, row) in [
+        (
+            true,
+            None,
+            "Discard unsaved changes?",
+            &["Discard", "Keep editing", "Save"][..],
+        ),
+        (
+            false,
+            Some(ScopeFor::Delete),
+            "Delete which events?",
+            &["This one", "This and following", "All", "Cancel"][..],
+        ),
+        (
+            false,
+            Some(ScopeFor::Save),
+            "Save changes to which events?",
+            &["This one", "This and following", "All", "Cancel"][..],
+        ),
+    ] {
+        let h = foot(asking, scope);
+        let ask = h.get_by_label(ask).rect();
+        let mut x = -6.0;
+        let top = h.get_by_label(row[0]).rect().top();
+        for b in row {
+            let r = h.get_by_label(b).rect();
+            assert!(r.top() >= ask.bottom(), "{b} runs into the question");
+            assert!((r.top() - top).abs() < 1.0, "{b} is on another line");
+            assert!(r.left() >= x + 6.0, "{b} touches the button before it");
+            x = r.right();
+        }
+        assert!(
+            x <= EDITOR_SIZE[0] - EDITOR_MARGIN,
+            "the row is too wide: {x}"
+        );
+    }
+}
+
+#[test]
+fn the_small_month_turns_and_gives_the_day_clicked() {
+    use egui_kittest::kittest::Queryable;
+    let look = App::new(Some(PathBuf::from("unused.png"))).pick_look();
+    // no month here holds today, whenever the test runs
+    let first = NaiveDate::from_ymd_opt(2001, 5, 1).unwrap();
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(260.0, 260.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            move |ui, got: &mut (Option<NaiveDate>, Option<NaiveDate>)| {
+                let c = small_month(ui, "test", first, None, &[], look);
+                got.0 = got.0.or(c.turn(first));
+                got.1 = got.1.or(c.day);
+            },
+            (None, None),
+        );
+    h.run();
+    h.get_by_label(icons::CHEVRON_LEFT).click();
+    h.run();
+    assert_eq!(h.state().0, NaiveDate::from_ymd_opt(2001, 4, 1));
+    h.get_by_label("Today").click();
+    h.run();
+    assert_eq!(h.state().1, Some(Local::now().date_naive()));
+}
+
+/// The editors drawn in the main window, over an app with two tasks, two
+/// frames and an event of its own; the first task's name is being changed.
+fn editing_a_task(own_windows: bool) -> (egui_kittest::Harness<'static, App>, [u64; 2]) {
+    let (mut app, first, _) = app_with_task();
+    let second = app.data.new_id();
+    app.data.tasks.push(Task {
+        id: second,
+        title: "Second".into(),
+        ..Default::default()
+    });
+    app.own_windows = own_windows;
+    app.edit_task(first);
+    app.task_editor.as_mut().unwrap().task.title = "Changed".into();
+    let h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1100.0, 900.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut App| app.ui_dialogs(ui.ctx()), app);
+    (h, [first, second])
+}
+
+#[test]
+fn opening_another_task_asks_about_unsaved_changes() {
+    use egui_kittest::kittest::Queryable;
+    for (button, open, title) in [
+        ("Discard", 1, "Read"),
+        ("Save", 1, "Changed"),
+        ("Keep editing", 0, "Read"),
+    ] {
+        let (mut h, ids) = editing_a_task(false);
+        let old = h.state().data.task(ids[0]).unwrap().title.clone();
+        h.run_steps(3);
+        h.state_mut().edit_task(ids[1]);
+        h.run_steps(3);
+        let ed = h.state().task_editor.as_ref().unwrap();
+        assert_eq!((ed.task.id, ed.task.title.as_str()), (ids[0], "Changed"));
+        assert!(h.query_by_label("Discard unsaved changes?").is_some());
+
+        h.get_by_label(button).click();
+        h.run_steps(3);
+        let app = h.state();
+        assert_eq!(
+            app.task_editor.as_ref().unwrap().task.id,
+            ids[open],
+            "{button}"
+        );
+        let want = if title == "Read" { old.as_str() } else { title };
+        assert_eq!(app.data.task(ids[0]).unwrap().title, want, "{button}");
+        assert!(app.waiting.is_empty() && app.asking.is_empty(), "{button}");
+        assert!(h.query_by_label("Discard unsaved changes?").is_none());
+    }
+}
+
+#[test]
+fn opening_the_same_task_again_keeps_what_was_typed() {
+    let (mut h, ids) = editing_a_task(false);
+    h.run_steps(3);
+    let app = h.state_mut();
+    app.edit_task(ids[0]);
+    assert_eq!(app.task_editor.as_ref().unwrap().task.title, "Changed");
+    assert!(app.waiting.is_empty() && app.asking.is_empty());
+}
+
+#[test]
+fn an_unchanged_editor_gives_way_at_once() {
+    let (mut h, ids) = editing_a_task(false);
+    let app = h.state_mut();
+    app.task_editor = app.data.task(ids[0]).map(crate::TaskEdit::of);
+    app.edit_task(ids[1]);
+    assert_eq!(app.task_editor.as_ref().unwrap().task.id, ids[1]);
+}
+
+#[test]
+fn every_way_to_open_an_event_or_a_frame_asks_first() {
+    use crate::Editor;
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 11).unwrap();
+    let at = day.and_hms_opt(9, 0, 0).unwrap();
+    let rect = egui::Rect::from_min_size(egui::pos2(9.0, 9.0), egui::vec2(9.0, 9.0));
+    let events: [fn(&mut App, chrono::NaiveDateTime); 3] = [
+        |app, at| app.open_new_event(at, 60, false),
+        |app, at| app.open_new_task_at(at, 60),
+        |app, _| app.duplicate_event(700, None),
+    ];
+    for open in events {
+        let mut app = app_with_event();
+        app.edit_event(700);
+        app.editor.as_mut().unwrap().ev.title = "Changed".into();
+        open(&mut app, at);
+        assert_eq!(app.editor.as_ref().unwrap().ev.title, "Changed");
+        assert!(app.asking.contains(&Editor::Event) && app.waiting.len() == 1);
+    }
+
+    let mut app = app_with_event();
+    app.open_new_frame(day, 540, 600, 0, "Deep work".into(), None);
+    let kept = app.frame_editor.as_ref().unwrap().frame.id;
+    // a block turned into a frame must not land on the frame being edited
+    let block = Some((app.data.event(700).unwrap().clone(), rect));
+    app.open_new_frame(day, 660, 720, 0, "Drawn".into(), block);
+    let ed = app.frame_editor.as_ref().unwrap();
+    assert!(ed.frame.id == kept && ed.from_block.is_none());
+    assert!(app.asking.contains(&Editor::Frame));
+}
+
+/// Inside the main window a frame takes the event editor's place, and a
+/// click on the calendar closes that editor: both ask.
+#[test]
+fn an_event_edited_in_the_main_window_is_not_lost() {
+    use crate::Editor;
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 11).unwrap();
+    let mut app = app_with_event();
+    app.own_windows = false;
+    app.edit_event(700);
+    app.editor.as_mut().unwrap().ev.title = "Changed".into();
+    app.close_inline_editor();
+    assert!(app.editor.is_some() && app.asking.remove(&Editor::Event));
+
+    app.open_new_frame(day, 540, 600, 0, String::new(), None);
+    assert!(app.editor.is_some() && app.frame_editor.is_none());
+    // discarded
+    app.asking.clear();
+    app.editor = None;
+    app.open_waiting();
+    assert!(app.frame_editor.is_some());
+
+    app.frame_editor = None;
+    app.open_new_task_at(day.and_hms_opt(9, 0, 0).unwrap(), 60);
+    assert!(app.editor.is_some(), "a new task opens there too");
+}
+
+/// Saving one of a repeat's events asks which ones before the other opens.
+#[test]
+fn what_waits_stays_through_the_question_of_which_events() {
+    use egui_kittest::kittest::Queryable;
+    let mut app = app_with_event();
+    let ids = weekly_talks(&mut app);
+    app.own_windows = false;
+    app.edit_event(ids[0]);
+    app.editor.as_mut().unwrap().ev.title = "Changed".into();
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1100.0, 900.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut App| app.ui_dialogs(ui.ctx()), app);
+    h.run_steps(3);
+    h.state_mut().edit_event(ids[1]);
+    h.run_steps(3);
+    h.get_by_label("Save").click();
+    h.run_steps(3);
+    assert_eq!(h.state().editor.as_ref().unwrap().ev.id, ids[0]);
+    h.get_by_label("This one").click();
+    h.run_steps(3);
+    let app = h.state();
+    assert_eq!(app.data.event(ids[0]).unwrap().title, "Changed");
+    assert_eq!(app.editor.as_ref().unwrap().ev.id, ids[1]);
+    assert_eq!(app.selected, Some(ids[1]));
 }

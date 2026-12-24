@@ -407,6 +407,7 @@ impl App {
                     (start_h + 2).min(24) * 60,
                     self.data.default_calendar(),
                     String::new(),
+                    None,
                 );
             }
             Cmd::Edit => {
@@ -594,14 +595,14 @@ impl App {
             } else if let Some(f) = self.frame_editor.as_ref() {
                 // a kept frame changed in its window asks before it goes
                 if !f.is_new && f.changed(self.data.frame(f.frame.id)) {
-                    crate::dialogs::ask_discard(ctx, "frame_editor");
+                    self.asking.insert(crate::Editor::Frame);
                 } else {
                     self.frame_editor = None;
                 }
             } else if inline && self.editor.as_ref().is_some_and(|e| e.changed()) {
-                crate::dialogs::ask_discard(ctx, "event_editor");
+                self.asking.insert(crate::Editor::Event);
             } else if inline && self.task_editor.as_ref().is_some_and(|e| e.changed()) {
-                crate::dialogs::ask_discard(ctx, "task_editor");
+                self.asking.insert(crate::Editor::Task);
             } else if inline && (self.editor.take().is_some() || self.task_editor.take().is_some())
             {
             } else if self.peek.take().is_some() {

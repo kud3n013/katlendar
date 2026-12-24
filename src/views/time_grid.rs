@@ -141,7 +141,11 @@ impl App {
             t.due = Some(d);
         }
         self.commit();
-        self.say(ctx, trf("Due date set to {}", &[&d.format("%b %-d")]), true);
+        self.say(
+            ctx,
+            trf("Due date set to {}", &[&fmt_date(d, Self::now().date())]),
+            true,
+        );
     }
 
     /// Lets a deadline go on the all-day rows: it moves to `day`, and that
@@ -161,7 +165,7 @@ impl App {
         if moved {
             self.say(
                 ctx,
-                trf("Due date set to {}", &[&day.format("%b %-d")]),
+                trf("Due date set to {}", &[&fmt_date(day, Self::now().date())]),
                 true,
             );
         }
@@ -404,7 +408,7 @@ impl App {
                 if refused == Some(true) {
                     tr("This frame keeps other tasks out")
                 } else {
-                    tr("Not in this frame's filter")
+                    tr("Not in this frame’s filter")
                 },
                 FontId::proportional(theme::size::CAPTION),
                 self.pal.muted,
@@ -527,7 +531,8 @@ impl App {
         hp.text(
             pos2(x0 - 8.0, hrect.top() + 22.0),
             Align2::RIGHT_CENTER,
-            format!("W{}", days[0].iso_week().week()),
+            // beside the first day, and its week's when more than one is shown
+            trf("W{}", &[&self.data.prefs.week_number(days[0])]),
             FontId::proportional(theme::size::CAPTION),
             self.pal.muted,
         );
@@ -1053,7 +1058,7 @@ impl App {
                         .text(
                             at,
                             Align2::LEFT_TOP,
-                            trf("Buffer {} min", &[&mins]),
+                            trf("Buffer {}", &[&fmt_duration(mins)]),
                             FontId::proportional(theme::size::CAPTION),
                             self.pal.muted,
                         );
@@ -1458,7 +1463,7 @@ impl App {
                     if let Some(d) = self.undo.pop() {
                         self.data = d;
                     }
-                    self.warn(&ctx, trf("\"{}\" keeps other tasks out", &[&name]));
+                    self.warn(&ctx, trf("“{}” keeps other tasks out", &[&name]));
                 }
                 Some(Drag::Move { id, .. }) => {
                     let sched = self
@@ -1600,13 +1605,13 @@ impl App {
                     self.paste_at(t, Some(false));
                     ui.close();
                 }
-                if m.item(ui, icons::CALENDAR_PLUS, tr("Create new event"), false)
+                if m.item(ui, icons::CALENDAR_PLUS, tr("New event…"), false)
                     .clicked()
                 {
                     self.open_new_event(t, NEW_EVENT_MIN, false);
                     ui.close();
                 }
-                if m.item(ui, icons::SQUARE_CHECK, tr("Create new task"), false)
+                if m.item(ui, icons::SQUARE_CHECK, tr("New task…"), false)
                     .clicked()
                 {
                     self.open_new_task_at(t, self.data.prefs.default_task_min);
@@ -1637,7 +1642,7 @@ impl App {
                         ui.close();
                     }
                 } else if m
-                    .item(ui, icons::CALENDAR_DAYS, tr("New frame here"), false)
+                    .item(ui, icons::CALENDAR_DAYS, tr("New frame…"), false)
                     .clicked()
                 {
                     let s = (t - midnight(t.date())).num_minutes();
@@ -1647,6 +1652,7 @@ impl App {
                         (s + 60).min(24 * 60),
                         self.data.default_calendar(),
                         String::new(),
+                        None,
                     );
                     ui.close();
                 }
@@ -1746,7 +1752,7 @@ impl App {
                     if ctx.input(|i| i.pointer.any_released()) {
                         match kept_out {
                             Some(name) => {
-                                self.warn(&ctx, trf("\"{}\" keeps other tasks out", &[&name]))
+                                self.warn(&ctx, trf("“{}” keeps other tasks out", &[&name]))
                             }
                             // a deadline pulled down asks first: the
                             // session would sit beside a deadline that stays

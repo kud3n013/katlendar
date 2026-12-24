@@ -117,7 +117,7 @@ pub fn poll(p: &Pending) -> Result<Option<Granted>, SyncError> {
     match status {
         200 => parse_granted(&body)
             .map(Some)
-            .ok_or_else(|| SyncError::Other(tr("The server's answer could not be read.").into())),
+            .ok_or_else(|| SyncError::Other(tr("The server’s answer could not be read.").into())),
         404 => Ok(None),
         code => Err(SyncError::Other(trf(
             "The server answered with error {}.",

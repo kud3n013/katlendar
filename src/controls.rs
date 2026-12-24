@@ -1,7 +1,7 @@
 //! The buttons of docs/design.md › Buttons. Every button in the app is made
 //! here, so they share one height, padding, corner and set of colours.
 //!
-//! - `Primary`: the accent fill, white text. The action Return runs; one per
+//! - `Primary`: the accent fill, white text (dark on a pale main colour). The action Return runs; one per
 //!   window, rightmost, never destructive.
 //! - `Secondary`: the neutral fill. Cancel and every other action.
 //! - `Danger`: a secondary button with red text, for removing things. In a
@@ -11,6 +11,7 @@
 use crate::theme;
 use eframe::egui::{self, Color32, Id, RichText, Stroke};
 use egui::class::HasClasses as _;
+use egui::emath::GuiRounding as _;
 use egui::theme::{DefaultStyle, StyleProvider};
 use egui::widget_style::{CheckboxStyle, StyleArgs, TextEditStyle, WidgetState};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -93,35 +94,146 @@ impl StyleProvider<TextEditStyle> for FocusRing {
 impl StyleProvider<CheckboxStyle> for FocusRing {
     fn style(&mut self, args: &StyleArgs<'_>) -> CheckboxStyle {
         let mut s: CheckboxStyle = StyleProvider::<CheckboxStyle>::style(&mut DefaultStyle, args);
-        s.checkbox_frame.stroke = edge(args.style.visuals.dark_mode);
+        if args.classes.has_class(OWN_BOX) {
+            // `checkbox` paints the box itself
+            s.checkbox_frame.fill = Color32::TRANSPARENT;
+            s.checkbox_frame.stroke = Stroke::NONE;
+            s.check_stroke = Stroke::NONE;
+        } else {
+            s.checkbox_frame.stroke = edge(args.style.visuals.dark_mode);
+        }
         s
     }
 }
 
-/// A radio button with a `control_edge` ring. egui paints the ring from
-/// the widget visuals, where an edge would also outline every button, so
-/// it is set only around this one.
-pub fn radio_value<V: PartialEq>(
+/// Marks a checkbox whose box [`checkbox`] paints.
+const OWN_BOX: &str = "katlendar-own-box";
+
+/// A checkbox: `ui.checkbox` with the app's own box ([`paint_tick_box`]),
+/// filled with the accent when ticked. egui's style hook is not told
+/// whether a box is ticked, so it can't do this for a bare `ui.checkbox`.
+pub fn checkbox<'a>(
     ui: &mut egui::Ui,
-    current: &mut V,
-    alt: V,
-    text: impl Into<egui::WidgetText>,
+    checked: &'a mut bool,
+    text: impl egui::IntoAtoms<'a>,
 ) -> egui::Response {
-    let ring = edge(ui.visuals().dark_mode);
-    ui.scope(|ui| {
-        let w = &mut ui.visuals_mut().widgets;
-        for v in [&mut w.inactive, &mut w.hovered, &mut w.active] {
-            v.bg_stroke = ring;
-        }
-        ui.radio_value(current, alt, text)
-    })
-    .inner
+    let was = *checked;
+    let resp = ui.add(egui::Checkbox::new(checked, text).with_class(OWN_BOX));
+    // a click flips it, and is the only change there is
+    let now = was != resp.changed();
+    if ui.is_rect_visible(resp.rect) {
+        let s = ui.spacing().icon_width;
+        let r = egui::Rect::from_center_size(
+            egui::pos2(resp.rect.left() + s / 2.0, resp.rect.center().y),
+            egui::Vec2::splat(s),
+        );
+        paint_own_box(ui, r, now, &resp, ui.visuals().window_fill);
+    }
+    resp
 }
 
-fn accent(ui: &egui::Ui) -> Color32 {
-    ui.ctx()
-        .data(|d| d.get_temp(accent_id()))
+/// The tick box in front of a task: 16 px, and the whole 24 px square
+/// around it takes the click. `name` is the task's, for screen readers.
+pub fn task_check(ui: &mut egui::Ui, on: &mut bool, name: &str) -> egui::Response {
+    let (r, mut resp) = ui.allocate_exact_size(egui::Vec2::splat(24.0), egui::Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let done = *on;
+    resp.widget_info(|| {
+        egui::WidgetInfo::selected(egui::accesskit::Role::CheckBox, ui.is_enabled(), done, name)
+    });
+    let b = egui::Rect::from_center_size(r.center(), egui::Vec2::splat(16.0));
+    paint_own_box(ui, b, done, &resp, ui.visuals().panel_fill);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Paints the box of a checkbox in the accent: hovered as far as `resp`
+/// is, and ringed while it has the keyboard.
+fn paint_own_box(ui: &egui::Ui, r: egui::Rect, done: bool, resp: &egui::Response, page: Color32) {
+    let look = TickLook {
+        fill: accent(ui.ctx()),
+        edge: edge(ui.visuals().dark_mode).color,
+        side: page,
+        hot: ui.ctx().animate_bool_with_time(
+            resp.id.with("hot"),
+            resp.hovered(),
+            crate::motion::HOVER.secs(),
+        ),
+    };
+    paint_tick_box(ui.painter(), r, done, look);
+    if resp.has_focus() {
+        let ring = r.expand(theme::space::HAIR + theme::stroke::FOCUS / 2.0);
+        theme::stroke_squircle(
+            ui.painter(),
+            ring,
+            ring.width() * 0.32,
+            Stroke::new(theme::stroke::FOCUS, look.fill),
+        );
+    }
+}
+
+/// The person's main colour, as noted by [`set_accent`].
+pub fn accent(ctx: &egui::Context) -> Color32 {
+    ctx.data(|d| d.get_temp(accent_id()))
         .unwrap_or(theme::ACCENT)
+}
+
+/// A choice in a menu, dropdown or row of chips, filled with the accent
+/// while it is `on`. Its text is then in the colour that reads on the
+/// accent, whatever colour it has at rest: egui alone would keep the text
+/// colour the app sets for everything. So no choice is drawn with
+/// `ui.selectable_label` or `ui.selectable_value`.
+pub fn pick(ui: &mut egui::Ui, on: bool, text: impl Into<RichText>) -> egui::Response {
+    let mut text = text.into();
+    if on {
+        text = text.color(theme::on(accent(ui.ctx())));
+    }
+    ui.add(egui::Button::selectable(on, text))
+}
+
+/// A [`pick`] that sets `current` to `value`.
+pub fn pick_value<T: PartialEq>(
+    ui: &mut egui::Ui,
+    current: &mut T,
+    value: T,
+    text: impl Into<RichText>,
+) -> egui::Response {
+    let mut r = pick(ui, *current == value, text);
+    if r.clicked() && *current != value {
+        *current = value;
+        r.mark_changed();
+    }
+    r
+}
+
+/// A [`pick`] of a list, calendar or tag: the icon that leads `text` is in
+/// its colour `col`, the name in the text colour. Picked, both are in the
+/// colour that reads on the accent.
+pub fn pick_look(ui: &mut egui::Ui, on: bool, text: &str, col: Color32) -> egui::Response {
+    let icon = text
+        .chars()
+        .next()
+        .filter(|c| ('\u{e000}'..='\u{f8ff}').contains(c))
+        .map_or(0, char::len_utf8);
+    let (icon, name) = text.split_at(icon);
+    let (col, ink) = if on {
+        let ink = theme::on(accent(ui.ctx()));
+        (ink, ink)
+    } else {
+        (col, ui.visuals().text_color())
+    };
+    let mut job = egui::text::LayoutJob::default();
+    for (part, c) in [(icon, col), (name, ink)] {
+        RichText::new(part).color(c).append_to(
+            &mut job,
+            ui.style(),
+            egui::TextStyle::Button.into(),
+            egui::Align::Center,
+        );
+    }
+    ui.add(egui::Button::selectable(on, job))
 }
 
 /// A button 28 px tall in UI text.
@@ -138,8 +250,8 @@ fn make(ui: &egui::Ui, kind: Btn, text: String, size: f32, height: f32) -> egui:
     let dark = ui.visuals().dark_mode;
     let words = RichText::new(text).size(size);
     let b = match kind {
-        Btn::Primary => egui::Button::new(words.color(Color32::WHITE))
-            .fill(accent(ui))
+        Btn::Primary => egui::Button::new(words.color(theme::on(accent(ui.ctx()))))
+            .fill(accent(ui.ctx()))
             .stroke(Stroke::NONE),
         Btn::Secondary => egui::Button::new(words),
         Btn::Danger => egui::Button::new(words.color(theme::danger(dark))),
@@ -190,7 +302,7 @@ pub fn segmented(ui: &mut egui::Ui, selected: usize, labels: &[&str]) -> Vec<egu
         );
         let on = i == selected;
         if on {
-            p.rect_filled(r, theme::radius::CONTROL - pad, v.window_fill);
+            p.rect_filled(r, theme::radius::CONTROL - pad, v.panel_fill);
             p.rect_stroke(
                 r,
                 theme::radius::CONTROL - pad,
@@ -231,6 +343,38 @@ pub fn button_row<R>(
     .inner
 }
 
+/// The frame of a dialog, question or editor drawn over the main window:
+/// a popup's look with `GROUP` (16) inside.
+pub fn dialog_frame(style: &egui::Style) -> egui::Frame {
+    egui::Frame::popup(style).inner_margin(theme::space::GROUP)
+}
+
+/// The frame of a bar that floats over the page: a message, or the notice
+/// of a new version. Its buttons are [`compact`] and its row is [`bar_row`].
+pub fn bar_frame(style: &egui::Style) -> egui::Frame {
+    egui::Frame::popup(style).inner_margin(egui::Margin::symmetric(
+        theme::space::INSET as i8,
+        theme::space::ITEM as i8,
+    ))
+}
+
+/// The row inside a [`bar_frame`], `height` tall from the start (at least a
+/// [`compact`] button), so text that comes before a button is centred on it.
+pub fn bar_row<R>(ui: &mut egui::Ui, height: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let font = egui::FontId::proportional(theme::size::BODY);
+    let button = ui.ctx().fonts_mut(|f| f.row_height(&font)) + 2.0 * ui.spacing().button_padding.y;
+    ui.horizontal(|ui| {
+        ui.set_min_height(height.max(button).max(COMPACT));
+        add(ui)
+    })
+    .inner
+}
+
+/// The title a dialog without a title bar starts with.
+pub fn dialog_title(ui: &mut egui::Ui, text: impl Into<String>) -> egui::Response {
+    ui.label(RichText::new(text).font(theme::bold(theme::size::TITLE)))
+}
+
 /// How a tick box is painted: its colours, and how far it is hovered.
 #[derive(Clone, Copy)]
 pub struct TickLook {
@@ -247,29 +391,19 @@ pub struct TickLook {
 /// The box of a task or a subtask, in `r`: a squircle, like every other
 /// box in the app. Open, an outline that turns `fill` while hovered, with
 /// a faint tick of what a click does; done, filled with `fill` under a
-/// white tick.
+/// tick in the colour that reads on it.
 pub fn paint_tick_box(p: &egui::Painter, r: egui::Rect, done: bool, look: TickLook) {
     let s = r.width();
     let radius = s * 0.32;
-    let c = r.center();
-    let tick = vec![
-        c + egui::vec2(-0.24 * s, 0.01 * s),
-        c + egui::vec2(-0.07 * s, 0.18 * s),
-        c + egui::vec2(0.25 * s, -0.16 * s),
-    ];
-    let line = (s * 0.12).clamp(1.5, theme::stroke::FOCUS);
     let hot = look.hot;
     if done {
         // a little lighter while hovered, so it still answers the pointer
         theme::fill_squircle(p, r, radius, theme::mix(look.fill, look.side, 0.15 * hot));
-        p.add(egui::Shape::line(tick, Stroke::new(line, Color32::WHITE)));
+        paint_tick(p, r, theme::on(look.fill));
     } else {
         if hot > 0.0 {
             theme::fill_squircle(p, r, radius, look.fill.gamma_multiply(0.10 * hot));
-            p.add(egui::Shape::line(
-                tick,
-                Stroke::new(line, look.fill.gamma_multiply(0.55 * hot)),
-            ));
+            paint_tick(p, r, look.fill.gamma_multiply(0.55 * hot));
         }
         let inset = r.shrink(0.75);
         theme::stroke_squircle(
@@ -279,6 +413,19 @@ pub fn paint_tick_box(p: &egui::Painter, r: egui::Rect, done: bool, look: TickLo
             Stroke::new(1.5, theme::mix(look.edge, look.fill, hot)),
         );
     }
+}
+
+/// The icon font's tick, its ink centred in the box `r`. The font's line is
+/// thin at this size, so it is laid down twice, one screen pixel apart.
+fn paint_tick(p: &egui::Painter, r: egui::Rect, color: Color32) {
+    let font = egui::FontId::proportional(r.width() * 0.88);
+    let g = p.layout_no_wrap(crate::icons::CHECK.to_string(), font, color);
+    let ppp = p.pixels_per_point();
+    let px = 1.0 / ppp;
+    let ink = g.mesh_bounds.center().to_vec2() + egui::vec2(px / 2.0, 0.0);
+    let at = (r.center() - ink).round_to_pixels(ppp);
+    p.galley(at, g.clone(), color);
+    p.galley(at + egui::vec2(px, 0.0), g, color);
 }
 
 /// Rows a person can drag into another order. Each row is drawn through
@@ -388,4 +535,133 @@ pub fn paint_slot(p: &egui::Painter, rows: &[egui::Rect], slot: usize, accent: C
         });
     let bar = egui::Rect::from_min_max(egui::pos2(l, y - 1.0), egui::pos2(r, y + 1.0));
     p.rect_filled(bar, 1.0, accent);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The colours of the text drawn by `add`, with the app's own text
+    /// colour set for everything, as `App::frame` does.
+    fn inks(accent: Color32, add: impl Fn(&mut egui::Ui)) -> Vec<Color32> {
+        let ctx = egui::Context::default();
+        crate::fonts::apply(&ctx, "");
+        ctx.global_style_mut(|s| s.visuals.override_text_color = Some(theme::INK));
+        let mut out = vec![];
+        for _ in 0..2 {
+            out.clear();
+            let mut drawn = ctx.run_ui(Default::default(), |ui| {
+                set_accent(ui.ctx(), accent);
+                add(ui);
+            });
+            drawn.textures_delta.clear();
+            for s in drawn.shapes {
+                if let egui::Shape::Text(t) = s.shape {
+                    out.extend(t.galley.job.sections.iter().map(|x| x.format.color));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_picked_row_reads_on_the_accent_whatever_its_colour() {
+        let (own, yellow) = (Color32::from_rgb(0x78, 0x7a, 0xf0), Color32::YELLOW);
+        let list = format!("{} Work", crate::icons::CIRCLE);
+        for (accent, on) in [(theme::ACCENT, theme::ON_ACCENT), (yellow, theme::INK)] {
+            let picked = inks(accent, |ui| {
+                pick(ui, true, "Week");
+                pick(ui, true, RichText::new("#admin").color(own));
+                pick_look(ui, true, &list, own);
+            });
+            // icon and name, now of one colour, may come as one piece
+            assert!(picked.len() >= 3);
+            assert!(picked.iter().all(|c| *c == on), "{picked:?}");
+        }
+        // at rest only the icon keeps the list's colour
+        let rest = inks(theme::ACCENT, |ui| {
+            pick_look(ui, false, &list, own);
+        });
+        assert_eq!(rest, [own, theme::INK]);
+    }
+
+    #[test]
+    fn every_ticked_box_has_the_same_tick() {
+        for (accent, on) in [
+            (theme::ACCENT, theme::ON_ACCENT),
+            (Color32::YELLOW, theme::INK),
+        ] {
+            let ticks = inks(accent, |ui| {
+                checkbox(ui, &mut true, ());
+                task_check(ui, &mut true, "Task");
+            });
+            // each is laid down twice
+            assert_eq!(ticks, [on; 4]);
+        }
+        let open = inks(theme::ACCENT, |ui| {
+            checkbox(ui, &mut false, ());
+            task_check(ui, &mut false, "Task");
+        });
+        assert_eq!(open, []);
+    }
+
+    #[test]
+    fn a_checkbox_flips_by_box_and_by_text() {
+        use egui_kittest::{kittest::Queryable, Harness};
+        let mut h = Harness::builder()
+            .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+            .build_ui_state(
+                |ui, (on, changes): &mut (bool, u32)| {
+                    if checkbox(ui, on, "Due today").changed() {
+                        *changes += 1;
+                    }
+                },
+                (false, 0),
+            );
+        h.run_steps(2);
+        let r = h.get_by_label("Due today").rect();
+        for (i, x) in [r.left() + 6.0, r.right() - 6.0].into_iter().enumerate() {
+            let at = egui::pos2(x, r.center().y);
+            h.event(egui::Event::PointerMoved(at));
+            for pressed in [true, false] {
+                h.event(egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                });
+            }
+            h.run_steps(3);
+            assert_eq!(*h.state(), (i == 0, i as u32 + 1));
+        }
+    }
+
+    /// egui's own choices keep the app's text colour on the accent, so
+    /// every one is made with [`pick`], [`pick_value`] or [`pick_look`]. A
+    /// bare checkbox has egui's grey box, so those are [`checkbox`].
+    #[test]
+    fn every_choice_is_made_here() {
+        let mut dirs = vec![std::path::PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src"
+        ))];
+        while let Some(dir) = dirs.pop() {
+            for f in std::fs::read_dir(dir).unwrap() {
+                let f = f.unwrap().path();
+                if f.is_dir() {
+                    dirs.push(f);
+                } else if !f.ends_with("controls.rs") {
+                    let s = std::fs::read_to_string(&f).unwrap_or_default();
+                    for name in [
+                        ".selectable_label(",
+                        ".selectable_value(",
+                        ".checkbox(",
+                        "Checkbox::",
+                    ] {
+                        assert!(!s.contains(name), "{} in {}", name, f.display());
+                    }
+                }
+            }
+        }
+    }
 }

@@ -2,6 +2,7 @@
 //! usual patterns and, once Custom is picked, rows under it for every so
 //! many days, weeks, months or years, which days, and how it ends.
 
+use crate::controls::{compact, Btn};
 use crate::dialogs::{date_popup, PickLook};
 use crate::model::*;
 use crate::strings::{tr, trf};
@@ -117,16 +118,13 @@ pub(crate) fn repeat_rows(
         .show_ui(ui, |ui| {
             ui.set_min_width(220.0);
             for v in presets {
-                if ui
-                    .selectable_label(!custom && *r == v, v.label_on(Some(day)))
-                    .clicked()
-                {
+                if crate::controls::pick(ui, !custom && *r == v, v.label_on(Some(day))).clicked() {
                     *r = v;
                     custom = false;
                 }
             }
             ui.separator();
-            if ui.selectable_label(custom, tr("Custom")).clicked() && !custom {
+            if crate::controls::pick(ui, custom, tr("Custom")).clicked() && !custom {
                 let mut rule = r.rule().unwrap_or_default();
                 if rule.unit == Unit::Week && rule.days == 0 {
                     rule.days = start_bit(day);
@@ -151,7 +149,7 @@ pub(crate) fn repeat_rows(
                 .selected_text(rule.unit.name(n))
                 .show_ui(ui, |ui| {
                     for u in Unit::ALL {
-                        ui.selectable_value(&mut rule.unit, u, u.name(n));
+                        crate::controls::pick_value(ui, &mut rule.unit, u, u.name(n));
                     }
                 });
         });
@@ -177,8 +175,8 @@ pub(crate) fn repeat_rows(
                 egui::ComboBox::from_id_salt((salt, "monthby"))
                     .selected_text(shown)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut rule.by_weekday, false, on_day);
-                        ui.selectable_value(&mut rule.by_weekday, true, on_nth);
+                        crate::controls::pick_value(ui, &mut rule.by_weekday, false, on_day);
+                        crate::controls::pick_value(ui, &mut rule.by_weekday, true, on_nth);
                     });
                 ui.end_row();
             }
@@ -249,13 +247,14 @@ fn ends_field(
             .selected_text(name(pick.mode))
             .show_ui(ui, |ui| {
                 for m in modes {
-                    ui.selectable_value(&mut pick.mode, *m, name(*m));
+                    crate::controls::pick_value(ui, &mut pick.mode, *m, name(*m));
                 }
             });
         match pick.mode {
             ON => {
+                let shown = fmt_date(pick.until, crate::App::now().date());
                 let b = ui
-                    .button(pick.until.format("%b %-d, %Y").to_string())
+                    .add(compact(ui, Btn::Secondary, shown))
                     .on_hover_text(tr("Pick the last day"));
                 if let Some(d) =
                     date_popup(ui, &b, &format!("{salt}_until"), Some(pick.until), look)
@@ -302,7 +301,7 @@ pub(crate) fn day_chips(ui: &mut egui::Ui, days: &mut u8, first_day: u8, keep_on
             let at = (first_day + i + 6) % 7;
             let bit = 1u8 << at;
             let on = *days & bit != 0;
-            if ui.selectable_label(on, names[at as usize]).clicked()
+            if crate::controls::pick(ui, on, names[at as usize]).clicked()
                 && !(keep_one && on && *days & 0x7f == bit)
             {
                 *days ^= bit;

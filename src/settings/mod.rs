@@ -47,9 +47,10 @@ const CONTROL_W: f32 = 390.0;
 /// The widest a page's content gets, so a row's name and its control stay
 /// close enough to read across in a wide window.
 const PAGE_MAX_W: f32 = 680.0;
-/// A settings row, and a result of the settings search.
+/// A row of one line, and one of two (a frame, a search result), on every
+/// page. Rows are parted by room, not by lines.
 const ROW_H: f32 = 36.0;
-const RESULT_H: f32 = 56.0;
+const ROW2_H: f32 = 56.0;
 
 /// The order pages are listed in search results.
 const SEARCH_ORDER: [(Page, &str); 14] = [
@@ -97,8 +98,9 @@ pub fn search_words(q: &str) -> Vec<String> {
 
 /// Whether every word appears somewhere in `texts`, ignoring case.
 pub fn search_hit(words: &[String], texts: &[&str]) -> bool {
-    let hay = texts.join(" ").to_lowercase();
-    words.iter().all(|w| hay.contains(w.as_str()))
+    // typed with a straight apostrophe, shown with a curly one
+    let hay = texts.join(" ").to_lowercase().replace('’', "'");
+    words.iter().all(|w| hay.contains(&w.replace('’', "'")))
 }
 
 /// While searching: whether this item matches, drawing its page's heading
@@ -144,11 +146,14 @@ fn page_result(ui: &mut egui::Ui, page: Page, title: &str, desc: &str, extra: &[
         return;
     }
     let (muted, text) = (ui.visuals().weak_text_color(), ui.visuals().text_color());
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), RESULT_H), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW2_H), Sense::click());
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        ui.painter()
-            .rect_filled(r, 8.0, mix(ui.visuals().panel_fill, text, 0.05));
+        ui.painter().rect_filled(
+            r,
+            theme::radius::BLOCK,
+            mix(ui.visuals().panel_fill, text, 0.05),
+        );
     }
     let p = ui.painter();
     p.text(
@@ -158,11 +163,18 @@ fn page_result(ui: &mut egui::Ui, page: Page, title: &str, desc: &str, extra: &[
         FontId::proportional(theme::size::TITLE),
         text,
     );
-    p.text(
-        r.left_center() + vec2(0.0, 12.0),
-        egui::Align2::LEFT_CENTER,
-        desc,
-        FontId::proportional(theme::size::BODY),
+    // cut short before the arrow; whole on hover
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        desc.to_string(),
+        FontId::proportional(theme::size::LABEL),
+        muted,
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width((r.width() - 40.0).max(0.0));
+    let line = p.layout_job(job);
+    let cut = line.elided;
+    p.galley(
+        egui::pos2(r.left(), r.center().y + 12.0 - line.size().y / 2.0),
+        line,
         muted,
     );
     p.text(
@@ -172,6 +184,7 @@ fn page_result(ui: &mut egui::Ui, page: Page, title: &str, desc: &str, extra: &[
         FontId::proportional(theme::size::UI),
         muted,
     );
+    let resp = if cut { resp.on_hover_text(desc) } else { resp };
     if resp.clicked() {
         ui.data_mut(|d| d.get_temp_mut_or_default::<Find>(find_id()).jump = Some(page));
     }
@@ -195,6 +208,65 @@ fn search_field(ui: &mut egui::Ui, text: &mut String, hint: &str, width: f32) {
     }
 }
 
+/// A "+ Add …" button: no fill until hovered, with the drawn plus.
+fn add_button(ui: &egui::Ui, text: &str) -> egui::Button<'static> {
+    controls::button(ui, Btn::Ghost, format!("{}  {text}", icons::PLUS))
+}
+
+/// The line on a page or in a list that has nothing to show.
+fn nothing_here(ui: &mut egui::Ui, text: impl Into<String>) {
+    let muted = ui.visuals().weak_text_color();
+    let line = RichText::new(text).size(theme::size::SMALL).color(muted);
+    ui.add(egui::Label::new(line).wrap());
+}
+
+/// The right end of a list's row, as wide on every page as its widest
+/// content, so the counts before it stand in one column. Call it first in a
+/// right-to-left row.
+fn row_end<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let wide = |text: &str, size: f32| {
+        let font = FontId::proportional(size);
+        let line = ui
+            .painter()
+            .layout_no_wrap(text.to_string(), font, Color32::WHITE);
+        line.size().x
+    };
+    let pad = 2.0 * ui.spacing().button_padding.x;
+    let w = (wide(tr("Remove"), theme::size::BODY) + pad)
+        .max(wide(tr("Unsubscribe"), theme::size::BODY) + pad)
+        .max(wide(tr("always there"), theme::size::LABEL));
+    let (r, _) = ui.allocate_exact_size(vec2(w.ceil() + 2.0, ROW_H), Sense::hover());
+    let mut end = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(r)
+            .layout(Layout::right_to_left(Align::Center)),
+    );
+    add(&mut end)
+}
+
+/// The button at a row's end that removes what the row is about. It shows
+/// while the pointer is on the row or the keyboard is on the button, and
+/// keeps its room, so nothing moves.
+fn row_remove(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
+    let hover = ui.rect_contains_pointer(ui.max_rect());
+    let key = ui.next_auto_id().with("remove focused");
+    let had = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
+    let resp = row_end(ui, |ui| {
+        // unseen, it still takes the keyboard
+        if !hover && !had {
+            ui.set_opacity(0.0);
+        }
+        let b = controls::compact(ui, Btn::Danger, text);
+        ui.add_enabled(enabled, b)
+    });
+    let has = resp.has_focus();
+    if has != had {
+        ui.data_mut(|d| d.insert_temp(key, has));
+        ui.ctx().request_repaint();
+    }
+    resp
+}
+
 /// The name field and "+ Add …" button of a page that manages calendars,
 /// lists and the like, so each such page looks the same. `extra` puts more
 /// buttons after it. The trimmed name when one is added.
@@ -215,7 +287,7 @@ fn add_row(
                 .desired_width((ui.available_width() - 330.0).clamp(120.0, 300.0)),
         );
         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let b = controls::button(ui, Btn::Secondary, button);
+        let b = add_button(ui, button);
         if (ui.add(b).clicked() || enter) && !name.trim().is_empty() {
             added = Some(std::mem::take(name).trim().to_string());
         }
@@ -236,8 +308,15 @@ fn row_lead(
     let s = ui.spacing().interact_size.y;
     match shown {
         Some(v) => {
-            ui.add_sized([s, s], egui::Checkbox::without_text(v))
-                .on_hover_text(tr("Show on the calendar"));
+            // the box in the middle of its slot
+            let (slot, _) = ui.allocate_exact_size(vec2(s, s), Sense::hover());
+            let left = slot.center().x - ui.spacing().icon_width / 2.0;
+            let mut cell = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(slot.with_min_x(left))
+                    .layout(Layout::left_to_right(Align::Center)),
+            );
+            controls::checkbox(&mut cell, v, "").on_hover_text(tr("Show on the calendar"));
         }
         None => {
             ui.allocate_exact_size(vec2(s, s), Sense::hover());
@@ -250,7 +329,7 @@ fn row_lead(
 fn color_button(ui: &mut egui::Ui, hover: Color32) -> (egui::Rect, egui::Response) {
     let (r, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
     if resp.hovered() {
-        crate::fill_squircle(ui.painter(), r, 8.0, hover);
+        crate::fill_squircle(ui.painter(), r, theme::radius::CONTROL, hover);
     }
     (r, resp)
 }
@@ -498,7 +577,7 @@ fn google_key_row(ui: &mut egui::Ui, allow_file: bool) {
     });
     let kept = f.kept.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let line = match kept {
-        Some(Err(e)) => Some(trf("The key couldn't be kept: {}", &[&e])),
+        Some(Err(e)) => Some(trf("The key couldn’t be kept: {}", &[&e])),
         _ if !has_key => {
             Some(tr("Until a key is saved, places come from OpenStreetMap.").to_string())
         }
@@ -534,7 +613,7 @@ fn pick<T: PartialEq + Copy>(
             .selected_text(current)
             .show_ui(ui, |ui| {
                 for (v, l) in options {
-                    ui.selectable_value(value, *v, l);
+                    crate::controls::pick_value(ui, value, *v, l);
                 }
             })
             .response
@@ -556,7 +635,7 @@ fn combo<T: PartialEq + Copy>(ui: &mut egui::Ui, id: &str, value: &mut T, option
         .selected_text(current)
         .show_ui(ui, |ui| {
             for (v, l) in options {
-                ui.selectable_value(value, *v, l);
+                crate::controls::pick_value(ui, value, *v, l);
             }
         });
 }
@@ -593,13 +672,18 @@ fn heading(ui: &mut egui::Ui, text: &str) {
 /// A heading's look, for one drawn while searching too.
 fn section(ui: &mut egui::Ui, text: &str) {
     ui.add_space(theme::space::SECTION);
+    section_name(ui, text);
+    ui.add_space(theme::space::SNUG);
+}
+
+/// The words of a heading, without the room around them.
+fn section_name(ui: &mut egui::Ui, text: &str) {
     let muted = ui.visuals().weak_text_color();
     ui.label(
         RichText::new(text)
             .font(theme::bold(theme::size::LABEL))
             .color(muted),
     );
-    ui.add_space(theme::space::SNUG);
 }
 
 /// An on/off switch: a pill with a knob that slides across.
@@ -731,8 +815,8 @@ impl App {
             &self.data.lists,
         ))
         .unwrap_or_default();
-        let (side, bg, muted, text, border) = (
-            self.pal.side,
+        let (rail, bg, muted, text, border) = (
+            self.pal.rail,
             self.pal.bg,
             self.pal.muted,
             self.pal.text,
@@ -741,7 +825,7 @@ impl App {
         let full = ui.max_rect();
         let nav_w = (full.width() * 0.3).clamp(190.0, 264.0);
         let (nav_rect, page_rect) = full.split_left_right_at_x(full.left() + nav_w);
-        ui.painter().rect_filled(nav_rect, 0.0, side);
+        ui.painter().rect_filled(nav_rect, 0.0, rail);
         ui.painter().rect_filled(page_rect, 0.0, bg);
         ui.painter().line_segment(
             [nav_rect.right_top(), nav_rect.right_bottom()],
@@ -815,8 +899,8 @@ impl App {
                             if glow > 0.0 {
                                 ui.painter().rect_filled(
                                     r,
-                                    9.0,
-                                    mix(side, text, if on { 0.10 } else { 0.05 } * glow),
+                                    theme::radius::BLOCK,
+                                    mix(rail, text, if on { 0.10 } else { 0.05 } * glow),
                                 );
                             }
                             ui.painter().text(
@@ -947,17 +1031,10 @@ impl App {
             .data_mut(|d| d.remove_temp::<Find>(find_id()))
             .unwrap_or_default();
         if found.hits == 0 {
-            ui.add_space(40.0);
-            ui.vertical_centered(|ui| {
-                ui.label(
-                    RichText::new(trf(
-                        "No settings match \"{}\"",
-                        &[&self.settings_query.trim()],
-                    ))
-                    .size(theme::size::TITLE)
-                    .color(self.pal.muted),
-                );
-            });
+            nothing_here(
+                ui,
+                trf("No settings match “{}”", &[&self.settings_query.trim()]),
+            );
         }
         if let Some(page) = found.jump {
             self.settings_page = page;

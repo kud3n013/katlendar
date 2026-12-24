@@ -208,7 +208,7 @@ pub fn spans(ui: &mut egui::Ui, pal: &Palette, s: &[Span], size: f32, ink: Color
             match &span.link {
                 Some(url) => {
                     let r = ui
-                        .add(egui::Link::new(rt.color(pal.accent)))
+                        .add(egui::Link::new(rt.color(pal.accent_text)))
                         .on_hover_text(url);
                     if r.clicked() && safe_link(url) {
                         crate::platform::open_url(url);

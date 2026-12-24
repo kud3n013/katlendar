@@ -40,7 +40,7 @@ impl App {
         row(
             ui,
             tr("Default block length"),
-            tr("How long a task's block is when the task has no time given."),
+            tr("How long a task’s block is when the task has no time given."),
             |ui| {
                 let opts: Vec<(i64, String)> = [15, 30, 45, 60, 90, 120]
                     .iter()
@@ -92,7 +92,7 @@ impl App {
         row(
             ui,
             tr("Limit events per day"),
-            tr("How many events a day shows in the month view before \"+ more\"."),
+            tr("How many events a day shows in the month view before “+ more”."),
             |ui| {
                 let opts: Vec<(usize, String)> = (2..=20).map(|n| (n, n.to_string())).collect();
                 combo(ui, "dx", &mut p.day_max_events, &opts);
@@ -112,23 +112,22 @@ impl App {
         if p.grid_end_h <= p.grid_start_h {
             p.grid_end_h = p.grid_start_h + 1;
         }
-        let mins = |m: i64| {
-            if m == 60 {
-                "1 hour".to_string()
-            } else {
-                trf("{} minutes", &[&m])
-            }
-        };
         row(ui, tr("Time display resolution"), "", |ui| {
             let before = p.slot_min;
-            let opts: Vec<(i64, String)> = SLOT_CHOICES.iter().map(|m| (*m, mins(*m))).collect();
+            let opts: Vec<(i64, String)> = SLOT_CHOICES
+                .iter()
+                .map(|m| (*m, fmt_duration(*m)))
+                .collect();
             combo(ui, "sl", &mut p.slot_min, &opts);
             if p.slot_min != before {
                 p.hour_height_px = None;
             }
         });
         row(ui, tr("Time dragging resolution"), "", |ui| {
-            let opts: Vec<(i64, String)> = SNAP_CHOICES.iter().map(|m| (*m, mins(*m))).collect();
+            let opts: Vec<(i64, String)> = SNAP_CHOICES
+                .iter()
+                .map(|m| (*m, fmt_duration(*m)))
+                .collect();
             combo(ui, "sn", &mut p.snap_min, &opts);
         });
         heading(ui, tr("Display"));
@@ -174,7 +173,7 @@ impl App {
                 .collect();
             combo(ui, "ug", &mut p.undo_grace_s, &opts);
         });
-        row(ui, tr("Close to tray"), tr("Closing the window keeps Katlendar running in the system tray; quit from the tray icon's menu. Where there is no tray, closing quits."), |ui| {
+        row(ui, tr("Close to tray"), tr("Closing the window keeps Katlendar running in the system tray; quit from the tray icon’s menu. Where there is no tray, closing quits."), |ui| {
             switch(ui, &mut p.close_to_tray, accent);
         });
     }
@@ -218,7 +217,7 @@ impl App {
         row(
             ui,
             tr("Font"),
-            tr("For all text. Emoji always use the system's emoji font."),
+            tr("For all text. Emoji always use the system’s emoji font."),
             |ui| {
                 let cw = ui
                     .data(|d| d.get_temp::<f32>(ids::control_w()))
@@ -233,10 +232,15 @@ impl App {
                     .height(320.0)
                     .selected_text(shown)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut p.font, String::new(), tr("System default"));
+                        crate::controls::pick_value(
+                            ui,
+                            &mut p.font,
+                            String::new(),
+                            tr("System default"),
+                        );
                         ui.separator();
                         for n in names.iter() {
-                            ui.selectable_value(&mut p.font, n.clone(), n);
+                            crate::controls::pick_value(ui, &mut p.font, n.clone(), n);
                         }
                     });
             },

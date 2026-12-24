@@ -19,26 +19,22 @@ impl App {
         let p = self.data.prefs.clone();
         let (muted, warn) = (self.pal.muted, self.pal.danger);
         let (mut go, mut back) = (false, false);
-        let resp = egui::Modal::new(ids::due_plan()).show(ctx, |ui| {
+        let today = App::now().date();
+        let frame = crate::controls::dialog_frame(&ctx.global_style());
+        let modal = egui::Modal::new(ids::due_plan()).frame(frame);
+        let resp = modal.show(ctx, |ui| {
             ui.set_width(360.0);
-            ui.label(
-                RichText::new(trf("Plan \"{}\" here?", &[&t.title]))
-                    .size(theme::size::UI)
-                    .strong(),
-            );
+            crate::controls::dialog_title(ui, trf("Plan “{}” here?", &[&t.title]));
             ui.add_space(theme::space::TIGHT);
             ui.label(format!(
                 "{}, {}",
-                start.format("%A, %b %-d"),
+                fmt_date(start.date(), today),
                 p.fmt_time(start.time())
             ));
             if let Some(due) = t.due {
                 ui.label(
-                    RichText::new(trf(
-                        "Its deadline stays on {}.",
-                        &[&due.format("%A, %b %-d")],
-                    ))
-                    .color(muted),
+                    RichText::new(trf("Its deadline stays on {}.", &[&fmt_date(due, today)]))
+                        .color(muted),
                 );
                 if start.date() > due {
                     ui.label(RichText::new(tr("This is after the deadline.")).color(warn));
@@ -90,10 +86,11 @@ impl App {
         };
         let mut close = false;
         let hint = self.data.prefs.quick.tokens().hint();
-        let accent = self.pal.accent;
+        let accent = self.pal.accent_text;
         egui::Window::new("newtask")
             .id(ids::new_task())
             .title_bar(false)
+            .frame(crate::controls::dialog_frame(&ctx.global_style()))
             .resizable(false)
             .anchor(Align2::CENTER_TOP, [0.0, 90.0])
             .show(ctx, |ui| {
@@ -154,11 +151,13 @@ impl App {
         let mut goto: Option<(u64, NaiveDate)> = None;
         let mut open_task: Option<u64> = None;
         let mut close = false;
+        let today = App::now().date();
         let muted = self.pal.muted;
         let focus = std::mem::take(&mut self.command_focus);
         egui::Window::new("command")
             .id(ids::command())
             .title_bar(false)
+            .frame(crate::controls::dialog_frame(&ctx.global_style()))
             .resizable(false)
             .anchor(Align2::CENTER_TOP, [0.0, 90.0])
             .show(ctx, |ui| {
@@ -190,9 +189,11 @@ impl App {
                                     "{}  {}   —   {}",
                                     icons::CALENDAR,
                                     e.title,
-                                    e.start.format("%a, %b %-d")
+                                    fmt_date(e.start.date(), today)
                                 );
-                                if ui.selectable_label(false, label).clicked() || (enter && first) {
+                                if crate::controls::pick(ui, false, label).clicked()
+                                    || (enter && first)
+                                {
                                     goto = Some((e.id, e.start.date()));
                                 }
                                 first = false;
@@ -204,12 +205,12 @@ impl App {
                                 .filter(|t| t.title.to_lowercase().contains(&ql))
                                 .take(6)
                             {
-                                if ui
-                                    .selectable_label(
-                                        false,
-                                        format!("{}  {}", icons::SQUARE_CHECK, t.title),
-                                    )
-                                    .clicked()
+                                if crate::controls::pick(
+                                    ui,
+                                    false,
+                                    format!("{}  {}", icons::SQUARE_CHECK, t.title),
+                                )
+                                .clicked()
                                     || (enter && first)
                                 {
                                     open_task = Some(t.id);
@@ -227,13 +228,10 @@ impl App {
                             }
                             let keys = &self.bind_text(*cmd);
                             ui.horizontal(|ui| {
-                                let clicked = ui.selectable_label(false, label).clicked();
+                                let clicked = crate::controls::pick(ui, false, label).clicked();
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.label(
-                                        RichText::new(keys)
-                                            .color(muted)
-                                            .monospace()
-                                            .size(theme::size::CAPTION),
+                                        RichText::new(keys).color(muted).size(theme::size::LABEL),
                                     );
                                 });
                                 if clicked || (enter && first) {

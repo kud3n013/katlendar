@@ -59,16 +59,16 @@ Nothing is lighter than regular.
 | `side` | #ffffff | #1c1c1c | task panel |
 | `rail` | #f7f7f7 | #1c1c1c | settings sidebar, rail |
 | `raised` | #ffffff | #2a2a2a | menus, popups, windows |
-| `fill` | #f0f0f2 | #303034 | secondary button, field, combo |
-| `fill_hover` | #e6e6ea | #3a3a40 | the same, hovered |
+| `fill` | #f0f0f2 | #34343a | secondary button, field, combo |
+| `fill_hover` | #e6e6ea | #3e3e46 | the same, hovered |
 | `border` | #e1e0e0 | #3a3a3a | dividers, card edges, the grid |
 | `border_minor` | #ececec | #303030 | quarter-hour lines |
 | `control_edge` | #8a8d92 | #75757b | checkbox, radio and field edges at rest (3:1) |
 | `text` | #1f2328 | #f4f4f5 | primary text |
-| `muted` | #6a6d71 | #9a99a4 | secondary text and placeholders (4.5:1 on `bg`, `rail` and `fill`) |
+| `muted` | #6a6d71 | #9c9ba6 | secondary text and placeholders (4.5:1 on `bg`, `rail`, `raised` and `fill`) |
 | `accent` | #625efc | #625efc | primary fill, selection, toggles on |
-| `on_accent` | #ffffff | #ffffff | text on `accent` (4.6:1) |
-| `accent_text` | #5652e8 | #a5a3ff | accent used as text or an icon |
+| `on_accent` | #ffffff | #ffffff | text on `accent` (4.6:1); on a pale main colour, `INK` (`theme::on`) |
+| `accent_text` | #5652e8 | #a5a3ff | accent used as text or an icon, made from the person's main colour by `theme::accent_text` |
 | `danger` | #d14343 | #eb6262 | destructive text and icons (4.5:1) |
 | `today` | #f3f7fe | #2a2d35 | today's column |
 | `weekend` | #f9f9f9 | #292929 | weekend columns |
@@ -79,7 +79,7 @@ and are darkened above. `SUCCESS` and `WARNING` stay as status dots and icons, n
 
 Measured (WCAG relative luminance), light / dark:
 
-- `muted` on `bg` 5.2 / 5.7, on `rail` 4.9 / 6.1, on `raised` 5.2 / 5.1, on `fill` 4.6 / 4.7.
+- `muted` on `bg` 5.2 / 5.8, on `rail` 4.9 / 6.2, on `raised` 5.2 / 5.2, on `fill` 4.6 / 4.5.
   It was #6e7175 / #9695a0, 4.3 / 4.45 on `fill`, short for a placeholder.
 - `control_edge` on `bg` 3.3 / 3.5, on `rail` 3.1 / 3.7, on `raised` 3.3 / 3.1. It was
   #8e9196 / #6e6e74, 2.95 on light `rail` and 2.8 on dark `raised`.
@@ -131,7 +131,15 @@ the `CONTROL` radius.
 A dialog's buttons sit in one row at the bottom, in the order [Delete] … [Cancel] [Save]. An
 action that changes the item at once and leaves the dialog open, such as "Skip event", is a ghost
 button right after Delete, named with its object so it can't be read as a way out of the dialog.
-A button that opens another window ends with "…". An icon-only button has a tooltip.
+A button that opens another window ends with "…". An icon-only button has a tooltip. A button that
+opens a menu keeps its hover fill while the menu is open.
+
+A question at a dialog's foot ("Discard unsaved changes?", "Delete which events?") has a line of
+its own above its buttons, so it is never cut, and they keep the same order.
+
+There is one event, one task and one frame editor. Opening another over unsaved changes has the open one
+ask "Discard unsaved changes?"; the new one opens after Discard or Save, and Keep editing drops it.
+Everything that opens an editor goes through `App::open_editor`, which does the asking.
 
 Anything clickable takes clicks across at least 24 × 24 px (WCAG 2.5.8). A small mark, such as a
 colour dot or the "+" beside an agenda day, keeps its size but sits in a 24 px target, and a row of
@@ -155,16 +163,23 @@ field such as Notes gets the same fill and edge.
 
 A settings row whose value is yes/no uses `switch` (an `accent` track when on, a `control_edge`
 edge when off), not a Yes/No combo. A yes/no inside a dialog or list is a checkbox with a
-`control_edge` box and an `accent` fill when checked. A radio has a `control_edge` ring
-(`controls::radio_value`). Field and checkbox edges come from `controls::FocusRing`, so a bare
-`ui.checkbox` or `TextEdit` gets them. Day pickers (Mo … Su) are toggle chips: `fill` when off,
+`control_edge` box and an `accent` fill when checked, always made with `controls::checkbox`; a test
+keeps a bare `ui.checkbox` out. A field's edge comes from `controls::FocusRing`, so a bare
+`TextEdit` gets it. Day pickers (Mo … Su) are toggle chips: `fill` when off,
 `accent` when on.
+
+A picked thing in a menu, dropdown or row of chips has an `accent` fill with `on_accent` text and
+icon, whatever colour it has at rest. A list or calendar at rest shows its colour in its icon only,
+with the name in `text`. `controls::pick`, `pick_value` and `pick_look` draw them all; a test keeps
+`ui.selectable_label` out. `accent` is the person's main colour everywhere, today's mark included.
 
 A task's tick box is a squircle, like every other box in the app. Open, it is a 16 px box with a
 1.5 px `control_edge` edge (3.2:1 on `side` in light, 3.4:1 in dark) and no fill. Under the
 pointer the edge turns `accent` and a faint `accent` tick shows what a click does. Done, it is
-filled with `accent` under a white tick. The whole 24 px square around it takes the click.
-`controls::paint_tick_box` draws it, and the same box smaller for a subtask (13 px) and in a
+filled with `accent` (in a block, the block's colour) under the icon font's tick in `theme::on` of
+that fill, laid down twice, one pixel apart, since the font's line is thin. The whole 24 px square
+around it takes the click. `controls::task_check` is the box and `controls::paint_tick_box` draws
+it, for `controls::checkbox` too, and the same box smaller for a subtask (13 px) and in a
 task's block (12 px, in the block's colour).
 
 A task carried in the panel (the drag that also reaches the calendar) moves the list around it,
@@ -194,7 +209,8 @@ bold `UI` name, the count badge, then its actions on hover and the chevron), the
 titles; a task's chips line up with its title. A 1 px `border` line, with `TIGHT` space on each
 side, parts the pinned groups (Overdue, Due today …), the lists and Completed. A list shows as a
 `BLOCK` card (a faint wash of its colour and a thin edge) only while a task from another list is
-held, as the place to drop it, and lights up while the task is over it.
+held, as the place to drop it, and lights up while the task is over it. An open list without tasks
+says "No open tasks". "Nothing here" is `SMALL` `muted`, aligned left, wherever it is said.
 
 ### Settings rows
 
@@ -208,18 +224,33 @@ Pages are built from the helpers in `src/settings/mod.rs` only.
   space, not dividers. A page with more than one group names each with a heading.
 - A good status ("Connected") is a `SUCCESS` tick followed by `muted` words.
 - A `row` is the name on the left, with its (i) right after it, and the control right-aligned in
-  a fixed-width column. Rows are 36 px apart.
-- `add_row` is a field and a secondary "+ Add …" button. Frames is the exception: a new frame
-  needs more than a name, so "+ New frame" opens the frame editor.
-- A calendar row and a task list row are built alike: show box, colour button, icon, name, then
-  actions on hover.
+  a fixed-width column. A row of one line is 36 px (`ROW_H`), one of two lines 56 px (`ROW2_H`),
+  with no lines between.
+- `add_row` is a field and a ghost "+ Add …" button (`add_button`). Frames is the exception: a new
+  frame needs more than a name, so "+ New frame…" opens the frame editor.
+- A calendar row, a task list row and a tag row are built alike: show box, colour button, icon,
+  name, count, then Remove. `row_end` gives the counts one column on every page, and `row_remove`
+  shows Remove while the pointer is on the row or the keyboard on the button.
+- Removing something says what went and where its content is now, with Undo.
+- A page or list with nothing in it says so with `nothing_here`.
+- A description is `LABEL` `muted`, also inside a sign-in form.
 
 ### Dialogs and windows
 
 - An editor (event, task, frame, new block) opens in a window of its own, with the system's title
   bar. Inside, its first line is the title or name field, in `TITLE`. A prompt drawn inside the
   main window (discard changes, plan here) has no title bar of its own.
-- It uses `bg` with the `POPUP` radius, `shadow::WINDOW`, and `GROUP` padding (16).
+- It uses `raised` (`bg` in a window of its own) with the `POPUP` radius, `shadow::WINDOW`, and
+  `GROUP` padding (16). `controls::dialog_frame` is the frame of one drawn inside the main window
+  and `controls::dialog_title` its title. The command bar and the new task bar use the frame and
+  have no title.
+- Every form has its fields in one order: name, list, calendar, colour, date, all day, time,
+  repeat, tags, due, priority, location, what only that form has, notes. A task's block has both
+  its list and its calendar.
+- Time is one "from – to" row with its length after it. Due has Today and Tomorrow beside it.
+  A yes/no field ("All day", "Flexible", "Completed") has its name in the label column. Notes have
+  no label; their placeholder names them.
+- Enter in the name saves, and so does Ctrl+Enter anywhere, as Save's tooltip says.
 - Labels sit in one column of one width, shared by sibling editors. The label is `LABEL` `muted`,
   aligned to the control's text baseline.
 - Dialogs have no resize grip; they size to their content. That includes an editor drawn inside
@@ -230,15 +261,23 @@ Pages are built from the helpers in `src/settings/mod.rs` only.
   bar: icon buttons at the top right (Edit, Duplicate, Delete, a short line, then Close), the
   title in `TITLE` beside a 6 px bar of the item's colour with its time under it, then one row per
   fact: a `muted` icon in a 28 px column and `BODY` text. Events and tasks share one `Card`.
+- The feedback window is as tall as its content, with its buttons at the foot. Closing it with
+  something unsent asks as the editors do, with "Send report" in Save's place.
+- A message and the notice of a new version are bars over the page: `controls::bar_frame` and
+  `bar_row`, `raised`, 12 × 8 padding, `BODY` text and compact buttons.
 
 ### Menus
 
+- Every menu is drawn by `views::menu::Menu`: right-click menus, the header's, the panel's and an
+  account's.
 - A menu uses `raised` with the `POPUP` radius, `shadow::MENU` and 6 px padding.
 - Each item is a full-width ghost row, 28 px tall, with an icon, a label and a right-aligned
   shortcut in `LABEL` `muted`, at least 16 px from the label. The shortcut is the person's own
   binding (the first, when there are several), and shows only where the key does exactly what the
   row does. `Menu::item_keys` and `App::menu_keys` draw it.
 - The rows take the menu's width. They show a `fill_hover` background on hover and no fill at rest.
+- A picked row has the `accent` across the whole row (`Menu::pick`). A row that switches something
+  has a tick box at its far end (`Menu::toggle`).
 - A section label is `LABEL` `muted`, and sections are split by a 1 px `border` line inset by 6 px.
 - Destructive items go last, in `danger`.
 
@@ -246,7 +285,9 @@ Pages are built from the helpers in `src/settings/mod.rs` only.
 
 `[‹] [Today] [›]  December 2026 ▾  …  [calendars] [Week ▾]`. The date navigation sits beside
 the dates it moves and shows in every window size. The dates are a ghost button in `TITLE` (the
-month bold, the year `muted`) that opens the small month to go to a date. The calendars menu
+month bold, the year `muted`) that opens the small month to go to a date. `dialogs::small_month` is the same one that date
+fields drop down: today has today's marker, the picked day a 2 px `accent` ring, and the days in
+view a dot. The calendars menu
 (show, hide, subscribe, refresh) has the layers icon, so no two header icons look alike.
 
 ### The task panel's tools
@@ -285,10 +326,10 @@ name's line, and never at the end of the row. `guide::info` draws it everywhere.
 - **Frames** are the frame colour at 8% across the slot, with a 2 px top edge in the full colour
   and the name in `SMALL` `muted`. There is no bottom edge: it would read as the now line. A
   frame never draws over a block's text. A skipped day keeps the frame, greyed.
-- **Today** is marked one way in every view: its date (the day's number in the week header and the
-  month, the word “Today” in the agenda) in `on_accent` on an `accent` capsule, round when it
-  holds a number. `views::today_marker` draws it. Red is never used for today; it means the now
-  line, and overdue in the task panel.
+- **Today** is marked one way in every view: its date (the day's number in the week header, the
+  month view and the small month, the word “Today” in the agenda) in `on_accent` on an `accent`
+  capsule, round when it holds a number. `views::today_marker` draws it. Red is never used for
+  today; it means the now line, and overdue in the task panel.
 - **Hour labels** fade out as they meet the top or bottom of the scrolled grid, so half a label
   never shows under the header.
 - **The now line** is 2 px `now`, with an 8 px dot at the left edge of today's column. It spans
@@ -313,7 +354,11 @@ name's line, and never at the end of the row. `guide::info` draws it everywhere.
 - Buttons start with a verb: "Save", "Delete event", "Add list". Never "OK" when a verb fits.
 - Use "…" (one character) when more input follows and in placeholders that trail off. Never write
   "...".
-- Use typographic quotes: "Work" and 'Inbox' become “Work” and ‘Inbox’.
+- Use typographic quotes: "Work" and 'Inbox' become “Work” and ‘Inbox’, and an apostrophe is ’.
+  Type them as characters, not `\u{…}`, so the catalogs match.
+- One action has one name wherever it is offered: "Delete task" on the card and in the menu.
+- A length reads "45m" or "1h 30m" (`fmt_duration`). A date reads "Wed, Nov 11", with the year when
+  it is another one (`fmt_date`), and with a time "Wed, Nov 11, 10:28".
 - A description is one line with no closing full stop. Two sentences get both full stops.
 - Never use "we", "oops" or "please". An error says what to do next.
 - Text that counts goes through `trn`, and every text goes through `tr` or `trf`.

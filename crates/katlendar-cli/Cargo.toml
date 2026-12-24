@@ -1,6 +1,6 @@
 [package]
 name = "katlendar-cli"
-version = "0.1.0-beta.9"
+version = "0.1.0-beta.11"
 edition = "2021"
 description = "Katlendar's cross-platform command line interface"
 license = "GPL-2.0-only"

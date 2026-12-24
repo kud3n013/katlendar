@@ -69,7 +69,7 @@ fn a_feed_is_read_and_a_failure_waits_longer_each_time() {
         .any(|e| e.calendar == cal && e.title == "Stand-up"));
     assert_eq!(
         d.calendar(cal).unwrap().last_sync.as_deref(),
-        Some("Nov 11, 09:30")
+        Some("Wed, Nov 11, 09:30")
     );
     assert!(engine.syncing.is_empty());
 

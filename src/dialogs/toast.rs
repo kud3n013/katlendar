@@ -33,13 +33,11 @@ impl App {
             ctx.request_repaint();
         }
         let (mut do_undo, mut do_move, mut dismiss) = (false, false, false);
-        let fill = mix(self.pal.side, self.pal.text, 0.12);
         // a warning wears a bright orange edge and sign, so it is not missed
-        let border = if warn {
-            Stroke::new(theme::stroke::FOCUS, theme::WARNING)
-        } else {
-            Stroke::new(theme::stroke::HAIR, self.pal.border)
-        };
+        let mut bar = crate::controls::bar_frame(&ctx.global_style());
+        if warn {
+            bar.stroke = Stroke::new(theme::stroke::FOCUS, theme::WARNING);
+        }
         let accent = self.pal.accent;
         let left = (((until - now) / (until - born).max(0.001)) as f32).clamp(0.0, 1.0);
         egui::Area::new(ids::toast())
@@ -47,56 +45,51 @@ impl App {
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 ui.set_opacity(alpha);
-                let frame = egui::Frame::new()
-                    .fill(fill)
-                    .stroke(border)
-                    .corner_radius(theme::radius::POPUP)
-                    .inner_margin(Margin::symmetric(14, 8))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            if warn {
-                                ui.label(
-                                    RichText::new(icons::ALERT)
-                                        .size(theme::size::UI)
-                                        .color(theme::WARNING),
-                                );
-                            }
-                            ui.label(text);
-                            if undo
-                                && ui
-                                    .add(crate::controls::compact(
-                                        ui,
-                                        crate::controls::Btn::Secondary,
-                                        tr("Undo"),
-                                    ))
-                                    .clicked()
+                let frame = bar.show(ui, |ui| {
+                    crate::controls::bar_row(ui, 0.0, |ui| {
+                        if warn {
+                            ui.label(
+                                RichText::new(icons::ALERT)
+                                    .size(theme::size::UI)
+                                    .color(theme::WARNING),
+                            );
+                        }
+                        ui.label(RichText::new(text).size(theme::size::BODY));
+                        if undo
+                            && ui
+                                .add(crate::controls::compact(
+                                    ui,
+                                    crate::controls::Btn::Secondary,
+                                    tr("Undo"),
+                                ))
+                                .clicked()
+                        {
+                            do_undo = true;
+                        }
+                        if move_due.is_some() {
+                            if ui
+                                .add(crate::controls::compact(
+                                    ui,
+                                    crate::controls::Btn::Secondary,
+                                    tr("Move due date"),
+                                ))
+                                .clicked()
                             {
-                                do_undo = true;
+                                do_move = true;
                             }
-                            if move_due.is_some() {
-                                if ui
-                                    .add(crate::controls::compact(
-                                        ui,
-                                        crate::controls::Btn::Secondary,
-                                        tr("Move due date"),
-                                    ))
-                                    .clicked()
-                                {
-                                    do_move = true;
-                                }
-                                if ui
-                                    .add(crate::controls::compact(
-                                        ui,
-                                        crate::controls::Btn::Secondary,
-                                        tr("Keep"),
-                                    ))
-                                    .clicked()
-                                {
-                                    dismiss = true;
-                                }
+                            if ui
+                                .add(crate::controls::compact(
+                                    ui,
+                                    crate::controls::Btn::Secondary,
+                                    tr("Keep"),
+                                ))
+                                .clicked()
+                            {
+                                dismiss = true;
                             }
-                        });
+                        }
                     });
+                });
                 // the time left shows as a theme-coloured line that runs out
                 {
                     let r = frame.response.rect;

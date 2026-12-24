@@ -454,7 +454,11 @@ fn calendars_and_lists_come_and_go_alike() {
     d.task_mut(task).unwrap().list = list;
     assert_eq!(
         d.run(Command::RemoveList { id: list }, at(8, 0)),
-        Ok(Outcome::ListRemoved)
+        Ok(Outcome::ListRemoved {
+            name: "Errands".into(),
+            to: "Inbox".into(),
+            tasks: 1
+        })
     );
     assert_eq!(
         d.task(task).unwrap().list,
@@ -476,7 +480,7 @@ fn calendars_and_lists_come_and_go_alike() {
     );
     assert_eq!(
         r.unwrap().message().as_deref(),
-        Some("Calendar \"Garden\" removed")
+        Some("Calendar “Garden” removed")
     );
     assert!(d.calendar(cal).is_none());
 }

@@ -1,5 +1,8 @@
 use super::*;
 
+/// What draws a settings page.
+type Draw = fn(&mut App, &mut egui::Ui);
+
 #[test]
 fn search_matches_every_word_in_any_order() {
     let w = search_words("  GRID  time ");
@@ -16,7 +19,7 @@ fn search_matches_every_word_in_any_order() {
 /// where each of `labels` landed, top to bottom.
 /// Where `labels` start down the page, and where the name field of the
 /// sample's "Work" (a calendar and a list both) starts and ends across it.
-fn rows_of(page: fn(&mut App, &mut egui::Ui), labels: &[&str]) -> (Vec<f32>, [f32; 2]) {
+fn rows_of(page: Draw, labels: &[&str]) -> (Vec<f32>, [f32; 2]) {
     use egui_kittest::{
         kittest::{By, Queryable},
         Harness,
@@ -39,7 +42,12 @@ fn rows_of(page: fn(&mut App, &mut egui::Ui), labels: &[&str]) -> (Vec<f32>, [f3
     (
         labels
             .iter()
-            .map(|l| h.get_by_label(l).rect().min.y)
+            .map(|l| {
+                // a button to add one has the drawn plus before its words
+                let plus = format!("{}  {l}", icons::PLUS);
+                let n = h.query_by_label(l);
+                n.unwrap_or_else(|| h.get_by_label(&plus)).rect().min.y
+            })
             .collect(),
         [name.min.x, name.max.x],
     )
@@ -52,14 +60,14 @@ fn rows_of(page: fn(&mut App, &mut egui::Ui), labels: &[&str]) -> (Vec<f32>, [f3
 /// page of that kind goes in here too.
 #[test]
 fn calendars_and_task_lists_pages_line_up() {
-    let pages: [(fn(&mut App, &mut egui::Ui), [&str; 3]); 2] = [
+    let pages: [(Draw, [&str; 3]); 2] = [
         (
             App::page_active,
-            ["Active calendars", "Default calendar", "+ Add calendar"],
+            ["Active calendars", "Default calendar", "Add calendar"],
         ),
         (
             App::page_lists,
-            ["Task lists", "Default task list", "+ Add list"],
+            ["Task lists", "Default task list", "Add list"],
         ),
     ];
     let (rows, names): (Vec<Vec<f32>>, Vec<[f32; 2]>) = pages
@@ -149,4 +157,116 @@ fn mcp_page_has_agent_choice_and_copy_control() {
             .is_some(),
         missing
     );
+}
+
+/// The counts of the lists that can be removed end at one place across,
+/// on every such page, whatever stands after them.
+#[test]
+fn counts_stand_in_one_column() {
+    use egui_kittest::{
+        kittest::{NodeT, Queryable},
+        Harness,
+    };
+    let pages: [(Draw, &str); 3] = [
+        (App::page_active, " event"),
+        (App::page_lists, " open task"),
+        (App::page_tags, " task"),
+    ];
+    let mut ends: Vec<f32> = vec![];
+    for (page, word) in pages {
+        let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
+        app.data.tasks[0].tags = vec!["home".into()];
+        let mut h = Harness::builder()
+            .with_size(vec2(1100.0, 900.0))
+            .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+            .with_accessibility_check(false)
+            .build_ui_state(move |ui, app: &mut App| page(app, ui), app);
+        h.run_steps(3);
+        let before = ends.len();
+        for n in h.query_all_by_label_contains(word) {
+            // a label's words are its value
+            if n.accesskit_node()
+                .value()
+                .is_some_and(|t| t.starts_with(|c: char| c.is_ascii_digit()))
+            {
+                ends.push(n.rect().max.x);
+            }
+        }
+        assert!(ends.len() > before, "no counts with{word}");
+    }
+    assert!(ends.iter().all(|x| (x - ends[0]).abs() < 1.0), "{ends:?}");
+}
+
+/// Remove is reached with Tab as well as with the pointer.
+#[test]
+fn remove_shows_under_the_keyboard() {
+    use egui_kittest::{kittest::Queryable, Harness};
+    let app = App::new(Some(std::path::PathBuf::from("unused.png")));
+    let n = app.data.lists.len();
+    let mut h = Harness::builder()
+        .with_size(vec2(1100.0, 900.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut App| app.page_lists(ui), app);
+    h.run_steps(3);
+    let first = h.get_all_by_label("Remove").next().expect("a Remove");
+    first.focus();
+    h.run_steps(3);
+    assert!(h.get_all_by_label("Remove").next().unwrap().is_focused());
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state().data.lists.len(), n - 1);
+}
+
+#[test]
+fn a_removed_list_says_where_its_tasks_went_and_comes_back() {
+    let ctx = egui::Context::default();
+    let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
+    let list = app.data.lists[0].clone();
+    for t in &mut app.data.tasks[..2] {
+        t.list = list.id;
+    }
+    let places =
+        |app: &App| -> Vec<(u64, u64)> { app.data.tasks.iter().map(|t| (t.id, t.list)).collect() };
+    let was = places(&app);
+    let n = was.iter().filter(|p| p.1 == list.id).count();
+
+    let r = app.act(Command::RemoveList { id: list.id });
+    app.tell(&ctx, &r);
+    let toast = app.toast.as_ref().expect("a message");
+    assert!(toast.undo);
+    let to = app.data.list_title(app.data.default_list());
+    assert_eq!(
+        toast.text,
+        format!("List “{}” removed · {n} tasks went to “{to}”", list.name)
+    );
+    assert!(places(&app).iter().all(|p| p.1 != list.id));
+
+    app.do_undo(&ctx);
+    assert_eq!(app.data.lists[0].name, list.name);
+    assert_eq!(places(&app), was);
+}
+
+/// Where the editor can't have a window of its own, the settings make room
+/// for it; where it can, they stay open under it.
+#[test]
+fn a_frame_opened_from_the_settings_is_not_hidden_by_them() {
+    use egui_kittest::{kittest::Queryable, Harness};
+    for (embed, stays) in [(true, false), (false, true)] {
+        let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
+        app.show_prefs = true;
+        let mut h = Harness::builder()
+            .with_size(vec2(1100.0, 900.0))
+            .with_context_setup(move |ctx| {
+                crate::fonts::apply(ctx, "");
+                ctx.set_embed_viewports(embed);
+            })
+            .with_accessibility_check(false)
+            .build_ui_state(|ui, app: &mut App| app.page_frames(ui), app);
+        h.run_steps(3);
+        h.get_by_label_contains("New frame…").click();
+        h.run_steps(3);
+        assert!(h.state().frame_editor.is_some());
+        assert_eq!(h.state().show_prefs, stays);
+    }
 }

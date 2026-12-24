@@ -6,13 +6,13 @@ impl App {
     /// How the quick task field reads text: a preset of marks like another
     /// app's, each mark changeable, plain dates, and the person's own words.
     pub(super) fn page_quick_add(&mut self, ui: &mut egui::Ui) {
-        let (muted, accent) = (self.pal.muted, self.pal.accent);
+        let (muted, accent, accent_text) = (self.pal.muted, self.pal.accent, self.pal.accent_text);
         let hour12 = self.data.prefs.hour12;
         page_top(
             ui,
             tr("Quick add"),
-            tr("How the new task bar (Ctrl+T) reads what you type. A time, as in \"call mum fri at 5pm\", puts the task straight on the calendar; \
-                a date alone makes it the due date. Put words in \"quotes\" to keep them in the title."),
+            tr("How the new task bar (Ctrl+T) reads what you type. A time, as in “call mum fri at 5pm”, puts the task straight on the calendar; \
+                a date alone makes it the due date. Put words in “quotes” to keep them in the title."),
         );
         let searching = finding(ui);
         let q = &mut self.data.prefs.quick;
@@ -26,7 +26,7 @@ impl App {
         row(
             ui,
             tr("Understand plain dates and times"),
-            tr("\"tomorrow\", \"fri 5pm\", \"every monday\" without a mark before them."),
+            tr("“tomorrow”, “fri 5pm”, “every monday” without a mark before them."),
             |ui| {
                 switch(ui, &mut q.natural, accent);
             },
@@ -81,7 +81,13 @@ impl App {
             return;
         }
         heading(ui, tr("Abbreviations"));
-        ui.label(RichText::new(tr("A word of yours that stands for others: \u{201c}eod\u{201d} for \u{201c}at 17:00\u{201d}, \u{201c}w\u{201d} for \u{201c}>Work\u{201d}.")).size(theme::size::LABEL).color(muted));
+        ui.label(
+            RichText::new(tr(
+                "A word of yours that stands for others: “eod” for “at 17:00”, “w” for “>Work”.",
+            ))
+            .size(theme::size::LABEL)
+            .color(muted),
+        );
         ui.add_space(theme::space::SNUG);
         let mut remove = None;
         for (i, (short, long)) in q.abbrevs.iter_mut().enumerate() {
@@ -98,7 +104,7 @@ impl App {
                         .hint_text(tr("at 17:00")),
                 );
                 if ui
-                    .add(egui::Button::new(RichText::new(icons::X).color(muted)).frame(false))
+                    .add(controls::compact(ui, Btn::Ghost, icons::X))
                     .on_hover_text(tr("Remove"))
                     .clicked()
                 {
@@ -109,14 +115,7 @@ impl App {
         if let Some(i) = remove {
             q.abbrevs.remove(i);
         }
-        if ui
-            .add(controls::button(
-                ui,
-                Btn::Ghost,
-                format!("{}  {}", icons::PLUS, tr("Add abbreviation")),
-            ))
-            .clicked()
-        {
+        if ui.add(add_button(ui, tr("Add abbreviation"))).clicked() {
             q.abbrevs.push((String::new(), String::new()));
         }
         heading(ui, tr("Try it"));
@@ -137,7 +136,7 @@ impl App {
                 ui.label(
                     RichText::new(chips.join("   "))
                         .size(theme::size::UI)
-                        .color(accent),
+                        .color(accent_text),
                 );
             }
         }

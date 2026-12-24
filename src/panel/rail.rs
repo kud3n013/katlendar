@@ -202,10 +202,11 @@ impl App {
             crate::platform::open_url(crate::guide::HOME);
             ui.close();
         }
-        if m.item(
+        if m.item_keys(
             ui,
             icons::KEYBOARD,
-            &self.tip(tr("Keyboard shortcuts"), Cmd::Shortcuts),
+            tr("Keyboard shortcuts…"),
+            &self.menu_keys(Cmd::Shortcuts),
             false,
         )
         .clicked()
@@ -213,7 +214,7 @@ impl App {
             self.open_settings(crate::settings::Page::Shortcuts);
             ui.close();
         }
-        if m.item(ui, icons::INFO, tr("Send feedback"), false)
+        if m.item(ui, icons::INFO, tr("Send feedback…"), false)
             .on_hover_text(tr("Report a problem or suggest an improvement"))
             .clicked()
         {
@@ -490,14 +491,6 @@ impl App {
         self.section(ui, ctx, &key, &name, icon, color, &items, Some(lid));
         // its heading folds the panel's lists, not this one
         self.collapsed.remove(&key);
-        if items.is_empty() {
-            ui.label(
-                RichText::new(tr("No open tasks"))
-                    .size(theme::size::SMALL)
-                    .color(self.pal.muted),
-            );
-            ui.add_space(theme::space::ITEM);
-        }
     }
 
     /// Whether `pos` is on the flyer, where the calendar under it takes no drop.

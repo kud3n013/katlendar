@@ -175,11 +175,11 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
                     p.sel = 0;
                 }
                 if p.results.is_empty() {
-                    note = Some((trf("Nothing found for \"{}\"", &[&q]), false));
+                    note = Some((trf("Nothing found for “{}”", &[&q]), false));
                 }
             }
             Answer::Waiting => searching = true,
-            Answer::Failed(e) => note = Some((trf("The search can't be reached: {}", &[&e]), true)),
+            Answer::Failed(e) => note = Some((trf("The search can’t be reached: {}", &[&e]), true)),
         }
     }
     // the address where the pin was put
@@ -198,7 +198,7 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
             Answer::Waiting => {}
             Answer::Failed(e) => {
                 p.reverse = None;
-                note = Some((trf("The address can't be looked up: {}", &[&e]), true));
+                note = Some((trf("The address can’t be looked up: {}", &[&e]), true));
             }
         }
     }
@@ -219,7 +219,7 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
             Answer::Failed(e) => {
                 p.details = None;
                 p.session = google::new_session();
-                note = Some((trf("The place can't be looked up: {}", &[&e]), true));
+                note = Some((trf("The place can’t be looked up: {}", &[&e]), true));
             }
         }
     }
@@ -272,13 +272,11 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
     }
 
     let mut map_rect = egui::Rect::NOTHING;
-    egui::Modal::new(id.with("modal")).show(ctx, |ui| {
+    let frame = crate::controls::dialog_frame(&ctx.global_style());
+    let modal = egui::Modal::new(id.with("modal")).frame(frame);
+    modal.show(ctx, |ui| {
         ui.set_width(w);
-        ui.label(
-            RichText::new(tr("Find a place"))
-                .size(theme::size::UI)
-                .strong(),
-        );
+        crate::controls::dialog_title(ui, tr("Find a place"));
         ui.add_space(theme::space::TIGHT);
         let r = ui
             .horizontal(|ui| {
@@ -390,20 +388,23 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
                     ui.set_width(map_rect.width() - 12.0 - 14.0);
                     ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
                         for (i, f) in p.results.iter().enumerate() {
+                            // the picked one is on the accent, both its lines
+                            let (name, detail) = if i == p.sel {
+                                let ink = theme::on(crate::controls::accent(ui.ctx()));
+                                (ink, ink)
+                            } else {
+                                (ui.visuals().strong_text_color(), muted)
+                            };
                             let mut job = egui::text::LayoutJob::default();
                             let body = egui::FontId::proportional(theme::size::BODY);
-                            job.append(
-                                &f.name,
-                                0.0,
-                                egui::TextFormat::simple(body, ui.visuals().strong_text_color()),
-                            );
+                            job.append(&f.name, 0.0, egui::TextFormat::simple(body, name));
                             if !f.detail.is_empty() {
                                 job.append(
                                     &format!("\n{}", f.detail),
                                     0.0,
                                     egui::TextFormat::simple(
                                         egui::FontId::proportional(theme::size::SMALL),
-                                        muted,
+                                        detail,
                                     ),
                                 );
                             }

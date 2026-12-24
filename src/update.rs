@@ -192,8 +192,8 @@ mod tests {
 // ---- in the app ----
 
 use crate::strings::{tr, trf};
-use crate::{icons, ids, mix, theme, App, SyncDone};
-use eframe::egui::{self, Align2, Margin, RichText, Stroke};
+use crate::{icons, ids, theme, App, SyncDone};
+use eframe::egui::{self, Align2, RichText};
 
 /// How often a long-running app asks again.
 const RECHECK_S: f64 = 12.0 * 3600.0;
@@ -249,61 +249,62 @@ impl App {
             return;
         }
         let r = r.clone();
-        let fill = mix(self.pal.side, self.pal.text, 0.06);
-        let (border, accent, muted) = (self.pal.border, self.pal.accent, self.pal.muted);
+        let (accent, muted) = (self.pal.accent_text, self.pal.muted);
+        let (title, small) = (
+            theme::bold(theme::size::BODY),
+            egui::FontId::proportional(theme::size::SMALL),
+        );
+        // two lines of text, so the icon and buttons are centred on both
+        let lines = ctx.fonts_mut(|f| f.row_height(&title) + f.row_height(&small))
+            + ctx.global_style().spacing.item_spacing.y;
         let mut close = false;
         egui::Area::new(ids::update_notice())
             .anchor(Align2::RIGHT_BOTTOM, [-16.0, -16.0])
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(fill)
-                    .stroke(Stroke::new(theme::stroke::HAIR, border))
-                    .corner_radius(theme::radius::POPUP)
-                    .inner_margin(Margin::symmetric(14, 10))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
+                crate::controls::bar_frame(ui.style()).show(ui, |ui| {
+                    crate::controls::bar_row(ui, lines, |ui| {
+                        ui.label(
+                            RichText::new(icons::DOWNLOAD)
+                                .size(theme::size::UI)
+                                .color(accent),
+                        );
+                        ui.vertical(|ui| {
                             ui.label(
-                                RichText::new(icons::DOWNLOAD)
-                                    .size(theme::size::UI)
-                                    .color(accent),
+                                RichText::new(trf("Katlendar {} is available", &[&r.version]))
+                                    .font(title),
                             );
-                            ui.vertical(|ui| {
-                                ui.label(
-                                    RichText::new(trf("Katlendar {} is available", &[&r.version]))
-                                        .font(theme::bold(theme::size::BODY)),
-                                );
-                                ui.label(
-                                    RichText::new(trf("You have {}.", &[&current()]))
-                                        .size(theme::size::LABEL)
-                                        .color(muted),
-                                );
-                            });
-                            ui.add_space(theme::space::SNUG);
-                            if ui
-                                .add(crate::controls::button(
-                                    ui,
-                                    crate::controls::Btn::Primary,
-                                    tr("Download"),
-                                ))
-                                .on_hover_text(&r.url)
-                                .clicked()
-                            {
-                                crate::platform::open_url(&r.url);
-                            }
-                            if ui
-                                .add(crate::controls::button(
-                                    ui,
-                                    crate::controls::Btn::Ghost,
-                                    icons::X,
-                                ))
-                                .on_hover_text(tr("Not now"))
-                                .clicked()
-                            {
-                                close = true;
-                            }
+                            ui.label(
+                                RichText::new(trf("You have {}.", &[&current()]))
+                                    .font(small)
+                                    .color(muted),
+                            );
                         });
+                        ui.add_space(theme::space::SNUG);
+                        if ui
+                            .add(crate::controls::compact(
+                                ui,
+                                crate::controls::Btn::Primary,
+                                tr("Download"),
+                            ))
+                            .on_hover_text(&r.url)
+                            .clicked()
+                        {
+                            crate::platform::open_url(&r.url);
+                        }
+                        if ui
+                            .add(crate::controls::compact(
+                                ui,
+                                crate::controls::Btn::Ghost,
+                                icons::X,
+                            ))
+                            .on_hover_text(tr("Not now"))
+                            .clicked()
+                        {
+                            close = true;
+                        }
                     });
+                });
             });
         if close {
             self.update_hidden = true;

@@ -33,6 +33,8 @@ pub struct Aids {
     pub font: Option<String>,
     /// `KATLENDAR_SLOT=<minutes>`: the grid slot length *(picture)*
     pub slot: Option<i64>,
+    /// `KATLENDAR_FIRST_DAY=<0..6>`: the day weeks start on, 0 for Sunday *(picture)*
+    pub first_day: Option<u8>,
     /// `KATLENDAR_PANEL_RIGHT`: the task panel on the right
     pub panel_right: bool,
     /// `KATLENDAR_NARROW`: as if the window were narrow *(picture)*
@@ -105,6 +107,8 @@ pub struct Aids {
     /// rail, as when its icon is hovered, under the new name if one is
     /// given; with `KATLENDAR_MORPH=0` *(picture)*
     pub flyer: Option<(String, Option<String>)>,
+    /// `KATLENDAR_SHOW_FEEDBACK`: the feedback window is open *(picture)*
+    pub show_feedback: bool,
     /// `KATLENDAR_GO_TO`: the small month of the header's date title open *(picture)*
     pub go_to: bool,
     /// `KATLENDAR_UPDATE=<version>`: the notice that that version is out *(picture)*
@@ -147,6 +151,9 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         theme: set("THEME"),
         font: set("FONT"),
         slot: num("SLOT"),
+        first_day: num("FIRST_DAY")
+            .and_then(|n| u8::try_from(n).ok())
+            .filter(|n| *n < 7),
         panel_right: on("PANEL_RIGHT"),
         narrow: on("NARROW"),
         days: set("DAYS").and_then(|v| v.parse().ok()),
@@ -188,6 +195,7 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         quick: set("QUICK"),
         list_edit: set("LIST_EDIT"),
         new_list: on("NEW_LIST"),
+        show_feedback: on("SHOW_FEEDBACK"),
         go_to: on("GO_TO"),
         update: set("UPDATE"),
         repeat: set("REPEAT"),

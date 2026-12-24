@@ -5,7 +5,7 @@ use super::*;
 impl App {
     pub(super) fn page_planner(&mut self, ui: &mut egui::Ui) {
         let accent = self.pal.accent;
-        page_top(ui, tr("Planner"), tr("\u{201c}Plan my tasks\u{201d} fits open tasks into your frames: blocks of time set aside for certain kinds of work. Frames come first (see Frames); otherwise it uses free time on working days, 08:00 to 18:00."));
+        page_top(ui, tr("Planner"), tr("“Plan my tasks” fits open tasks into your frames: blocks of time set aside for certain kinds of work. Frames come first (see Frames); otherwise it uses free time on working days, 08:00 to 18:00."));
         let p = &mut self.data.prefs;
         row(
             ui,
@@ -29,7 +29,7 @@ impl App {
         if !finding(ui) {
             ui.add(
                 egui::Label::new(
-                    RichText::new(tr("Keep time free before and after the events of a calendar, for travel, traffic or a breather. Buffers are shown beside their events and are not sent to any server.")).size(theme::size::UI).color(muted),
+                    RichText::new(tr("Keep time free before and after the events of a calendar, for travel, traffic or a breather. Buffers are shown beside their events and are not sent to any server.")).size(theme::size::LABEL).color(muted),
                 )
                 .wrap(),
             );
@@ -39,7 +39,7 @@ impl App {
         row(
             ui,
             tr("Tasks in buffers"),
-            tr("Whether \"Plan my tasks\" may put tasks into buffer time."),
+            tr("Whether “Plan my tasks” may put tasks into buffer time."),
             |ui| {
                 combo(
                     ui,

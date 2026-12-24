@@ -53,7 +53,7 @@ pub fn app(client_id: &str, hint: &str) -> OAuthApp {
 /// A reply that is not Graph's JSON, or JSON that left out the list asked
 /// for. Treating that as empty would drop every local calendar or event.
 fn unread() -> SyncError {
-    SyncError::Other(tr("Microsoft's answer could not be read.").into())
+    SyncError::Other(tr("Microsoft’s answer could not be read.").into())
 }
 
 fn array<'a>(v: &'a Value, key: &str) -> Result<&'a [Value], SyncError> {
@@ -319,7 +319,7 @@ impl Graph {
             }
         }
         Err(SyncError::Other(
-            tr("The server's list did not end.").into(),
+            tr("The server’s list did not end.").into(),
         ))
     }
 
@@ -423,7 +423,7 @@ impl Provider for Graph {
                 },
                 None => PushResult::Failed {
                     error: SyncError::Other(trf(
-                        "Microsoft's answer could not be read ({}).",
+                        "Microsoft’s answer could not be read ({}).",
                         &[&r.status],
                     )),
                 },

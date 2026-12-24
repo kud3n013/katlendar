@@ -27,12 +27,9 @@ impl App {
         );
         page_top(ui, tr("Tags"), tr("Rename a tag by editing its name, or click its dot to change its colour. Tick several to rename, merge or remove them together; tasks, frames and the planner follow."));
         if tags.is_empty() {
-            ui.label(
-                RichText::new(tr(
-                    "No tags yet. Type #tag in a task's title or add tags in a task's details.",
-                ))
-                .size(theme::size::UI)
-                .color(muted),
+            nothing_here(
+                ui,
+                tr("No tags yet. Type #tag in a task’s title or add tags in a task’s details."),
             );
             return;
         }
@@ -62,8 +59,7 @@ impl App {
                     } else {
                         trf("{} selected", &[&picked.len()])
                     };
-                    if ui
-                        .checkbox(&mut tick, RichText::new(label).size(theme::size::UI))
+                    if controls::checkbox(ui, &mut tick, RichText::new(label).size(theme::size::UI))
                         .changed()
                     {
                         self.tag_sel = if tick {
@@ -120,12 +116,10 @@ impl App {
             let key = u.name.to_lowercase();
             let id = crate::ids::tag_name(&key);
             ui.allocate_ui_with_layout(
-                vec2(ui.available_width(), 44.0),
+                vec2(ui.available_width(), ROW_H),
                 Layout::right_to_left(Align::Center),
                 |ui| {
-                    let b = controls::compact(ui, Btn::Danger, tr("Remove"));
-                    if ui
-                        .add(b)
+                    if row_remove(ui, true, tr("Remove"))
                         .on_hover_text(tr("Take this tag off every task and frame"))
                         .clicked()
                     {
@@ -141,7 +135,7 @@ impl App {
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         let mut on = self.tag_sel.contains(&key);
-                        if ui.checkbox(&mut on, "").changed() {
+                        if controls::checkbox(ui, &mut on, "").changed() {
                             if on {
                                 self.tag_sel.insert(key.clone());
                             } else {
@@ -200,8 +194,6 @@ impl App {
                     });
                 },
             );
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-            ui.painter().rect_filled(r, 0.0, border);
         }
 
         if bad {

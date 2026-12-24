@@ -284,8 +284,7 @@ fn day_label(d: NaiveDate, today: NaiveDate) -> String {
         0 => tr("Today").into(),
         1 => tr("Tomorrow").into(),
         2..=6 => d.format("%A").to_string(),
-        _ if d.year() == today.year() => d.format("%a %b %-d").to_string(),
-        _ => d.format("%a %b %-d %Y").to_string(),
+        _ => fmt_date(d, today),
     }
 }
 
@@ -862,6 +861,17 @@ pub fn fmt_duration(m: i64) -> String {
         (0, m) => trf("{}m", &[&m]),
         (h, 0) => trf("{}h", &[&h]),
         (h, m) => trf("{}h {}m", &[&h, &m]),
+    }
+}
+
+/// A date as people read it, with the year when it is not this one:
+/// "Mon, Dec 21" or "Mon, Dec 21, 2027".
+pub fn fmt_date(d: NaiveDate, today: NaiveDate) -> String {
+    use chrono::Datelike as _;
+    if d.year() == today.year() {
+        d.format("%a, %b %-d").to_string()
+    } else {
+        d.format("%a, %b %-d, %Y").to_string()
     }
 }
 

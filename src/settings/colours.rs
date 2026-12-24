@@ -6,7 +6,7 @@ impl App {
     /// Where a block's colour comes from: the scheme, then the sources in
     /// the order they win, each one on or off, and a preview.
     pub(super) fn page_colors(&mut self, ui: &mut egui::Ui) {
-        let scheme_tip = tr("Primary paints a block in the first colour of the list below that it has. Dynamic blends them all: the list's colour along the top, the tag's from the bottom left, the calendar's from the bottom right.");
+        let scheme_tip = tr("Primary paints a block in the first colour of the list below that it has. Dynamic blends them all: the list’s colour along the top, the tag’s from the bottom left, the calendar’s from the bottom right.");
         let schemes = vec![
             (BlockScheme::Primary, tr("Primary").to_string()),
             (BlockScheme::Dynamic, tr("Dynamic (gradient)").to_string()),
@@ -33,7 +33,7 @@ impl App {
                 ui,
                 Page::Colors,
                 tr("Colour priority"),
-                tr("Whose colour a block takes first: its tag's, its list's or its calendar's"),
+                tr("Whose colour a block takes first: its tag’s, its list’s or its calendar’s"),
                 &[
                     "colour", "color", "priority", "order", "tag", "list", "calendar",
                 ],
@@ -41,13 +41,13 @@ impl App {
             return;
         }
         let muted = self.pal.muted;
-        page_top(ui, tr("Colours"), tr("Choose where a block on the calendar takes its colour from: its task's tag, its task's list or its calendar. A colour picked for a block or a task always wins."));
+        page_top(ui, tr("Colours"), tr("Choose where a block on the calendar takes its colour from: its task’s tag, its task’s list or its calendar. A colour picked for a block or a task always wins."));
         let p = &mut self.data.prefs;
         row(ui, tr("Block colours"), scheme_tip, |ui| {
             combo(ui, "scheme", &mut p.block_scheme, &schemes)
         });
         heading(ui, tr("Colour priority"));
-        ui.add(egui::Label::new(RichText::new(tr("Drag to reorder: the one on top comes first. Untick one to leave its colour out.")).size(theme::size::UI).color(muted)).wrap());
+        ui.add(egui::Label::new(RichText::new(tr("Drag to reorder: the one on top comes first. Untick one to leave its colour out.")).size(theme::size::LABEL).color(muted)).wrap());
         ui.add_space(theme::space::ITEM);
         let mut order = p.color_order();
         let before = order.clone();
@@ -113,8 +113,9 @@ impl App {
     /// to a new place; the others slide aside to make room, and the one let
     /// go settles into its slot.
     fn priority_rows(&mut self, ui: &mut egui::Ui, order: &mut Vec<SourcePref>) {
-        const ROW: f32 = 44.0;
-        const PITCH: f32 = ROW + 1.0;
+        const ROW: f32 = ROW_H;
+        // as far apart as the rows of every page
+        let pitch = ROW + ui.spacing().item_spacing.y;
         let (muted, border, text, side) = (
             self.pal.muted,
             self.pal.border,
@@ -123,19 +124,8 @@ impl App {
         );
         let ctx = ui.ctx().clone();
         let n = order.len();
-        let (area, _) = ui.allocate_exact_size(
-            vec2(ui.available_width(), PITCH * n as f32 - 1.0),
-            Sense::hover(),
-        );
-        // the lines between slots stay put; the rows move over them
-        for k in 1..n {
-            let y = area.top() + PITCH * k as f32 - 1.0;
-            ui.painter().rect_filled(
-                egui::Rect::from_min_size(egui::pos2(area.left(), y), vec2(area.width(), 1.0)),
-                0.0,
-                border,
-            );
-        }
+        let (area, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), pitch * n as f32), Sense::hover());
         // the row held, and how far below its top it was taken
         let held_id = ids::color_held();
         let mut held: Option<(usize, f32)> = ctx.data(|d| d.get_temp(held_id));
@@ -148,13 +138,13 @@ impl App {
                 .map(|i| (i, ROW / 2.0));
         }
         let pointer = ctx.pointer_interact_pos();
-        let slot_of = |y: f32| (((y - area.top()) / PITCH).round().max(0.0) as usize).min(n - 1);
+        let slot_of = |y: f32| (((y - area.top()) / pitch).round().max(0.0) as usize).min(n - 1);
         // where the held row is now, and the slot it would land in
         let carried = held.and_then(|(i, grab)| {
             pointer.map(|p| {
                 (
                     i,
-                    (p.y - grab).clamp(area.top(), area.top() + PITCH * (n - 1) as f32),
+                    (p.y - grab).clamp(area.top(), area.top() + pitch * (n - 1) as f32),
                 )
             })
         });
@@ -177,7 +167,7 @@ impl App {
         let mut start: Option<(usize, f32)> = None;
         let mut letgo = false;
         let mut draw = |ui: &mut egui::Ui, i: usize, sp: &mut SourcePref| {
-            let rest = area.top() + PITCH * slot(i) as f32;
+            let rest = area.top() + pitch * slot(i) as f32;
             let anim = ids::color_source(sp.source);
             let y = match carried {
                 // the held row follows the pointer at once
@@ -191,20 +181,25 @@ impl App {
                 crate::fill_squircle(
                     ui.painter(),
                     lift.translate(vec2(0.0, 3.0)),
-                    10.0,
+                    theme::radius::BLOCK,
                     Color32::from_black_alpha(if self.pal.dark { 90 } else { 30 }),
                 );
-                crate::fill_squircle(ui.painter(), lift, 10.0, mix(side, text, 0.06));
+                crate::fill_squircle(
+                    ui.painter(),
+                    lift,
+                    theme::radius::BLOCK,
+                    mix(side, text, 0.06),
+                );
                 crate::stroke_squircle(
                     ui.painter(),
                     lift.shrink(0.5),
-                    10.0,
+                    theme::radius::BLOCK,
                     Stroke::new(theme::stroke::HAIR, border),
                 );
             }
             let what = match sp.source {
                 ColorSource::Lists => tr("the list a task is in; the Inbox is a list too"),
-                ColorSource::Tags => tr("a task's first tag"),
+                ColorSource::Tags => tr("a task’s first tag"),
                 ColorSource::Calendars => tr("the calendar a block is in"),
             };
             let mut row = ui.new_child(
@@ -247,8 +242,7 @@ impl App {
                     egui::CursorIcon::Grab
                 });
             }
-            row.checkbox(&mut sp.on, "")
-                .on_hover_text(tr("Use this colour"));
+            controls::checkbox(&mut row, &mut sp.on, "").on_hover_text(tr("Use this colour"));
             row.label(
                 RichText::new(sp.source.label())
                     .size(theme::size::UI)

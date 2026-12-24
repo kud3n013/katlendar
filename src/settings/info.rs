@@ -70,7 +70,7 @@ impl App {
         );
         ui.add_space(theme::space::ITEM);
         ui.label(
-            RichText::new(tr("Account passwords and Proton Calendar links are kept in your desktop's keyring, not in these files. Links of other subscribed calendars are stored in data.json as plain text. Without a running keyring a Proton link stays in data.json too; it contains the keys that give access to that calendar, so keep that file private."))
+            RichText::new(tr("Account passwords and Proton Calendar links are kept in your desktop’s keyring, not in these files. Links of other subscribed calendars are stored in data.json as plain text. Without a running keyring a Proton link stays in data.json too; it contains the keys that give access to that calendar, so keep that file private."))
                 .size(theme::size::UI)
                 .color(muted),
         );

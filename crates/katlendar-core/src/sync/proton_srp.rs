@@ -91,7 +91,7 @@ pub fn proofs(
     server_ephemeral: &[u8],
     secret: Option<BigUint>,
 ) -> Result<Proofs, String> {
-    let bad = |what: &str| trf("Proton's sign-in numbers are wrong ({}).", &[&what]);
+    let bad = |what: &str| trf("Proton’s sign-in numbers are wrong ({}).", &[&what]);
     let one = BigUint::from(1u8);
     let two = BigUint::from(2u8);
     let n = BigUint::from_bytes_le(modulus);
