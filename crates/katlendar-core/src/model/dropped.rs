@@ -1,7 +1,7 @@
-//! The blocks of a task that a sync dropped. The task may have been deleted
-//! on its server, or only moved to another list, which another pull tells
-//! of. So its blocks wait until the account's lists are read, and then
-//! follow the task or are let go of.
+//! The blocks of a task that a sync dropped, alone or with its whole list.
+//! The task may have been deleted on its server, or only moved to another
+//! list, which another pull tells of. So its blocks wait until the account's
+//! lists are read, and then follow the task or are let go of.
 
 use super::*;
 use chrono::NaiveDateTime;
@@ -15,7 +15,8 @@ pub struct DroppedTask {
     pub id: u64,
     pub account: u64,
     pub list: u64,
-    pub uid: String,
+    /// none for a task that was never sent
+    pub uid: Option<String>,
     /// the account's other lists were asked to be read whole, to find it
     #[serde(default)]
     pub asked: bool,
@@ -30,7 +31,20 @@ impl Data {
         self.sync_blocks(to);
     }
 
-    /// Notes the tasks a pull of `list` dropped, where they have blocks.
+    /// Removes a synced task list that its server no longer has. Its tasks
+    /// go with it, but their blocks wait to hear what became of them.
+    pub fn drop_synced_list(&mut self, account: u64, list: u64) {
+        let (gone, stay) = std::mem::take(&mut self.tasks)
+            .into_iter()
+            .partition(|t| t.list == list);
+        self.tasks = stay;
+        self.remove_synced_list(list);
+        self.note_dropped(account, gone);
+        self.follow_moved(account);
+    }
+
+    /// Notes the tasks that went from the account's lists, where they have
+    /// blocks.
     pub(super) fn note_dropped(&mut self, account: u64, gone: Vec<Task>) {
         for t in gone {
             if !self.task_is_scheduled(t.id) {
@@ -45,12 +59,12 @@ impl Data {
                 .map(|c| c.id);
             if let Some(copy) = copy {
                 self.hand_blocks(t.id, copy);
-            } else if let Some(uid) = t.uid {
+            } else {
                 self.dropped.push(DroppedTask {
                     id: t.id,
                     account,
                     list: t.list,
-                    uid,
+                    uid: t.uid,
                     asked: false,
                 });
             }
@@ -73,7 +87,8 @@ impl Data {
                 .find(|t| {
                     d.account == account
                         && lists.contains(&t.list)
-                        && t.uid.as_ref() == Some(&d.uid)
+                        && d.uid.is_some()
+                        && t.uid == d.uid
                 })
                 .map(|t| t.id);
             match now_at {
@@ -84,9 +99,9 @@ impl Data {
     }
 
     /// Lets go of the blocks of the account's dropped tasks that turned up
-    /// in none of its lists. Called once all of them are read. A block
-    /// still ahead is removed, on its server too; one that has begun stays,
-    /// as an ordinary event, for the record.
+    /// in none of its lists. Called once all of them are read, or when it
+    /// has none left. A block still ahead is removed, on its server too; one
+    /// that has begun stays, as an ordinary event, for the record.
     pub fn settle_dropped(&mut self, account: u64, now: NaiveDateTime) {
         let clickup = self.account(account).is_some_and(|a| a.clickup);
         let (mine, rest) = std::mem::take(&mut self.dropped)

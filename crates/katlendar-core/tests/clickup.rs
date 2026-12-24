@@ -38,6 +38,8 @@ struct Fake {
     faults: Vec<Fault>,
     /// the space has the list `OTHER` too
     two_lists: bool,
+    /// the list `LIST` was deleted, with the tasks still in it
+    list_gone: bool,
     /// moving a task leaves its `date_updated` as it was
     quiet_moves: bool,
     /// "METHOD path" of each request, in order
@@ -114,6 +116,12 @@ impl Fake {
         }
     }
 
+    /// The first list deleted in ClickUp itself.
+    fn delete_list(&mut self) {
+        self.tasks.retain(|_, t| t["list"]["id"] != LIST);
+        self.list_gone = true;
+    }
+
     fn set_fields(t: &mut Value, body: &Value) {
         for (k, v) in body.as_object().unwrap() {
             match k.as_str() {
@@ -166,7 +174,10 @@ impl Fake {
             }
             ("GET", ["space", "7", "folder"]) => (200, json!({"folders": []})),
             ("GET", ["space", "7", "list"]) => {
-                let mut lists = vec![json!({"id": LIST, "name": "Launch"})];
+                let mut lists = vec![];
+                if !self.list_gone {
+                    lists.push(json!({"id": LIST, "name": "Launch"}));
+                }
                 if self.two_lists {
                     lists.push(json!({"id": OTHER, "name": "Later"}));
                 }
@@ -904,4 +915,47 @@ fn sessions_wait_while_one_of_the_lists_cannot_be_read() {
     );
     take(&mut app, other, Ok(gone));
     assert_eq!(sessions(&app).len(), 1, "then the one ahead goes");
+}
+
+#[test]
+fn a_list_deleted_in_clickup_leaves_only_what_was_done() {
+    for two_lists in [false, true] {
+        let (fake, mut app, _) = scheduled(two_lists, false);
+        let done = app.now - Duration::days(1);
+        fake.lock().unwrap().delete_list();
+        app.sync();
+        assert!(app.tasks().is_empty());
+        if two_lists {
+            assert_eq!(
+                sessions(&app).len(),
+                2,
+                "the other list is read whole first"
+            );
+            app.sync();
+        }
+        assert_eq!(sessions(&app), vec![(done, None)], "two lists: {two_lists}");
+        assert!(app.d.dropped.is_empty());
+    }
+}
+
+#[test]
+fn a_task_moved_out_of_a_clickup_list_before_it_was_deleted_keeps_its_sessions() {
+    for quiet_moves in [false, true] {
+        let (fake, mut app, id) = scheduled(true, quiet_moves);
+        fake.lock().unwrap().move_away(&id);
+        fake.lock().unwrap().delete_list();
+        app.sync();
+        app.sync();
+        let moved: Vec<&Task> = app
+            .d
+            .tasks
+            .iter()
+            .filter(|t| t.title == "Write report")
+            .collect();
+        assert_eq!(moved.len(), 1);
+        let held = sessions(&app);
+        assert_eq!(held.len(), 2, "quiet moves: {quiet_moves}");
+        assert!(held.iter().all(|s| s.1 == Some(moved[0].id)));
+        assert!(app.d.dropped.is_empty());
+    }
 }

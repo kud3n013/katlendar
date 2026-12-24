@@ -821,7 +821,8 @@ impl Data {
             self.follow_moved(account);
         }
     }
-    /// Removes a synced task list with its tasks. The server keeps them.
+    /// Removes a synced task list with its tasks and their blocks, when the
+    /// person takes it away here. The server keeps the tasks.
     pub fn remove_synced_list(&mut self, list: u64) {
         self.outbox.retain(|d| d.calendar != list);
         // its own tasks' blocks go; another task's may be waiting to follow it

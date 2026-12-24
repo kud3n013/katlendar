@@ -741,7 +741,8 @@ impl Data {
     }
 
     /// Brings the account's calendars in line with the server's list: new
-    /// ones are added, ones that are gone leave with their events.
+    /// ones are added, ones that are gone leave with their events. The
+    /// blocks of a gone task list's tasks stay until `settle_dropped`.
     pub fn take_calendar_list(
         &mut self,
         account: u64,
@@ -780,7 +781,7 @@ impl Data {
             .map(|l| l.id)
             .collect();
         for id in gone {
-            self.remove_synced_list(id);
+            self.drop_synced_list(account, id);
         }
         for r in list.iter().filter(|r| r.tasks) {
             if let Some(l) = self
@@ -827,6 +828,10 @@ impl Data {
                 read_only: r.read_only,
                 ..Default::default()
             });
+        }
+        // with no list left to read, no pull will settle what waits
+        if !self.lists.iter().any(|l| l.account == Some(account)) {
+            self.settle_dropped(account, now);
         }
     }
 
