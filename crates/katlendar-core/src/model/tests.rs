@@ -2340,3 +2340,160 @@ fn every_day_of_a_week_has_its_number() {
         }
     }
 }
+
+/// Two lists of one account, a synced calendar, and a task "t" in the first
+/// list with a block that is past, one ahead, and one ahead on the server.
+fn scheduled_in_a_synced_list() -> Data {
+    let mut d = empty();
+    d.next_id = 1000;
+    d.accounts.push(Account {
+        id: 50,
+        ..Default::default()
+    });
+    d.calendars.push(Calendar {
+        id: 51,
+        account: Some(50),
+        ..Default::default()
+    });
+    for id in [60, 70] {
+        d.lists.push(TaskList {
+            id,
+            account: Some(50),
+            sync_state: Some("s".into()),
+            ..Default::default()
+        });
+    }
+    d.tasks.push(Task {
+        id: 61,
+        list: 60,
+        title: "Report".into(),
+        uid: Some("t".into()),
+        href: Some("/60/t".into()),
+        ..Default::default()
+    });
+    for (id, day, calendar) in [(62, 12, 4), (63, 18, 4), (64, 19, 51)] {
+        let remote = calendar == 51;
+        d.events.push(Event {
+            id,
+            task_id: Some(61),
+            title: "Report".into(),
+            start: ymd(11, day).and_hms_opt(9, 0, 0).unwrap(),
+            end: ymd(11, day).and_hms_opt(10, 0, 0).unwrap(),
+            calendar,
+            remote,
+            href: remote.then(|| "/cal/64".into()),
+            etag: remote.then(|| "1".into()),
+            ..Default::default()
+        });
+    }
+    d
+}
+
+fn pulled(uids: &[&str]) -> crate::sync::Delta {
+    crate::sync::Delta {
+        full: true,
+        tasks: uids
+            .iter()
+            .map(|u| crate::ics::FeedTask {
+                uid: u.to_string(),
+                title: "Report".into(),
+                href: Some(format!("/new/{u}")),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    }
+}
+
+fn noon() -> NaiveDateTime {
+    ymd(11, 16).and_hms_opt(12, 0, 0).unwrap()
+}
+
+#[test]
+fn a_task_deleted_on_the_server_frees_the_time_ahead_and_keeps_the_past() {
+    let mut d = scheduled_in_a_synced_list();
+    // a block left from long ago, and one of a task that stays
+    let mut old = d.event(63).unwrap().clone();
+    (old.id, old.task_id) = (80, Some(999));
+    d.events.push(old);
+    d.apply_tasks(60, pulled(&[]));
+    assert!(d.task(61).is_none());
+    assert_eq!(d.events.len(), 4, "the blocks wait for the other lists");
+    // the note of it is kept with the data
+    let mut d = Data::from_json(&serde_json::to_string(&d).unwrap()).unwrap();
+    d.apply_tasks(70, pulled(&[]));
+    d.settle_dropped(50, noon());
+    let past = d.event(62).expect("what was done stays on the calendar");
+    assert_eq!(past.task_id, None, "as an ordinary event");
+    assert!(d.event(63).is_none() && d.event(64).is_none());
+    assert_eq!(
+        d.outbox,
+        vec![PendingDelete {
+            calendar: 51,
+            href: "/cal/64".into(),
+            etag: Some("1".into())
+        }],
+        "the one on the server goes there too"
+    );
+    assert!(
+        d.event(80).is_some(),
+        "only this pull's tasks are looked at"
+    );
+    assert!(d.dropped.is_empty());
+}
+
+#[test]
+fn the_blocks_of_a_task_moved_to_another_list_follow_it() {
+    // whichever of the two lists is read first
+    for order in [[60, 70], [70, 60]] {
+        let mut d = scheduled_in_a_synced_list();
+        for list in order {
+            d.apply_tasks(list, pulled(if list == 70 { &["t"] } else { &[] }));
+        }
+        d.settle_dropped(50, noon());
+        assert_eq!(d.tasks.len(), 1);
+        let id = d.tasks[0].id;
+        assert_eq!(d.tasks[0].list, 70);
+        assert_eq!(d.events.len(), 3, "{order:?}");
+        assert!(d.events.iter().all(|e| e.task_id == Some(id)));
+        assert!(d.outbox.is_empty() && d.dropped.is_empty());
+    }
+}
+
+#[test]
+fn the_kept_copy_of_an_edit_takes_the_blocks_of_the_task_deleted_there() {
+    let mut d = scheduled_in_a_synced_list();
+    d.task_mut(61).unwrap().notes = "Written here".into();
+    d.take_push_results(60, vec![crate::sync::PushResult::TaskConflict { task: 61 }]);
+    d.apply_tasks(60, pulled(&[]));
+    d.settle_dropped(50, noon());
+    assert_eq!((d.tasks.len(), d.tasks[0].list), (1, 0), "the Inbox copy");
+    let id = d.tasks[0].id;
+    assert_eq!(d.events.len(), 3);
+    assert!(d.events.iter().all(|e| e.task_id == Some(id)));
+}
+
+#[test]
+fn a_block_that_cannot_be_deleted_on_its_server_becomes_an_event() {
+    let mut d = scheduled_in_a_synced_list();
+    d.calendar_mut(51).unwrap().read_only = true;
+    d.apply_tasks(60, pulled(&[]));
+    d.settle_dropped(50, noon());
+    assert_eq!(d.event(64).unwrap().task_id, None);
+    assert!(d.event(63).is_none() && d.outbox.is_empty());
+}
+
+#[test]
+fn removing_a_list_leaves_blocks_that_wait_for_their_task() {
+    let mut d = scheduled_in_a_synced_list();
+    d.apply_tasks(60, pulled(&[]));
+    d.lists.push(TaskList {
+        id: 75,
+        account: Some(50),
+        ..Default::default()
+    });
+    d.remove_synced_list(75);
+    assert_eq!(d.events.len(), 3);
+    d.remove_account(50);
+    assert!(d.events.is_empty() && d.dropped.is_empty());
+}
