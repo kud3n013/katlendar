@@ -89,7 +89,15 @@ impl App {
         editor_grid(ui, "taskgrid", |ui| {
             let label = |ui: &mut egui::Ui, t: &str| editor_label(ui, t, muted);
             label(ui, tr("List"));
-            let items = self.list_items(false);
+            let mut items = self.list_items(false);
+            // one that comes from GitHub stays in its list
+            if self
+                .data
+                .task(ed.task.id)
+                .is_some_and(|t| self.data.is_mirrored(t))
+            {
+                items.retain(|(id, ..)| *id == ed.task.list);
+            }
             if let Some(name) = list_pick(ui, "tlist", &items, &mut ed.task.list) {
                 ed.task.list = self.new_list(&name);
                 self.commit();

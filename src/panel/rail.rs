@@ -317,9 +317,11 @@ impl App {
         let Shelf::List(lid) = shelf else {
             return over.then_some(r);
         };
-        let drop = self
-            .drag_task
-            .filter(|t| self.data.task(*t).is_some_and(|t| t.list != lid && !t.done));
+        let drop = self.drag_task.filter(|t| {
+            self.data
+                .task(*t)
+                .is_some_and(|t| t.list != lid && !t.done && !self.data.is_mirrored(t))
+        });
         let drop = drop
             .filter(|_| lid == 0 || self.data.lists.iter().any(|x| x.id == lid && !x.read_only));
         if let Some(tid) = drop.filter(|_| over) {

@@ -1156,7 +1156,7 @@ impl App {
         let drop_task = drop_task.filter(|t| {
             self.data
                 .task(*t)
-                .is_some_and(|t| Some(t.list) != list && !t.done)
+                .is_some_and(|t| Some(t.list) != list && !t.done && !self.data.is_mirrored(t))
         });
         let drop_mark = ui.painter().add(egui::Shape::Noop);
         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
@@ -1735,6 +1735,9 @@ impl App {
 
     /// Puts a task in another list, as one step that can be undone.
     pub fn move_to_list(&mut self, id: u64, list: u64) {
+        if self.data.task(id).is_some_and(|t| self.data.is_mirrored(t)) {
+            return;
+        }
         self.snapshot();
         if let Some(x) = self.data.task_mut(id) {
             x.list = list;
@@ -1852,27 +1855,33 @@ impl App {
                                                 self.edit_task(id);
                                                 ui.close();
                                             }
-                                            m.sub(
-                                                ui,
-                                                icons::ARROW_RIGHT,
-                                                tr("Move to list"),
-                                                |ui| {
-                                                    let s = Menu::start(ui);
-                                                    for (lid, name, col) in self.list_items(true) {
-                                                        let (icon, name) = name
-                                                            .split_once(' ')
-                                                            .unwrap_or_default();
-                                                        let icon = (icon, Some(col));
-                                                        let on = t.list == lid;
-                                                        if s.pick(ui, on, icon, name, "").clicked()
+                                            // one that comes from GitHub stays in its list
+                                            if !self.data.is_mirrored(&t) {
+                                                m.sub(
+                                                    ui,
+                                                    icons::ARROW_RIGHT,
+                                                    tr("Move to list"),
+                                                    |ui| {
+                                                        let s = Menu::start(ui);
+                                                        for (lid, name, col) in
+                                                            self.list_items(true)
                                                         {
-                                                            self.move_to_list(id, lid);
-                                                            ui.close();
+                                                            let (icon, name) = name
+                                                                .split_once(' ')
+                                                                .unwrap_or_default();
+                                                            let icon = (icon, Some(col));
+                                                            let on = t.list == lid;
+                                                            if s.pick(ui, on, icon, name, "")
+                                                                .clicked()
+                                                            {
+                                                                self.move_to_list(id, lid);
+                                                                ui.close();
+                                                            }
                                                         }
-                                                    }
-                                                    s.end(ui);
-                                                },
-                                            );
+                                                        s.end(ui);
+                                                    },
+                                                );
+                                            }
                                             m.line(ui);
                                             if m.item(ui, icons::TRASH, tr("Delete task"), true)
                                                 .clicked()
