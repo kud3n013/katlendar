@@ -166,7 +166,8 @@ fn an_accounts_calendars_and_lists_follow_the_server() {
             account,
             first: true,
             count: 3,
-            tasks: false
+            tasks: false,
+            kept: Default::default(),
         }
     );
     assert_eq!(taken.message().as_deref(), Some("Connected: 3 calendars"));
@@ -306,7 +307,8 @@ fn a_task_service_says_it_connected_task_lists() {
             account,
             first: true,
             count: 2,
-            tasks: true
+            tasks: true,
+            kept: Default::default(),
         }
     );
     assert_eq!(taken.message().as_deref(), Some("Connected: 2 task lists"));
@@ -325,6 +327,7 @@ fn a_task_service_says_it_connected_task_lists() {
         first: true,
         count: 1,
         tasks: true,
+        kept: Default::default(),
     };
     assert_eq!(one.message().as_deref(), Some("Connected: 1 task list"));
     // a later failure says what to do about the token

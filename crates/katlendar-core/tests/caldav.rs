@@ -1,11 +1,12 @@
-//! A task list that disappears from a CalDAV server, from end to end: the
-//! window's way of noting changes, the sync engine, the CalDAV client and a
-//! stand-in server. What becomes of the blocks of its tasks.
+//! A task list or calendar that disappears from a CalDAV server, from end to
+//! end: the window's way of noting changes, the sync engine, the CalDAV
+//! client and a stand-in server. What becomes of the blocks of its tasks,
+//! and of what was not sent yet.
 
 use chrono::{Duration, NaiveDate, NaiveDateTime};
 use katlendar_core::edits::Shadow;
 use katlendar_core::model::*;
-use katlendar_core::sync::{caldav::CalDav, SyncEngine};
+use katlendar_core::sync::{caldav::CalDav, PushResult, SyncEngine};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -67,17 +68,25 @@ impl Dav {
             return (500, String::new());
         }
         match method {
-            "PROPFIND" if url == "/dav/" => all(self
-                .collections
-                .iter()
-                .map(|(address, tasks)| {
+            "PROPFIND" if url == "/dav/" => {
+                // the home itself is always there
+                let mut parts = vec![found(
+                    url,
+                    "<d:resourcetype><d:collection/></d:resourcetype>".into(),
+                )];
+                parts.extend(self.collections.iter().map(|(address, tasks)| {
                     let kind = if *tasks { "VTODO" } else { "VEVENT" };
                     found(address, format!("<d:resourcetype><d:collection/><cal:calendar/></d:resourcetype><d:displayname>{address}</d:displayname><cal:supported-calendar-component-set><cal:comp name=\"{kind}\"/></cal:supported-calendar-component-set>"))
-                })
-                .collect()),
+                }));
+                all(parts)
+            }
             "PROPFIND" => all(vec![found(url, String::new())]),
             "REPORT" => {
-                let kind = if body.contains("VTODO") { "BEGIN:VTODO" } else { "BEGIN:VEVENT" };
+                let kind = if body.contains("VTODO") {
+                    "BEGIN:VTODO"
+                } else {
+                    "BEGIN:VEVENT"
+                };
                 all(self
                     .objects
                     .iter()
@@ -85,6 +94,10 @@ impl Dav {
                     .map(|(a, o)| found(a, format!("<d:getetag>\"1\"</d:getetag><cal:calendar-data>{o}</cal:calendar-data>")))
                     .collect())
             }
+            "GET" => match self.objects.get(url) {
+                Some(o) => (200, o.clone()),
+                None => (404, String::new()),
+            },
             "PUT" => {
                 self.objects.insert(url.into(), body.into());
                 (201, String::new())
@@ -210,14 +223,35 @@ impl App {
                 ..Default::default()
             });
         }
+        self.d.sync_blocks(task);
     }
 
     /// Notes what changed here, syncs, and takes a new shadow, as the
-    /// window does.
-    fn sync(&mut self) {
+    /// window does. Returns what the person is told.
+    fn sync(&mut self) -> Vec<String> {
         self.shadow.note(&mut self.d);
-        self.engine.sync_now(&mut self.d, self.now);
+        let taken = self.engine.sync_now(&mut self.d, self.now);
         self.shadow = Shadow::of(&self.d);
+        taken.iter().filter_map(|t| t.message()).collect()
+    }
+
+    /// Changes a task's notes here, without a sync.
+    fn edit(&mut self, title: &str, notes: &str) -> u64 {
+        let id = self.task(title).unwrap().id;
+        self.d.task_mut(id).unwrap().notes = notes.into();
+        self.d.sync_blocks(id);
+        id
+    }
+
+    /// The tasks under a name in one list, by the list's name there; the
+    /// Inbox is "".
+    fn tasks_in(&self, list: &str, title: &str) -> Vec<&Task> {
+        let named = |id: u64| self.d.lists.iter().find(|l| l.id == id).map(|l| &l.name);
+        self.d
+            .tasks
+            .iter()
+            .filter(|t| t.title == title && named(t.list).map_or("", |n| n.as_str()) == list)
+            .collect()
     }
 
     fn task(&self, title: &str) -> Option<&Task> {
@@ -311,23 +345,233 @@ fn blocks_of_a_deleted_list_wait_while_another_list_cannot_be_read() {
     app.let_go_of("Report");
 }
 
-/// A task never sent has no name on the server to look for.
+/// Nothing of a server is left on it, and nothing of it waits to be sent.
+fn is_local(t: &Task) -> bool {
+    t.list == 0
+        && !t.dirty
+        && t.sending.is_none()
+        && (&t.uid, &t.href, &t.etag, &t.raw) == (&None, &None, &None, &None)
+}
+
 #[test]
-fn a_task_never_sent_leaves_its_past_block_when_its_list_is_deleted() {
-    let mut app = App::new(&[TODO, LATER], &[]);
-    let list = app.d.lists.iter().find(|l| l.name == TODO).unwrap().id;
-    let id = app.d.new_id();
-    app.d.tasks.push(Task {
-        id,
-        list,
-        title: "Unsent".into(),
-        ..Default::default()
-    });
-    app.schedule(id);
+fn unsent_work_of_a_deleted_list_is_kept_in_the_inbox_with_its_blocks() {
+    // with another list to look for it in, and without
+    for lists in [&[TODO, LATER][..], &[TODO]] {
+        let mut app = App::new(lists, &["Report", "Taxes"]);
+        let edited = app.edit("Report", "Written here");
+        let list = app.task("Report").unwrap().list;
+        let new = Task {
+            id: app.d.new_id(),
+            list,
+            title: "Unsent".into(),
+            notes: "- [ ] one\n- [x] two".into(),
+            tags: vec!["home".into()],
+            due: Some(app.now.date()),
+            repeat: Repeat::Weekly,
+            ..Default::default()
+        };
+        app.d.tasks.push(new.clone());
+        app.schedule(new.id);
+        app.dav.lock().unwrap().delete_collection(TODO);
+        let told = app.sync();
+        assert_eq!(
+            told,
+            ["A task list is no longer on the server. 2 tasks with unsent changes were kept in the Inbox."]
+        );
+        for _ in 0..3 {
+            let held = |id| [(-1, Some(id)), (1, Some(id)), (2, Some(id))];
+            let [kept] = app.tasks_in("", "Report")[..] else {
+                panic!("one copy in the Inbox")
+            };
+            assert!(is_local(kept));
+            assert_eq!((kept.id, kept.notes.as_str()), (edited, "Written here"));
+            assert_eq!(app.blocks("Report"), held(edited));
+            let [kept] = app.tasks_in("", "Unsent")[..] else {
+                panic!("one task in the Inbox")
+            };
+            assert!(is_local(kept));
+            assert!(kept.same_content(&new) && kept.repeat == new.repeat);
+            assert_eq!(app.blocks("Unsent"), held(new.id));
+            // what had no unsent change goes as before
+            assert!(app.task("Taxes").is_none());
+            assert_eq!(app.blocks("Taxes"), [(-1, None)]);
+            assert!(app.d.dropped.is_empty());
+            assert_eq!(app.sync(), Vec::<String>::new(), "told once");
+        }
+        let dav = app.dav.lock().unwrap();
+        assert!(
+            !dav.objects.values().any(|o| o.contains("VTODO")),
+            "not sent"
+        );
+        assert_eq!((dav.events("Report"), dav.events("Unsent")), (1, 1));
+        assert_eq!(dav.events("Taxes"), 0);
+    }
+}
+
+#[test]
+fn a_deleted_list_that_comes_back_does_not_copy_what_was_kept_again() {
+    let mut app = App::new(&[TODO, LATER], &["Report"]);
+    app.edit("Report", "Written here");
+    let before = app.dav.lock().unwrap().objects.clone();
     app.dav.lock().unwrap().delete_collection(TODO);
     app.sync();
-    assert!(app.task("Unsent").is_none());
-    app.let_go_of("Unsent");
+    {
+        let mut dav = app.dav.lock().unwrap();
+        dav.collections.push((TODO, true));
+        let back = before.into_iter().filter(|o| o.0.starts_with(TODO));
+        dav.objects.extend(back);
+    }
+    for _ in 0..3 {
+        app.sync();
+        assert_eq!(app.tasks_in(TODO, "Report").len(), 1);
+        assert_eq!(app.tasks_in(TODO, "Report")[0].notes, "");
+        assert_eq!(app.tasks_in("", "Report").len(), 1);
+        assert_eq!(app.tasks_in("", "Report")[0].notes, "Written here");
+    }
+    // and goes again, with nothing unsent this time
+    app.dav.lock().unwrap().delete_collection(TODO);
+    app.sync();
+    assert_eq!(app.d.tasks.len(), 1);
+}
+
+/// Changed on both sides: the server's task keeps its version and has the
+/// blocks, the edit is a copy.
+#[test]
+fn an_edited_task_moved_out_of_a_deleted_list_has_its_edit_kept_beside_it() {
+    for unread in [false, true] {
+        let mut app = App::new(&[TODO, LATER], &["Report"]);
+        let edited = app.edit("Report", "Written here");
+        {
+            let mut dav = app.dav.lock().unwrap();
+            dav.move_task("Report", TODO, LATER);
+            dav.delete_collection(TODO);
+            dav.broken = unread.then_some(LATER);
+        }
+        app.sync();
+        if unread {
+            // where it went is not known yet: the edit is safe already
+            assert_eq!(app.d.tasks.len(), 1);
+            assert_eq!(app.blocks("Report").len(), 3);
+            assert!(app.blocks("Report").iter().all(|b| b.1 == Some(edited)));
+            app.d = Data::from_json(&serde_json::to_string(&app.d).unwrap()).unwrap();
+            app.dav.lock().unwrap().broken = None;
+            app.sync();
+        }
+        for _ in 0..2 {
+            let [moved] = app.tasks_in(LATER, "Report")[..] else {
+                panic!("in the other list")
+            };
+            assert_eq!(moved.notes, "", "the server's version");
+            let moved = moved.id;
+            assert_eq!(app.blocks("Report").len(), 3);
+            assert!(app.blocks("Report").iter().all(|b| b.1 == Some(moved)));
+            let [kept] = app.tasks_in("", "Report")[..] else {
+                panic!("one copy in the Inbox")
+            };
+            assert!(is_local(kept) && kept.notes == "Written here");
+            assert!(app.d.dropped.is_empty());
+            app.sync();
+        }
+    }
+}
+
+/// The same when only the task moved, and its list stays.
+#[test]
+fn an_edited_task_moved_on_the_server_has_its_edit_kept_beside_it() {
+    let mut app = App::new(&[TODO, LATER], &["Report"]);
+    let id = app.edit("Report", "Written here");
+    app.dav.lock().unwrap().move_task("Report", TODO, LATER);
+    let list = app.task("Report").unwrap().list;
+    let results = vec![PushResult::TaskConflict { task: id }];
+    app.d.take_push_results(list, results);
+    app.sync();
+    let moved = app.tasks_in(LATER, "Report")[0].id;
+    assert!(app.blocks("Report").iter().all(|b| b.1 == Some(moved)));
+    assert_eq!(app.tasks_in("", "Report")[0].notes, "Written here");
+}
+
+/// A sync that was still sending when the list went reports afterwards.
+#[test]
+fn a_late_report_on_a_kept_task_or_event_makes_no_second_copy() {
+    let mut app = App::new(&[TODO], &["Report"]);
+    let task = app.edit("Report", "Written here");
+    let list = app.task("Report").unwrap().list;
+    let work = app.d.calendars.iter().find(|c| c.account.is_some());
+    let work = work.unwrap().id;
+    let event = app.d.events.iter().find(|e| e.calendar == work);
+    let event = event.unwrap().id;
+    {
+        let mut dav = app.dav.lock().unwrap();
+        dav.delete_collection(TODO);
+        dav.delete_collection(WORK);
+    }
+    app.sync();
+    let count = (app.d.tasks.len(), app.d.events.len());
+    assert_eq!(count, (1, 3), "the block's note was not sent either");
+    let late = vec![PushResult::TaskConflict { task }];
+    app.d.take_push_results(list, late);
+    app.d
+        .take_push_results(work, vec![PushResult::Conflict { event }]);
+    assert_eq!((app.d.tasks.len(), app.d.events.len()), count);
+}
+
+#[test]
+fn the_blocks_of_a_kept_task_stay_when_the_account_is_removed_meanwhile() {
+    let mut app = App::new(&[TODO, LATER], &["Report"]);
+    let id = app.edit("Report", "Written here");
+    {
+        let mut dav = app.dav.lock().unwrap();
+        dav.delete_collection(TODO);
+        dav.broken = Some(LATER);
+    }
+    app.sync();
+    app.d.remove_account(app.account);
+    // the one in the account's own calendar goes with that calendar
+    assert_eq!(app.blocks("Report"), [(-1, Some(id)), (1, Some(id))]);
+}
+
+#[test]
+fn unsent_events_of_a_deleted_calendar_are_kept_in_ones_own() {
+    let mut app = App::new(&[], &[]);
+    let work = app.d.calendars.iter().find(|c| c.account.is_some());
+    let work = work.unwrap().id;
+    let add = |app: &mut App, title: &str| {
+        let id = app.d.new_id();
+        app.d.events.push(Event {
+            id,
+            calendar: work,
+            title: title.into(),
+            start: app.now,
+            end: app.now + Duration::hours(1),
+            ..Default::default()
+        });
+        id
+    };
+    let edited = add(&mut app, "Edited");
+    add(&mut app, "Sent");
+    app.sync();
+    app.d.event_mut(edited).unwrap().notes = "Written here".into();
+    add(&mut app, "New");
+    app.dav.lock().unwrap().delete_collection(WORK);
+    let own = app.d.first_own_calendar();
+    let name = app.d.calendar(own).unwrap().name.clone();
+    assert_eq!(
+        app.sync(),
+        [format!("A calendar is no longer on the server. 2 events with unsent changes were kept in {name}.")]
+    );
+    for _ in 0..2 {
+        let mut left: Vec<_> = app.d.events.iter().collect();
+        left.sort_by_key(|e| e.title.clone());
+        let titles: Vec<_> = left.iter().map(|e| e.title.as_str()).collect();
+        assert_eq!(titles, ["Edited", "New"]);
+        assert_eq!(left[0].notes, "Written here");
+        for e in left {
+            assert!(e.calendar == own && !e.dirty && !e.remote);
+            assert!(e.href.is_none() && e.uid.is_none() && e.raw.is_none());
+        }
+        assert_eq!(app.sync(), Vec::<String>::new());
+    }
+    assert!(app.dav.lock().unwrap().objects.is_empty(), "nothing sent");
 }
 
 /// Taking an account or a list away here is the person's own doing: the
@@ -336,6 +580,8 @@ fn a_task_never_sent_leaves_its_past_block_when_its_list_is_deleted() {
 fn an_account_or_list_removed_by_hand_takes_all_its_blocks() {
     for account in [true, false] {
         let mut app = App::new(&[TODO, LATER], &["Report"]);
+        app.edit("Report", "Written here");
+        app.shadow.note(&mut app.d);
         if account {
             app.d.remove_account(app.account);
         } else {
@@ -343,6 +589,7 @@ fn an_account_or_list_removed_by_hand_takes_all_its_blocks() {
             app.d.remove_synced_list(list);
         }
         assert!(app.blocks("Report").is_empty());
+        assert!(app.d.tasks.is_empty(), "unsent edits go too");
         assert!(app.d.dropped.is_empty() && app.d.outbox.is_empty());
         let dav = app.dav.lock().unwrap();
         assert_eq!(dav.events("Report"), 1, "the server keeps its copy");

@@ -162,6 +162,29 @@ impl Job {
     }
 }
 
+/// What was changed or made here and not sent yet when its calendar or task
+/// list went from the server: `events` were kept in the calendar `own`, and
+/// `tasks` in the Inbox.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Kept {
+    pub events: usize,
+    pub tasks: usize,
+    pub own: String,
+}
+
+impl Kept {
+    fn message(&self) -> Option<String> {
+        let mut said = vec![];
+        if self.events > 0 {
+            said.push(trn(self.events, "A calendar is no longer on the server. 1 event with unsent changes was kept in {1}.", "A calendar is no longer on the server. {} events with unsent changes were kept in {}.", &[&self.events, &self.own]));
+        }
+        if self.tasks > 0 {
+            said.push(trn(self.tasks, "A task list is no longer on the server. 1 task with unsent changes was kept in the Inbox.", "A task list is no longer on the server. {} tasks with unsent changes were kept in the Inbox.", &[&self.tasks]));
+        }
+        (!said.is_empty()).then(|| said.join(" "))
+    }
+}
+
 /// What came of a report, for whoever runs the sync to show or act on.
 #[derive(Debug, PartialEq)]
 pub enum Taken {
@@ -174,7 +197,8 @@ pub enum Taken {
     /// a subscribed calendar could not be read
     FeedFailed { name: String, error: String },
     /// an account's calendars and task lists were brought in line with the
-    /// server's; they are pulled next. `count` is how many the server has.
+    /// server's; they are pulled next. `count` is how many the server has;
+    /// `kept` is what was not sent yet from those that are gone.
     Listed {
         account: u64,
         first: bool,
@@ -182,6 +206,7 @@ pub enum Taken {
         /// a service of tasks alone (Todoist, ClickUp): what came are
         /// task lists, not calendars
         tasks: bool,
+        kept: Kept,
     },
     /// a first sign-in did not go through, and the account was not kept
     SignInFailed {
@@ -215,6 +240,7 @@ impl Taken {
             } else {
                 trn(*count, "Connected: 1 calendar", "Connected: {} calendars", &[count])
             }),
+            Taken::Listed { kept, .. } => kept.message(),
             Taken::Pushed { conflicts, own, .. } if *conflicts > 0 => {
                 Some(trf("Conflict: the event was changed on the server, whose copy was kept. Your edit was saved as a copy in {}.", &[own]))
             }
@@ -593,13 +619,14 @@ impl SyncEngine {
                 let (tasks, todoist, clickup) = (a.tasks_only(), a.todoist, a.clickup);
                 match res {
                     Ok(list) => {
-                        data.take_calendar_list(account, home, &list, now);
+                        let kept = data.take_calendar_list(account, home, &list, now);
                         self.backoff.remove(&account);
                         Taken::Listed {
                             account,
                             first,
                             count: list.len(),
                             tasks,
+                            kept,
                         }
                     }
                     Err(e) if first => {
@@ -742,14 +769,16 @@ impl Data {
 
     /// Brings the account's calendars in line with the server's list: new
     /// ones are added, ones that are gone leave with their events. The
-    /// blocks of a gone task list's tasks stay until `settle_dropped`.
+    /// blocks of a gone task list's tasks stay until `settle_dropped`, and
+    /// what was not sent yet is kept.
     pub fn take_calendar_list(
         &mut self,
         account: u64,
         home: Option<String>,
         list: &[sync::RemoteCalendar],
         now: NaiveDateTime,
-    ) {
+    ) -> Kept {
+        let mut kept = Kept::default();
         if let Some(a) = self.account_mut(account) {
             a.home = home;
             a.error = None;
@@ -765,7 +794,7 @@ impl Data {
             .map(|c| c.id)
             .collect();
         for id in gone {
-            self.remove_calendar(id);
+            kept.events += self.drop_synced_calendar(id);
         }
         // task lists: one for each collection that holds only tasks; one
         // for a calendar that holds both only where the person asked for it
@@ -781,7 +810,7 @@ impl Data {
             .map(|l| l.id)
             .collect();
         for id in gone {
-            self.drop_synced_list(account, id);
+            kept.tasks += self.drop_synced_list(account, id);
         }
         for r in list.iter().filter(|r| r.tasks) {
             if let Some(l) = self
@@ -833,6 +862,11 @@ impl Data {
         if !self.lists.iter().any(|l| l.account == Some(account)) {
             self.settle_dropped(account, now);
         }
+        if kept.events > 0 {
+            let own = self.calendar(self.first_own_calendar());
+            kept.own = own.map(|c| c.name.clone()).unwrap_or_default();
+        }
+        kept
     }
 
     /// Takes in how the changes sent to a server fared.
@@ -863,7 +897,7 @@ impl Data {
                     // the server's copy wins and comes in with the pull that
                     // follows; the edit made here is kept beside it
                     let own = self.first_own_calendar();
-                    let Some(e) = self.event_mut(event) else {
+                    let Some(e) = self.event_mut(event).filter(|e| e.calendar == cal) else {
                         continue;
                     };
                     e.dirty = false;
@@ -897,7 +931,7 @@ impl Data {
                 }
                 TaskConflict { task } => {
                     // the server's copy wins; the edit made here is kept in the Inbox
-                    let Some(t) = self.task_mut(task) else {
+                    let Some(t) = self.task_mut(task).filter(|t| t.list == cal) else {
                         continue;
                     };
                     t.dirty = false;

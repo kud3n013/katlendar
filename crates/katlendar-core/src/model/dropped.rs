@@ -2,20 +2,25 @@
 //! The task may have been deleted on its server, or only moved to another
 //! list, which another pull tells of. So its blocks wait until the account's
 //! lists are read, and then follow the task or are let go of.
+//!
+//! What was not sent yet is never dropped with a list or calendar: it is
+//! kept as one's own, and a kept task has the blocks unless the task turns
+//! up elsewhere.
 
 use super::*;
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 
 /// A task its server no longer has in its list, with blocks here that wait
-/// to hear what became of it.
+/// to hear what became of it. One kept in the Inbox for its unsent edit is
+/// still here under `id`; its blocks stay with it if nothing is heard.
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct DroppedTask {
     /// what its blocks still hold as `task_id`
     pub id: u64,
     pub account: u64,
     pub list: u64,
-    /// none for a task that was never sent
+    /// its name on the server
     pub uid: Option<String>,
     /// the account's other lists were asked to be read whole, to find it
     #[serde(default)]
@@ -32,15 +37,60 @@ impl Data {
     }
 
     /// Removes a synced task list that its server no longer has. Its tasks
-    /// go with it, but their blocks wait to hear what became of them.
-    pub fn drop_synced_list(&mut self, account: u64, list: u64) {
-        let (gone, stay) = std::mem::take(&mut self.tasks)
-            .into_iter()
-            .partition(|t| t.list == list);
-        self.tasks = stay;
+    /// go with it, but their blocks wait to hear what became of them. A task
+    /// that was changed or made here and not sent yet stays, in the Inbox;
+    /// returns how many did.
+    pub fn drop_synced_list(&mut self, account: u64, list: u64) -> usize {
+        let mut kept = 0;
+        let mut gone = vec![];
+        for mut t in std::mem::take(&mut self.tasks) {
+            if t.list == list && (t.dirty || t.href.is_none()) {
+                kept += 1;
+                if t.uid.is_some() && self.task_is_scheduled(t.id) {
+                    self.await_moved(account, list, t.id, t.uid.take());
+                }
+                t.detach();
+                t.list = 0;
+            }
+            if t.list == list {
+                gone.push(t);
+            } else {
+                self.tasks.push(t);
+            }
+        }
         self.remove_synced_list(list);
         self.note_dropped(account, gone);
         self.follow_moved(account);
+        kept
+    }
+
+    /// Removes a synced calendar that its server no longer has, with its
+    /// events. One that was changed or made here and not sent yet stays, in
+    /// a calendar of one's own; returns how many did.
+    pub fn drop_synced_calendar(&mut self, cal: u64) -> usize {
+        let (kept, stay): (Vec<Event>, Vec<Event>) = std::mem::take(&mut self.events)
+            .into_iter()
+            .partition(|e| e.calendar == cal && (e.dirty || !e.remote && e.href.is_none()));
+        self.events = stay;
+        self.remove_calendar(cal);
+        let own = self.first_own_calendar();
+        let count = kept.len();
+        for mut e in kept {
+            e.detach();
+            e.calendar = own;
+            self.events.push(e);
+        }
+        count
+    }
+
+    fn await_moved(&mut self, account: u64, list: u64, id: u64, uid: Option<String>) {
+        self.dropped.push(DroppedTask {
+            id,
+            account,
+            list,
+            uid,
+            asked: false,
+        });
     }
 
     /// Notes the tasks that went from the account's lists, where they have
@@ -51,7 +101,8 @@ impl Data {
                 continue;
             }
             // edited here while it was deleted there: the edit was kept as
-            // a copy in the Inbox, which is the task from now on
+            // a copy in the Inbox, which has the blocks unless the task was
+            // only moved
             let copy = self
                 .tasks
                 .iter()
@@ -59,15 +110,8 @@ impl Data {
                 .map(|c| c.id);
             if let Some(copy) = copy {
                 self.hand_blocks(t.id, copy);
-            } else {
-                self.dropped.push(DroppedTask {
-                    id: t.id,
-                    account,
-                    list: t.list,
-                    uid: t.uid,
-                    asked: false,
-                });
             }
+            self.await_moved(account, t.list, copy.unwrap_or(t.id), t.uid);
         }
     }
 
@@ -127,7 +171,10 @@ impl Data {
                     continue;
                 }
             }
-            self.let_go_of_blocks(d.id, now);
+            // one kept in the Inbox has them for good
+            if self.task(d.id).is_none() {
+                self.let_go_of_blocks(d.id, now);
+            }
         }
     }
 

@@ -516,3 +516,58 @@ fn a_task_dragged_onto_the_calendar_keeps_its_note() {
         "Ask about the invoice"
     );
 }
+
+/// The person is told, and what was kept is one's own: the next save marks
+/// nothing of it to send or to delete.
+#[test]
+fn unsent_work_of_a_vanished_list_and_calendar_is_kept_and_told() {
+    let ctx = egui::Context::default();
+    let mut app = synced_app();
+    app.data.tasks.clear();
+    app.data.lists.push(TaskList {
+        id: 950,
+        name: "Synced".into(),
+        account: Some(900),
+        remote_id: Some("https://x.example/dav/t/".into()),
+        ..Default::default()
+    });
+    app.data.tasks.push(Task {
+        id: 960,
+        list: 950,
+        title: "Sent".into(),
+        uid: Some("a".into()),
+        href: Some("https://x.example/dav/t/a.ics".into()),
+        ..Default::default()
+    });
+    app.reshadow();
+    app.data.task_mut(960).unwrap().title = "My task".into();
+    app.data.event_mut(500).unwrap().title = "My event".into();
+    app.commit();
+    app.take_report(
+        &ctx,
+        sync::Report::Listed {
+            account: 900,
+            first: false,
+            home: None,
+            res: Ok(vec![]),
+        },
+        0.0,
+    );
+    app.reshadow();
+    app.commit();
+    let own = app.data.first_own_calendar();
+    let (t, e) = (app.data.task(960).unwrap(), app.data.event(500).unwrap());
+    assert_eq!((t.title.as_str(), t.list, t.dirty), ("My task", 0, false));
+    assert_eq!(
+        (e.title.as_str(), e.calendar, e.dirty),
+        ("My event", own, false)
+    );
+    assert!(t.href.is_none() && e.href.is_none() && !e.remote);
+    assert!(app.data.outbox.is_empty());
+    let told = &app.toast.as_ref().unwrap().text;
+    assert!(
+        told.contains("1 event with unsent changes was kept in")
+            && told.contains("1 task with unsent changes was kept in the Inbox."),
+        "{told}"
+    );
+}
