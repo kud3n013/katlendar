@@ -431,9 +431,8 @@ fn paint_tick(p: &egui::Painter, r: egui::Rect, color: Color32) {
 /// Rows a person can drag into another order. Each row is drawn through
 /// [`Reorder::row`], and dragging anywhere on it picks it up; what is on it
 /// (a box, a link) keeps its clicks. While one is held a line shows where
-/// it would land, and [`Reorder::finish`] gives back `(from, to)` once it
-/// is let go: `to` is the row it goes before, counted as the rows are now
-/// (the number of rows for after the last).
+/// it would land ([`paint_drop_line`]); [`Reorder::carried`] says where that
+/// is, and that it was let go. `crate::subtasks` is the one that uses it.
 pub struct Reorder {
     id: Id,
     rows: Vec<egui::Rect>,
@@ -457,7 +456,7 @@ impl Reorder {
 
     /// Draws the next row with `add`. Its drag is sensed under what `add`
     /// puts on it, so those keep their clicks.
-    pub fn row<R>(&mut self, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    pub fn row(&mut self, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) -> egui::Response {
         let i = self.rows.len();
         let out = ui.scope_builder(
             egui::UiBuilder::new()
@@ -486,24 +485,39 @@ impl Reorder {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
         self.rows.push(r);
-        out.inner
+        resp
     }
 
-    /// Shows where the row held would land and, once let go, where it went.
-    pub fn finish(self, ui: &egui::Ui, accent: Color32) -> Option<(usize, usize)> {
-        let from = self.held?;
-        let (down, pos) = ui.input(|i| (i.pointer.any_down(), i.pointer.latest_pos()));
-        let to = pos.map(|p| drop_slot(&self.rows, p.y));
-        if down {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-            if let Some(to) = to.filter(|t| *t != from && *t != from + 1) {
-                paint_slot(ui.painter(), &self.rows, to, accent);
-            }
+    /// The next row, out of sight at `r` and not drawn.
+    pub fn unseen(&mut self, r: egui::Rect) {
+        self.rows.push(r);
+    }
+
+    /// Where the rows were drawn.
+    pub fn rows(&self) -> &[egui::Rect] {
+        &self.rows
+    }
+
+    /// The row being dragged.
+    pub fn held(&self) -> Option<usize> {
+        self.held
+    }
+
+    /// While a row is held: the gap between rows it is over, and how far to
+    /// the side it was carried. None once it is let go.
+    pub fn carried(&self, ui: &egui::Ui) -> Option<(usize, f32)> {
+        let (down, pos, from) = ui.input(|i| {
+            let p = &i.pointer;
+            (p.any_down(), p.latest_pos(), p.press_origin())
+        });
+        if !down {
+            ui.data_mut(|d| d.remove_temp::<usize>(self.id));
             return None;
         }
-        ui.data_mut(|d| d.remove_temp::<usize>(self.id));
-        to.filter(|t| *t != from && *t != from + 1)
-            .map(|t| (from, t))
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        let pos = pos.or(from).unwrap_or_default();
+        let aside = pos.x - from.unwrap_or(pos).x;
+        Some((drop_slot(&self.rows, pos.y), aside))
     }
 }
 
@@ -516,8 +530,14 @@ pub fn drop_slot(rows: &[egui::Rect], y: f32) -> usize {
 }
 
 /// The line that shows where a dragged row would land: in the gap before
-/// row `slot` of `rows`, as wide as they are.
-pub fn paint_slot(p: &egui::Painter, rows: &[egui::Rect], slot: usize, accent: Color32) {
+/// row `slot` of `rows`, from `left` to their right end.
+pub fn paint_drop_line(
+    p: &egui::Painter,
+    rows: &[egui::Rect],
+    slot: usize,
+    left: f32,
+    accent: Color32,
+) {
     let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
         return;
     };
@@ -528,12 +548,8 @@ pub fn paint_slot(p: &egui::Painter, rows: &[egui::Rect], slot: usize, accent: C
     } else {
         (rows[slot - 1].bottom() + rows[slot].top()) / 2.0
     };
-    let (l, r) = rows
-        .iter()
-        .fold((f32::INFINITY, f32::NEG_INFINITY), |(l, r), x| {
-            (l.min(x.left()), r.max(x.right()))
-        });
-    let bar = egui::Rect::from_min_max(egui::pos2(l, y - 1.0), egui::pos2(r, y + 1.0));
+    let right = rows.iter().map(|r| r.right()).fold(left + 40.0, f32::max);
+    let bar = egui::Rect::from_min_max(egui::pos2(left, y - 1.0), egui::pos2(right, y + 1.0));
     p.rect_filled(bar, 1.0, accent);
 }
 

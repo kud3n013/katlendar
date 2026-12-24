@@ -253,7 +253,7 @@ fn subtasks_tick_and_drag_into_another_order() {
     // the first, dragged under the last
     let from = label(&h, "Count the hours").center();
     let last = label(&h, "billing@example.com");
-    drag(&mut h, from, pos2(from.x + 40.0, last.bottom() + 2.0));
+    drag(&mut h, from, pos2(from.x, last.bottom() + 2.0));
     let lines: Vec<String> = notes(&h).lines().map(str::to_string).collect();
     assert_eq!(
         lines[2..],
@@ -264,6 +264,78 @@ fn subtasks_tick_and_drag_into_another_order() {
         ],
         "{lines:?}"
     );
+}
+
+/// In the panel subtasks nest to any depth: the menu adds one under
+/// another, Enter goes on beside it, and Tab changes the level.
+#[test]
+fn subtasks_of_subtasks_are_added_in_the_panel() {
+    let mut h = panel(vec2(500.0, 1800.0), true);
+    let id = h
+        .state()
+        .data
+        .tasks
+        .iter()
+        .find(|t| t.title == "Send the invoice")
+        .unwrap()
+        .id;
+    h.state_mut().data.task_mut(id).unwrap().notes = "- [ ] a one\n- [ ] a two".into();
+    h.ctx.data_mut(|d| d.insert_temp(ids::subtasks(id), true));
+    h.run_steps(3);
+    let notes = |h: &Harness<'static, App>| h.state().data.task(id).unwrap().notes.clone();
+    let type_in = |h: &mut Harness<'static, App>, text: &str| {
+        h.input_mut().events.push(egui::Event::Text(text.into()));
+        h.run_steps(2);
+    };
+    let key = |h: &mut Harness<'static, App>, key, modifiers| {
+        h.input_mut().events.push(egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        });
+        h.step();
+        h.run_steps(3);
+    };
+    let none = egui::Modifiers::NONE;
+    let at = label(&h, "a one").center();
+    right_click(&mut h, at);
+    click(&mut h, "Add one under this");
+    h.run_steps(3);
+    type_in(&mut h, "b one");
+    key(&mut h, egui::Key::Enter, none);
+    assert_eq!(notes(&h), "- [ ] a one\n  - [ ] b one\n- [ ] a two");
+    // the next one, a level deeper
+    key(&mut h, egui::Key::Tab, none);
+    type_in(&mut h, "c one");
+    key(&mut h, egui::Key::Enter, none);
+    // and one more, two levels back
+    key(&mut h, egui::Key::Tab, egui::Modifiers::SHIFT);
+    key(&mut h, egui::Key::Tab, egui::Modifiers::SHIFT);
+    type_in(&mut h, "a three");
+    key(&mut h, egui::Key::Enter, none);
+    let all = "- [ ] a one\n  - [ ] b one\n    - [ ] c one\n- [ ] a three\n- [ ] a two";
+    assert_eq!(notes(&h), all);
+    // a blank one ends it
+    key(&mut h, egui::Key::Enter, none);
+    assert!(h.state().renaming.is_none());
+    // renaming one, Tab takes it under the one before it
+    let at = label(&h, "a two").center();
+    double_click(&mut h, at);
+    key(&mut h, egui::Key::Tab, none);
+    assert!(
+        notes(&h).ends_with("- [ ] a three\n  - [ ] a two"),
+        "{}",
+        notes(&h)
+    );
+    key(&mut h, egui::Key::Escape, none);
+    // deleting one takes all under it
+    let at = label(&h, "b one").center();
+    right_click(&mut h, at);
+    click(&mut h, "Delete");
+    h.run_steps(3);
+    assert_eq!(notes(&h), "- [ ] a one\n- [ ] a three\n  - [ ] a two");
 }
 
 /// While a task is carried over its list, it lifts out of its place and a
@@ -422,7 +494,10 @@ fn a_double_click_renames_a_task_or_a_subtask_in_place() {
     h.run_steps(3);
     let at = label(&h, "Fill in the template").center();
     double_click(&mut h, at);
-    assert_eq!(h.state().renaming.as_ref().map(|r| r.sub), Some(Some(1)));
+    assert_eq!(
+        h.state().renaming.as_ref().map(|r| r.sub),
+        Some(Some(Typed::Item(1)))
+    );
     type_and(&mut h, "Use the **new** template", egui::Key::Enter);
     let notes = h.state().data.task(inv).unwrap().notes.clone();
     assert!(

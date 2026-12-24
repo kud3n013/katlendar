@@ -1,11 +1,13 @@
 //! The task panel (left or right) and the bar above the calendar.
 
 use crate::api::{Command, NoteOf, Outcome};
+use crate::checklist::Checklist;
 use crate::icons;
 use crate::ids;
 use crate::model::*;
 use crate::motion;
 use crate::strings::{tr, trf, trn};
+use crate::subtasks::{self, NoteAct, Typed};
 use crate::theme;
 use crate::views::{context_menu, Menu};
 use crate::{fill_squircle, mix, rgb, App, Cmd, Shelf};
@@ -29,13 +31,13 @@ const ROW_PAD: f32 = 2.0;
 /// row on each side.
 const ROW_WASH: f32 = 4.0;
 
-/// A name being changed in place in the task panel, after a double click:
-/// a task's, or the words of one of its subtasks.
+/// A name being typed in place in the task panel: a task's, after a double
+/// click, or the words of one of its subtasks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Renaming {
     pub task: u64,
-    /// the subtask, counted from 0; None for the task's own name
-    pub sub: Option<usize>,
+    /// the subtask, or a new one; None for the task's own name
+    pub sub: Option<Typed>,
     /// the section of the panel it was started in, as a task can show in
     /// two (a pinned group and its list)
     pub section: String,
@@ -45,7 +47,7 @@ pub struct Renaming {
 }
 
 impl Renaming {
-    pub fn new(task: u64, sub: Option<usize>, section: &str, text: &str) -> Self {
+    pub fn new(task: u64, sub: Option<Typed>, section: &str, text: &str) -> Self {
         Renaming {
             task,
             sub,
@@ -56,39 +58,12 @@ impl Renaming {
     }
 }
 
-/// The field a name is changed in, in place of the words, `size` like
-/// them. Enter or a click elsewhere keeps the change (Some(true)), Escape
-/// drops it (Some(false)).
+/// The field a task's name is changed in, in place of it. Enter or a click
+/// elsewhere keeps the change (Some(true)), Escape drops it (Some(false)).
 fn rename_field(ui: &mut egui::Ui, r: &mut Renaming, size: f32) -> Option<bool> {
-    let id = ui.make_persistent_id(("rename", r.task, r.sub));
-    let mut out = egui::TextEdit::singleline(&mut r.text)
-        .id(id)
-        .font(FontId::proportional(size))
-        .margin(Margin::symmetric(4, 0))
-        .desired_width(ui.available_width())
-        .show(ui);
-    if r.fresh {
-        r.fresh = false;
-        out.response.request_focus();
-        out.state
-            .cursor
-            .set_char_range(Some(egui::text::CCursorRange::select_all_str(&r.text)));
-        out.state.store(ui.ctx(), id);
-        return None;
-    }
-    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-        return Some(false);
-    }
-    out.response.lost_focus().then_some(true)
-}
-
-/// What was done in a task's unfolded subtasks.
-enum SubAct {
-    Note(crate::markdown::NoteAct),
-    /// one was double-clicked, to rename it
-    Rename(usize),
-    /// the renaming ended: kept, or dropped
-    Renamed(bool),
+    let id = ui.make_persistent_id(("rename", r.task));
+    let ended = subtasks::field(ui, id, (&mut r.text, &mut r.fresh), size, false)?;
+    Some(ended != subtasks::Field::Dropped)
 }
 
 /// 0..1 towards `on`, easing out over `motion::NORMAL`; at rest at once
@@ -105,67 +80,38 @@ fn eased(ctx: &egui::Context, id: egui::Id, on: bool) -> f32 {
 /// How long a task let go at its new place glows, in seconds.
 const SETTLE_S: f64 = 0.7;
 
-/// A task's subtasks unfolded under its row, from where its name starts:
-/// a box to tick and the item's words each, in rows that drag into another
-/// order; a double click on one changes its words in place, in `editing`.
-/// Gives back what was done.
+/// A task's subtasks unfolded under its row, from where its name starts,
+/// with one's words changed in place in `typing`. Gives back what was done.
 fn subtask_rows(
     ui: &mut egui::Ui,
     pal: &theme::Palette,
-    subs: &[crate::notes::Subtask],
-    mut editing: Option<&mut Renaming>,
-) -> Option<SubAct> {
-    use crate::markdown::{self, Look, NoteAct};
-    let mut ticked = None;
-    let mut renamed = None;
-    let mut order = crate::controls::Reorder::new(ui, ui.make_persistent_id("subtask order"));
+    list: &Checklist,
+    typing: &mut Option<subtasks::Typing>,
+) -> Option<NoteAct> {
     ui.horizontal_top(|ui| {
         ui.add_space(TASK_CHECK + ui.spacing().item_spacing.x);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.style_mut().interaction.selectable_labels = false;
-            let size = theme::size::LABEL;
-            let line = ui.fonts_mut(|f| f.row_height(&FontId::proportional(size))) + 4.0;
-            for (i, s) in subs.iter().enumerate() {
-                order.row(ui, |ui| {
-                    ui.horizontal_top(|ui| {
-                        ui.spacing_mut().item_spacing.x = 0.0;
-                        if markdown::sub_check(ui, pal, s.done, line, true).clicked() {
-                            ticked = Some(NoteAct::Tick(i, !s.done));
-                        }
-                        let (ink, look) = if s.done {
-                            (pal.muted, Look::Struck)
-                        } else {
-                            (pal.text, Look::Plain)
-                        };
-                        // the words sit on the box's line
-                        ui.vertical(|ui| {
-                            ui.add_space(2.0);
-                            match editing.as_deref_mut().filter(|r| r.sub == Some(i)) {
-                                Some(r) => renamed = rename_field(ui, r, size).or(renamed),
-                                None => markdown::spans(
-                                    ui,
-                                    pal,
-                                    &crate::notes::inline(&s.text),
-                                    size,
-                                    ink,
-                                    look,
-                                ),
-                            }
-                        });
-                    });
-                });
+            let set = subtasks::Set {
+                size: theme::size::LABEL,
+                pad: 2.0,
+                live: true,
+            };
+            let mut rows = subtasks::Rows::new(ui, pal, list, typing, set);
+            let mut from = 0;
+            for (i, s) in list.items.iter().enumerate() {
+                if s.line < from {
+                    continue;
+                }
+                rows.row(ui, i, s.depth, &crate::notes::inline(&s.text));
+                from = rows.hidden_to(i).unwrap_or(0);
             }
-        });
-    });
-    let twice = order.double_clicked;
-    let moved = order
-        .finish(ui, pal.accent)
-        .map(|(from, to)| NoteAct::Move(from, to));
-    renamed
-        .map(SubAct::Renamed)
-        .or(ticked.or(moved).map(SubAct::Note))
-        .or(twice.map(SubAct::Rename))
+            rows.finish(ui)
+        })
+        .inner
+    })
+    .inner
 }
 
 /// The rail's shelf a panel section stands for, from the section's key.
@@ -1852,6 +1798,19 @@ impl App {
                                                 self.edit_task(id);
                                                 ui.close();
                                             }
+                                            if m.item(
+                                                ui,
+                                                icons::LIST_PLUS,
+                                                tr("Add subtask"),
+                                                false,
+                                            )
+                                            .clicked()
+                                            {
+                                                let end = Some(Typed::New(None));
+                                                self.renaming =
+                                                    Some(Renaming::new(id, end, salt, ""));
+                                                ui.close();
+                                            }
                                             m.sub(
                                                 ui,
                                                 icons::ARROW_RIGHT,
@@ -1900,11 +1859,17 @@ impl App {
                         .inner;
                     // small labels under the title; the subtasks' one unfolds them
                     let mut chips: Vec<(String, Color32)> = vec![];
-                    let subs = crate::notes::subtasks(&t.notes);
+                    let list = Checklist::read(&t.notes);
+                    let subs = &list.items;
                     let unfold = ids::subtasks(id);
-                    let unfolded = !subs.is_empty()
-                        && (ui.data(|d| d.get_temp::<bool>(unfold)).unwrap_or(false)
-                            || crate::testaid::get().subtasks.as_deref() == Some(t.title.as_str()));
+                    let mut typing = self
+                        .renaming
+                        .take_if(|r| r.task == id && r.sub.is_some() && r.section == salt);
+                    let unfolded = typing.is_some()
+                        || !subs.is_empty()
+                            && (ui.data(|d| d.get_temp::<bool>(unfold)).unwrap_or(false)
+                                || crate::testaid::get().subtasks.as_deref()
+                                    == Some(t.title.as_str()));
                     // where its block is, so a task already on the calendar
                     // is told apart at a glance
                     let mut block_tip = None;
@@ -2034,31 +1999,31 @@ impl App {
                         });
                     }
                     if unfolded {
-                        let editing = self
-                            .renaming
-                            .as_mut()
-                            .filter(|r| r.task == id && r.sub.is_some() && r.section == salt);
-                        match subtask_rows(ui, &self.pal, &subs, editing) {
-                            Some(SubAct::Note(act)) => {
-                                if let Some(cmd) = act.command(NoteOf::Task(id)) {
-                                    let _ = self.act(cmd);
-                                }
-                            }
-                            Some(SubAct::Rename(i)) => {
+                        let was = typing.is_some();
+                        let mut words = typing.take().and_then(|r| {
+                            Some(subtasks::Typing {
+                                of: r.sub?,
+                                text: r.text,
+                                fresh: r.fresh,
+                            })
+                        });
+                        let act = subtask_rows(ui, &self.pal, &list, &mut words);
+                        if let Some(w) = words {
+                            if !was {
+                                // the card a first click opened gives way
                                 self.peek = None;
-                                self.renaming =
-                                    Some(Renaming::new(id, Some(i), salt, &subs[i].text));
                             }
-                            Some(SubAct::Renamed(keep)) => {
-                                if let Some(r) = self.renaming.take().filter(|_| keep) {
-                                    let _ = self.act(Command::RenameSubtask {
-                                        of: NoteOf::Task(id),
-                                        index: r.sub.unwrap_or(0),
-                                        text: r.text,
-                                    });
-                                }
-                            }
-                            None => {}
+                            self.renaming = Some(Renaming {
+                                fresh: w.fresh,
+                                ..Renaming::new(id, Some(w.of), salt, &w.text)
+                            });
+                        } else if was {
+                            // a first subtask left blank unfolds nothing
+                            ui.data_mut(|d| d.insert_temp(unfold, !subs.is_empty()));
+                        }
+                        if let Some(cmd) = act.and_then(|a| a.command(NoteOf::Task(id))) {
+                            ui.data_mut(|d| d.insert_temp(unfold, true));
+                            let _ = self.act(cmd);
                         }
                     }
                     btns

@@ -89,6 +89,11 @@ pub struct Aids {
     /// `KATLENDAR_SUBTASKS=<title>`: the task of that name has its subtasks
     /// unfolded in the panel
     pub subtasks: Option<String>,
+    /// `KATLENDAR_NOTES=<title>=<file>`: the task of that name has the text
+    /// of that file as its notes, for long and deep checklists
+    pub notes: Option<String>,
+    /// `KATLENDAR_FOLD=<words>`: the subtasks with those words are folded
+    pub fold: Option<String>,
     /// `KATLENDAR_RENAME=<title>[#<n>]`: the task of that name is being
     /// renamed in its list, or its nth subtask (from 0) with `#n`
     pub rename: Option<String>,
@@ -191,6 +196,8 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         show_newtask: set("SHOW_NEWTASK"),
         show_task: set("SHOW_TASK"),
         subtasks: set("SUBTASKS"),
+        notes: set("NOTES"),
+        fold: set("FOLD"),
         rename: set("RENAME"),
         quick: set("QUICK"),
         list_edit: set("LIST_EDIT"),
