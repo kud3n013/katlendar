@@ -340,6 +340,29 @@ impl Vault {
         ))
     }
 
+    /// The task's line when it was changed there as well: the one line with
+    /// its title, if what was changed there is not what `t` changes. None
+    /// when both changed the same thing; then the note wins.
+    fn find_changed(&self, text: &str, place: &Place, base: &str, t: &Task) -> Option<Found> {
+        let read = |raw: &str| fields(&place.path, false, raw, &self.opts);
+        let old = read(base);
+        let mut same = tasks_of(&place.path, text, &self.opts)
+            .into_iter()
+            .filter(|f| !f.place.note && read(&f.raw).title == old.title);
+        let f = same
+            .next()
+            .filter(|_| same.next().is_none() && place.of <= 1)?;
+        let there = read(&f.raw);
+        let band = line::band;
+        let both = (t.due != old.due && there.due != old.due)
+            || (t.earliest != old.earliest && there.earliest != old.earliest)
+            || (band(t.priority) != band(old.priority)
+                && band(there.priority) != band(old.priority))
+            || (t.done != old.done && there.done != old.done)
+            || (t.tags != old.tags && there.tags != old.tags);
+        (!both).then_some(f)
+    }
+
     /// Writes what changed here into the task's note. `Missing` means the
     /// note does not say any more what the change was made from.
     fn change(&mut self, t: &Task) -> Result<(Place, String), Trouble> {
@@ -357,6 +380,9 @@ impl Vault {
             Err(Trouble::Missing) => String::new(),
             Err(e) => return Err(e),
         };
+        if found.is_none() && !place.note {
+            found = self.find_changed(&text, &place, base, t);
+        }
         if found.is_none() && !place.note {
             // cut from there and put into another note
             let to = self.find_elsewhere(head(base)).ok_or(Trouble::Missing)?;

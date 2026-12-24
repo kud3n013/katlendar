@@ -343,3 +343,36 @@ fn tasks_made_together_are_written_in_order_and_indented_as_the_note() {
         )
     );
 }
+
+#[test]
+fn a_name_from_here_and_a_date_from_there_meet_on_one_line() {
+    for settled in [true, false] {
+        let mut r = Run::new(0);
+        let t = (r.data.tasks.iter_mut())
+            .find(|t| t.title == "In a callout")
+            .unwrap();
+        t.title = "In a callout, renamed here".into();
+        let note = r.dir().join("Reference/Syntax.md");
+        let there = fs::read_to_string(&note).unwrap();
+        let there = there.replace("2027-01-30", "2027-02-28");
+        fs::write(&note, &there).unwrap();
+        if settled {
+            r.age();
+        }
+        r.sync();
+        if !settled {
+            r.age();
+            r.sync();
+        }
+        assert_eq!(
+            fs::read_to_string(&note).unwrap(),
+            there.replace("In a callout", "In a callout, renamed here"),
+            "settled: {settled}"
+        );
+        let t = (r.data.tasks.iter())
+            .find(|t| t.title == "In a callout, renamed here")
+            .unwrap();
+        assert_eq!(t.due, NaiveDate::from_ymd_opt(2027, 2, 28));
+        assert_eq!(r.data.tasks.len(), sample_vault::TASKS.len());
+    }
+}
