@@ -836,6 +836,12 @@ impl App {
             app.open_new_task(0);
             app.new_task_text = t.clone();
         }
+        if let Some((title, file)) = aid.notes.as_deref().and_then(|v| v.rsplit_once('=')) {
+            let text = std::fs::read_to_string(file).unwrap_or_default();
+            if let Some(t) = app.data.tasks.iter_mut().find(|t| t.title == title) {
+                t.notes = text;
+            }
+        }
         if let Some(v) = &aid.rename {
             let (title, sub) = match v.rsplit_once('#') {
                 Some((t, n)) => (t, n.parse::<usize>().ok()),

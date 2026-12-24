@@ -144,6 +144,10 @@ pub fn field(
     if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
         return Some(Field::Dropped);
     }
+    // Ctrl+Enter saves the editor around it, with these words
+    if focused && ui.input(|i| i.modifiers.command && i.key_pressed(Key::Enter)) {
+        return Some(Field::Left);
+    }
     if out.response.lost_focus() {
         let enter = ui.input(|i| i.key_pressed(Key::Enter));
         return Some(if enter { Field::Enter } else { Field::Left });
