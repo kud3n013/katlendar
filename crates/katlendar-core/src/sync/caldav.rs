@@ -135,6 +135,33 @@ fn responses<'a>(doc: &'a Document) -> Vec<Node<'a, 'a>> {
         .collect()
 }
 
+/// A DAV answer. A 200 that is not a multistatus (a sign-in page, an
+/// error of the server's own) is unreadable: treating it as empty would drop every
+/// local calendar, event or task of the account.
+fn parse_multistatus(body: &str) -> Result<Document<'_>, SyncError> {
+    let doc = Document::parse(body).map_err(|_| CalDav::bad_answer())?;
+    if doc.root_element().tag_name().name() != "multistatus" {
+        return Err(CalDav::bad_answer());
+    }
+    Ok(doc)
+}
+
+/// Whether the server failed (5xx) at this part, or at its property `name`.
+/// What is missing then is not known to be gone.
+fn failed(resp: Node, name: &str) -> bool {
+    let error = |n: Node| {
+        n.children()
+            .filter(|c| c.is_element() && c.tag_name().name() == "status")
+            .any(|s| text_of(s).contains(" 5"))
+    };
+    error(resp)
+        || resp
+            .children()
+            .filter(|c| c.is_element() && c.tag_name().name() == "propstat" && error(*c))
+            .flat_map(|ps| ps.children())
+            .any(|p| p.children().any(|c| c.tag_name().name() == name))
+}
+
 /// A property the server did give for this response.
 fn prop<'a>(resp: Node<'a, 'a>, name: &str) -> Option<Node<'a, 'a>> {
     resp.children()
@@ -367,7 +394,7 @@ impl CalDav {
         let body =
             format!("<d:propfind {NS}><d:prop><cs:getctag/><d:sync-token/></d:prop></d:propfind>");
         let r = self.ask("PROPFIND", &cal.id, Some("0"), &body)?;
-        let doc = Document::parse(&r.body).map_err(|_| Self::bad_answer())?;
+        let doc = parse_multistatus(&r.body)?;
         let resp = responses(&doc)
             .into_iter()
             .next()
@@ -383,10 +410,14 @@ impl CalDav {
         now: NaiveDateTime,
         keep_outliers: bool,
     ) -> Result<(Vec<FeedEvent>, Vec<FeedTask>), SyncError> {
-        let doc = Document::parse(body).map_err(|_| Self::bad_answer())?;
+        let doc = parse_multistatus(body)?;
         let mut out = vec![];
         let mut tasks = vec![];
-        for resp in responses(&doc) {
+        let parts = responses(&doc);
+        if parts.iter().any(|p| failed(*p, "calendar-data")) {
+            return Err(Self::bad_answer());
+        }
+        for resp in parts {
             let (Some(href), Some(data)) = (
                 child(resp, "href").map(text_of),
                 prop(resp, "calendar-data"),
@@ -480,7 +511,8 @@ impl CalDav {
             // a token the server has forgotten is refused in several ways
             _ => return Err(SyncError::TokenExpired),
         }
-        let doc = Document::parse(&r.body).map_err(|_| Self::bad_answer())?;
+        // no change report: the whole read that follows is checked itself
+        let doc = parse_multistatus(&r.body).map_err(|_| SyncError::TokenExpired)?;
         let new_token = child(doc.root_element(), "sync-token")
             .map(text_of)
             .filter(|t| !t.is_empty())
@@ -546,9 +578,17 @@ impl Provider for CalDav {
             "<d:propfind {NS}><d:prop><d:resourcetype/><d:displayname/><cs:getctag/><ic:calendar-color/><c:supported-calendar-component-set/><d:current-user-privilege-set/></d:prop></d:propfind>"
         );
         let r = self.ask("PROPFIND", &home, Some("1"), &body)?;
-        let doc = Document::parse(&r.body).map_err(|_| Self::bad_answer())?;
+        let doc = parse_multistatus(&r.body)?;
         let mut out = vec![];
-        for resp in responses(&doc) {
+        // the home itself is always in its own listing, so one that tells
+        // nothing is not an account without calendars
+        let parts = responses(&doc);
+        if parts.iter().any(|p| failed(*p, "resourcetype"))
+            || !parts.iter().any(|p| prop(*p, "resourcetype").is_some())
+        {
+            return Err(Self::bad_answer());
+        }
+        for resp in parts {
             let Some(href) = child(resp, "href").map(text_of) else {
                 continue;
             };
@@ -738,6 +778,150 @@ mod tests {
             CalDav::new(" example.org/dav ", "u", "p", None).server,
             "https://example.org/dav"
         );
+    }
+
+    /// A stand-in that answers each request with the next `(status, body)`.
+    fn stand_in(replies: Vec<(&'static str, &'static str)>) -> CalDav {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let home = format!("http://{}/dav/", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for (status, reply) in replies {
+                let (mut s, _) = listener.accept().unwrap();
+                let _ = super::super::read_request(&mut s);
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()
+                );
+            }
+        });
+        CalDav::new(&home.clone(), "u", "p", Some(home))
+    }
+
+    #[test]
+    fn an_unreadable_answer_is_not_an_empty_account() {
+        // a 200 that is not a DAV multistatus used to look like "no
+        // calendars" / "no events", and the next take-in dropped every
+        // local calendar or every event in the sync window
+        let page = r#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Sign in</title></head><body><p>Please sign in</p></body></html>"#;
+        let mut dav = stand_in(vec![("200 OK", page)]);
+        assert!(
+            dav.list_calendars().is_err(),
+            "a sign-in page is not an empty account"
+        );
+        let mut dav = stand_in(vec![("200 OK", "<html><body>sign in</body></html>")]);
+        assert!(
+            dav.list_calendars().is_err(),
+            "HTML is not an empty account"
+        );
+        let mut dav = stand_in(vec![("200 OK", "{}")]);
+        assert!(
+            dav.list_calendars().is_err(),
+            "JSON is not an empty account"
+        );
+
+        let mut dav = stand_in(vec![
+            (
+                "207 Multi-Status",
+                r#"<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/work/</d:href><d:propstat><d:prop><d:getctag>"1"</d:getctag><d:sync-token>tok</d:sync-token></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#,
+            ),
+            ("200 OK", page),
+        ]);
+        let cal = RemoteCalendar {
+            id: format!("{}work/", dav.home.clone().unwrap()),
+            events: true,
+            ..Default::default()
+        };
+        assert!(
+            dav.pull(&cal, None, now_for_test()).is_err(),
+            "a sign-in page is not an empty calendar"
+        );
+
+        // a real empty home, or a calendar with no events, is still empty
+        let mut dav = stand_in(vec![(
+            "207 Multi-Status",
+            r#"<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#,
+        )]);
+        assert!(dav.list_calendars().unwrap().is_empty());
+    }
+
+    const TAGS: &str = r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/work/</d:href><d:propstat><d:prop><d:getctag>1</d:getctag><d:sync-token>tok</d:sync-token></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#;
+
+    fn work(dav: &CalDav) -> RemoteCalendar {
+        RemoteCalendar {
+            id: format!("{}work/", dav.home.clone().unwrap()),
+            events: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn what_the_server_failed_at_is_not_gone() {
+        // a listing that tells of nothing, not even the home itself
+        for nothing in [
+            r#"<d:multistatus xmlns:d="DAV:"/>"#,
+            r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/</d:href><d:status>HTTP/1.1 403 Forbidden</d:status></d:response></d:multistatus>"#,
+            // the home is there, a calendar could not be read
+            r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/dav/work/</d:href><d:propstat><d:prop><d:resourcetype/></d:prop><d:status>HTTP/1.1 500 Internal Server Error</d:status></d:propstat></d:response></d:multistatus>"#,
+        ] {
+            let mut dav = stand_in(vec![("207 Multi-Status", nothing)]);
+            assert!(dav.list_calendars().is_err(), "{nothing}");
+        }
+        // an event that could not be read, and a list cut short
+        for part in [
+            r#"<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/dav/work/a.ics</d:href><d:propstat><d:prop><c:calendar-data/></d:prop><d:status>HTTP/1.1 500 Internal Server Error</d:status></d:propstat></d:response></d:multistatus>"#,
+            r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/work/</d:href><d:status>HTTP/1.1 507 Insufficient Storage</d:status></d:response></d:multistatus>"#,
+        ] {
+            let mut dav = stand_in(vec![("207 Multi-Status", TAGS), ("207 Multi-Status", part)]);
+            let cal = work(&dav);
+            assert!(dav.pull(&cal, None, now_for_test()).is_err(), "{part}");
+        }
+        // a property that failed beside the ones that matter is no reason
+        // to refuse the calendar, nor is an event gone since it was listed
+        let mut dav = stand_in(vec![(
+            "207 Multi-Status",
+            r#"<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:response><d:href>/dav/work/</d:href><d:propstat><d:prop><d:resourcetype><c:calendar/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><d:displayname/></d:prop><d:status>HTTP/1.1 500 Internal Server Error</d:status></d:propstat></d:response></d:multistatus>"#,
+        )]);
+        assert_eq!(dav.list_calendars().unwrap().len(), 1);
+        let mut dav = stand_in(vec![
+            ("207 Multi-Status", TAGS),
+            (
+                "207 Multi-Status",
+                r#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/work/a.ics</d:href><d:status>HTTP/1.1 404 Not Found</d:status></d:response></d:multistatus>"#,
+            ),
+        ]);
+        let cal = work(&dav);
+        assert!(dav.pull(&cal, None, now_for_test()).unwrap().full);
+    }
+
+    #[test]
+    fn an_unreadable_change_report_is_followed_by_a_whole_read() {
+        let error = r#"<d:error xmlns:d="DAV:"><d:supported-report/></d:error>"#;
+        let empty = r#"<d:multistatus xmlns:d="DAV:"/>"#;
+        let mut dav = stand_in(vec![
+            ("200 OK", error),
+            ("207 Multi-Status", TAGS),
+            ("207 Multi-Status", empty),
+        ]);
+        let cal = work(&dav);
+        let d = dav.pull(&cal, Some("2026-11-12|old"), now_for_test());
+        assert!(
+            d.unwrap().full,
+            "a calendar with no events is read as empty"
+        );
+        // and when that is no better, nothing is taken for deleted
+        let mut dav = stand_in(vec![("200 OK", error), ("200 OK", error)]);
+        let cal = work(&dav);
+        let d = dav.pull(&cal, Some("2026-11-12|old"), now_for_test());
+        assert!(d.is_err());
+    }
+
+    fn now_for_test() -> NaiveDateTime {
+        NaiveDate::from_ymd_opt(2026, 11, 13)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap()
     }
 
     #[test]
