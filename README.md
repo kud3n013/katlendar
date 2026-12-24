@@ -4,7 +4,8 @@
 
 A fast desktop calendar and task planner for Linux, Windows and macOS,
 written in Rust with [egui](https://github.com/emilk/egui). Everything is
-local: one binary, one JSON data file, no account.
+local: your data stays in files on your computer, and Katlendar has no account
+of its own.
 
 **Katlendar is in beta.** Website: <https://katlendar.date> · Guide: <https://katlendar.date/guide/>
 
@@ -55,11 +56,12 @@ Each package also holds two agent binaries beside `katlendar`:
   list, duration, and due date in one line.
 - **Calendar subscriptions**: subscribe to read-only `.ics` feeds
   (`https://` or `webcal://`), refreshed automatically.
-- **Accounts**: two-way sync with Google, Microsoft 365 / Outlook.com,
-  Nextcloud, CalDAV servers and Proton. Google and Microsoft need a
-  sign-in registration of your own; see
-  [Google Calendar](https://katlendar.date/guide/google-calendar/) and
-  [Microsoft 365](https://katlendar.date/guide/microsoft-365/) in the guide.
+- **Accounts**: two-way sync of calendars with Google, Microsoft 365 /
+  Outlook.com, Nextcloud, other CalDAV servers and Proton, and of tasks with
+  Nextcloud, other CalDAV servers, Todoist and ClickUp. Google and Microsoft
+  sign you in on their own page in your browser; Todoist and ClickUp take an
+  API token. See [Accounts](https://katlendar.date/guide/accounts/) in the
+  guide.
 - **Comfort**: command bar (Ctrl+K), search, undo with a grace toast,
   light/dark themes, a task panel that can sit on the left or the right,
   and a full keyboard shortcut set (press `.`). Every shortcut can be
@@ -77,22 +79,13 @@ cargo build --release
 ./target/release/katlendar
 ```
 
-`cargo test` runs the unit tests. `katlendar --version` prints the
-version and `katlendar --check-update` asks whether a newer one is out;
-`katlendar --help` lists the other options.
+`cargo run` starts a debug build and `cargo test` runs the tests.
+`katlendar --version` prints the version and `katlendar --check-update` asks
+whether a newer one is out.
 
-### Making a release
-
-Set `version` in `Cargo.toml`, commit, then push a matching tag:
-
-```
-git tag -a v0.1.0-beta.1 -m "Katlendar 0.1.0-beta.1"
-git push origin v0.1.0-beta.1
-```
-
-The [Release workflow](.github/workflows/release.yml) builds the packages
-for all three systems and publishes them on a GitHub release. A tag with a
-pre-release part (`-beta.1`, `-rc.1`) is published as a pre-release.
+[docs/architecture.md](docs/architecture.md) says how the code is laid out and
+where new code goes. [docs/releasing.md](docs/releasing.md) says how to make a
+release.
 
 ## Data and privacy
 
@@ -108,22 +101,36 @@ and shortcuts in `katlendar/config.json`, inside:
 `XDG_DATA_HOME` and `XDG_CONFIG_HOME` are honoured on every system when set.
 
 Older versions kept settings inside `data.json`; they are read from there
-once and then saved to `config.json`. Nothing is sent anywhere except to the
-`.ics` feeds you subscribe to and the accounts you add; sign-ins are kept
+once and then saved to `config.json`.
+
+Passwords, sign-ins, API keys and the links of Proton Calendar feeds are kept
 in your system's keyring (Secret Service on Linux, Credential Manager on
-Windows, the Keychain on macOS).
+Windows, the Keychain on macOS). On a system with no keyring running you can
+allow a file, `secrets.json`, beside `data.json` instead. The links of other
+subscribed calendars are stored in `data.json` in plain text. Some providers
+put an access key in the link, so treat that file as private.
 
-Katlendar also asks GitHub for the list of its releases when it starts and
-twice a day after, so it can tell you when a newer version is out. Nothing
-about you or your data is sent. Turn it off in Settings → Info → Check for
-updates.
+Katlendar has no server that sees your calendars or tasks, and it sends no
+usage statistics or crash reports. It connects to:
 
-Note that subscription links are stored in that file in plain text. Some
-providers (for example Proton Calendar) embed the access key in the link
-itself, so treat the data file as private.
+- **The accounts and `.ics` feeds you add**, directly.
+- **Maps**, when you use them: map pictures come from OpenStreetMap. What you
+  type in a place search, roughly where the map is and a spot you pick on it go
+  to komoot's Photon server, or to a Photon server you name. With a Google Maps
+  API key of your own, Google can be used for both instead.
+- **The update check**: when it starts and every 12 hours after, Katlendar
+  asks katlendar.date for the list of releases, or GitHub if the site can't be
+  reached. The request holds the app's version and nothing about your data.
+  Turn it off in Settings → Info → Check for updates.
+- **Feedback**, only when you press Send report: what you wrote, an email
+  address and a picture if you add them, and technical details if you leave
+  that box ticked. It goes through katlendar.date to the developer.
 
-A portable mode is supported: if a folder named `katlendar.home` exists next
-to the binary, data and settings are kept inside it instead.
+The [privacy statement](https://katlendar.date/privacy/) has the details.
+
+A portable mode is supported: if a folder named like the program with `.home`
+after it (`katlendar.home`, or `katlendar.exe.home` on Windows) exists next to
+the program, data and settings are kept inside it instead.
 
 ## License
 

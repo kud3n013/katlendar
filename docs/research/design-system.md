@@ -1,5 +1,7 @@
 # Design system sources
 
+> A dated note, gathered 2026-11-30: its file paths, and what it says is built or not, are from that time.
+
 Research notes, gathered 2026-11-30. Scope: what four platform design systems, the W3C, and six
 calendar and planner apps say about spacing, type, colour, shape, elevation, motion, controls and
 writing, and what katlendar takes from each. The rules themselves are in `docs/design.md`.

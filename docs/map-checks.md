@@ -1,7 +1,7 @@
 # Map checks against the real services
 
-The tests in `src/ics.rs`, `src/sync/graph.rs` and `src/sync/proton.rs` read and write the example
-events in `src/sync/fixtures/`. Those files are modelled on what each service sends. They are
+The tests in `ics.rs`, `sync/graph.rs` and `sync/proton.rs` (in `crates/katlendar-core/src/`) read and
+write the example events in `crates/katlendar-core/src/sync/fixtures/`. Those files are modelled on what each service sends. They are
 **not** captures from real accounts, so they cannot answer what a server keeps or throws away.
 This checklist does that, by hand, with real accounts.
 
@@ -15,7 +15,7 @@ code (keyring, `open_account`, `sync::push`, `pull`). Each makes one event nine 
 read data.json and config.json, so the app may stay open.
 
 ```bash
-cargo test live_ -- --ignored --nocapture
+cargo test -p katlendar live_ -- --ignored --nocapture
 ```
 
 `KATLENDAR_LIVE_CALENDAR=<name>` picks the calendar; otherwise the first writable one is used.
@@ -44,7 +44,7 @@ Google, Outlook and iCloud or Nextcloud: no such accounts are set up here, so no
 1. **Does Google keep `GEO` and `X-APPLE-STRUCTURED-LOCATION` over CalDAV?**
    If it drops them, a spot found with OpenStreetMap is lost at the next sync: katlendar keeps its
    own spot when the server sends the same words back only for places found on Google Maps
-   (`place::from_server`). A spot from Google Maps stays either way.
+   (`place::from_server`, in `crates/katlendar-core/src/model/place.rs`). A spot from Google Maps stays either way.
 2. **Does Proton keep them in the encrypted part?** We write them there; we don't know if Proton's
    web app keeps them when the event is edited there.
 3. **Does Outlook keep `coordinates`** when the event is edited in Outlook web, or does it replace

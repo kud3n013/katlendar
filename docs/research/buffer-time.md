@@ -1,5 +1,7 @@
 # Buffer time for katlendar
 
+> A dated note, gathered 2026-11-20: its file paths, and what it says is built or not, are from that time.
+
 Research notes, gathered 2026-11-20. Scope: how Morgen and Akiflow keep time free before and after
 events (travel, traffic, a breather), and what katlendar takes from them.
 
