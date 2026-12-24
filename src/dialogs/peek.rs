@@ -371,6 +371,8 @@ impl App {
         let mut act: Option<Act> = None;
         let mut tick: Option<(NoteOf, crate::markdown::NoteAct)> = None;
         let mut close = false;
+        // a click in the menu of one of its rows is not a click elsewhere
+        let menu = egui::Popup::is_any_open(ctx);
         let out = egui::Window::new("peek")
             .id(ids::peek())
             .title_bar(false)
@@ -381,7 +383,7 @@ impl App {
                 act = peek_card_ui(ui, pal, &card, &mut close, &mut tick);
             });
         let elsewhere = out.is_some_and(|o| o.response.clicked_elsewhere());
-        if !peek.fresh && elsewhere {
+        if !peek.fresh && elsewhere && !menu {
             close = true;
         }
         peek.fresh = false;

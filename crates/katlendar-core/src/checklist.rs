@@ -508,6 +508,11 @@ impl<'a> Checklist<'a> {
         self.items.get(index)?.parent.map(Spot::After)
     }
 
+    /// The line an item put at `spot` starts on.
+    pub fn line_of(&self, spot: Spot) -> Option<usize> {
+        self.landing(spot).map(|l| l.0)
+    }
+
     /// The line a block put at `spot` starts on, and its indent.
     fn landing(&self, spot: Spot) -> Option<(usize, String)> {
         let i = self.items.get(spot.item())?;

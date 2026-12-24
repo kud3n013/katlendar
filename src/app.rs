@@ -843,14 +843,20 @@ impl App {
             };
             if let Some(t) = app.data.tasks.iter().find(|t| t.title == title) {
                 let words = match sub {
-                    Some(i) => crate::notes::subtasks(&t.notes)
+                    Some(i) => crate::checklist::Checklist::read(&t.notes)
+                        .items
                         .get(i)
                         .map(|s| s.text.clone())
                         .unwrap_or_default(),
                     None => t.title.clone(),
                 };
                 let section = format!("list{}", t.list);
-                app.renaming = Some(crate::panel::Renaming::new(t.id, sub, &section, &words));
+                app.renaming = Some(crate::panel::Renaming::new(
+                    t.id,
+                    sub.map(crate::subtasks::Typed::Item),
+                    &section,
+                    &words,
+                ));
             }
         }
         if let Some(title) = &aid.show_task {

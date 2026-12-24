@@ -253,7 +253,7 @@ fn subtasks_tick_and_drag_into_another_order() {
     // the first, dragged under the last
     let from = label(&h, "Count the hours").center();
     let last = label(&h, "billing@example.com");
-    drag(&mut h, from, pos2(from.x + 40.0, last.bottom() + 2.0));
+    drag(&mut h, from, pos2(from.x, last.bottom() + 2.0));
     let lines: Vec<String> = notes(&h).lines().map(str::to_string).collect();
     assert_eq!(
         lines[2..],
@@ -422,7 +422,10 @@ fn a_double_click_renames_a_task_or_a_subtask_in_place() {
     h.run_steps(3);
     let at = label(&h, "Fill in the template").center();
     double_click(&mut h, at);
-    assert_eq!(h.state().renaming.as_ref().map(|r| r.sub), Some(Some(1)));
+    assert_eq!(
+        h.state().renaming.as_ref().map(|r| r.sub),
+        Some(Some(Typed::Item(1)))
+    );
     type_and(&mut h, "Use the **new** template", egui::Key::Enter);
     let notes = h.state().data.task(inv).unwrap().notes.clone();
     assert!(

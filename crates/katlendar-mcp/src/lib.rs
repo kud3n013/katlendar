@@ -2,6 +2,7 @@ use chrono::{Local, NaiveDate, NaiveDateTime};
 use katlendar_core::{
     agent::{Client as AgentClient, Error as AgentError},
     api::{Command, EventRequest, NoteOf, Outcome, Query, Refusal, TaskRequest},
+    checklist::Spot,
     ipc::{self, Request as IpcRequest, Response as IpcResponse},
     store::{OpenError, Store},
 };
@@ -58,10 +59,41 @@ pub struct SubtaskArgs {
 pub struct MoveSubtaskArgs {
     /// The task id.
     pub task: u64,
-    /// The subtask to move, counted from 0 as in tick_subtask.
+    /// The subtask to move, counted from 0 as in tick_subtask. All that is under it goes along.
     pub from: usize,
-    /// The subtask it goes before, counted as they are now; the number of subtasks puts it last.
-    pub to: usize,
+    /// The subtask it goes before, on its level, counted as they are now; the number of subtasks puts it last, under nothing. Give this or one of before, after and under.
+    pub to: Option<usize>,
+    /// Put it beside this subtask, before it.
+    pub before: Option<usize>,
+    /// Put it beside this subtask, after it and all that is under it.
+    pub after: Option<usize>,
+    /// Put it under this subtask, as the last one there.
+    pub under: Option<usize>,
+}
+#[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+pub struct AddSubtaskArgs {
+    /// The task id.
+    pub task: u64,
+    /// Its words, on one line; Markdown is kept.
+    pub text: String,
+    /// Put it beside this subtask, before it. At most one of before, after and under; with none it goes to the end of the checklist.
+    pub before: Option<usize>,
+    /// Put it beside this subtask, after it and all that is under it.
+    pub after: Option<usize>,
+    /// Put it under this subtask, as the last one there.
+    pub under: Option<usize>,
+}
+#[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+pub struct SubtasksArgs {
+    /// The task id.
+    pub task: u64,
+}
+#[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+pub struct DeleteSubtaskArgs {
+    /// The task id.
+    pub task: u64,
+    /// Which subtask, counted from 0 as in tick_subtask.
+    pub index: usize,
 }
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct RenameTaskArgs {
@@ -115,7 +147,7 @@ pub struct FreeTimeArgs {
 pub struct CreateTaskArgs {
     /// Task title.
     pub title: String,
-    /// Optional notes, in Markdown. Each checklist line (`- [ ] ...`) is a subtask.
+    /// Optional notes, in Markdown. Each checklist line (`- [ ] ...`) is a subtask; one indented under another is under it.
     pub notes: Option<String>,
     /// ISO due date.
     pub due: Option<String>,
@@ -202,6 +234,27 @@ impl KatlendarMcp {
         NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M")
             .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M"))
             .map_err(|e| McpError::invalid_params(format!("invalid date/time: {e}"), None))
+    }
+    /// The place beside or under a subtask that at most one of these names.
+    fn spot(
+        before: Option<usize>,
+        after: Option<usize>,
+        under: Option<usize>,
+    ) -> Result<Option<Spot>, McpError> {
+        let mut spots = [
+            before.map(Spot::Before),
+            after.map(Spot::After),
+            under.map(Spot::Under),
+        ]
+        .into_iter()
+        .flatten();
+        match (spots.next(), spots.next()) {
+            (spot, None) => Ok(spot),
+            _ => Err(McpError::invalid_params(
+                "give only one of before, after and under",
+                None,
+            )),
+        }
     }
     fn mutation(
         command: Command,
@@ -497,7 +550,7 @@ impl KatlendarMcp {
     }
     #[tool(
         name = "tick_subtask",
-        description = "Tick or untick one subtask of a task. Subtasks are the Markdown checklist lines (`- [ ] ...`, `- [x] ...`) of the task's notes; add or reword them by writing the notes. Mutating; returns how many of the task's subtasks are done, or a not_found refusal for an index past the last."
+        description = "Tick or untick one subtask of a task. Subtasks are the Markdown checklist lines (`- [ ] ...`, `- [x] ...`) of the task's notes, and one indented under another is under it, to any depth. Ticking one leaves those under it and over it as they are. Mutating; returns how many of the task's subtasks are done, or a not_found refusal for an index past the last."
     )]
     pub async fn tick_subtask(
         &self,
@@ -515,17 +568,74 @@ impl KatlendarMcp {
     }
     #[tool(
         name = "move_subtask",
-        description = "Move one subtask of a task to another place in its checklist, with the lines indented under it. Mutating; returns not_found for an index past the last."
+        description = "Move one subtask of a task, with all that is under it, to another place and level of its checklist: before, after or under another subtask. Mutating; into itself changes nothing, and an index past the last returns not_found."
     )]
     pub async fn move_subtask(
         &self,
         Parameters(args): Parameters<MoveSubtaskArgs>,
     ) -> Result<CallToolResult, McpError> {
-        Self::mutation(
-            Command::MoveSubtask {
-                of: NoteOf::Task(args.task),
+        let of = NoteOf::Task(args.task);
+        let spot = Self::spot(args.before, args.after, args.under)?;
+        let command = match (args.to, spot) {
+            (Some(to), None) => Command::MoveSubtask {
+                of,
                 from: args.from,
-                to: args.to,
+                to,
+            },
+            (None, Some(spot)) => Command::PlaceSubtask {
+                of,
+                index: args.from,
+                spot,
+            },
+            _ => {
+                return Err(McpError::invalid_params(
+                    "give one of to, before, after and under",
+                    None,
+                ))
+            }
+        };
+        Self::mutation(command, Local::now().naive_local(), false)
+    }
+    #[tool(
+        name = "subtasks",
+        description = "Read a task's subtasks as a tree: each with its index (which the other subtask tools take), parent, depth, done, text, and how many of the subtasks under it, at any depth, are done. null when there is no such task. Read-only; read again after a change, as the indexes shift."
+    )]
+    pub async fn subtasks(
+        &self,
+        Parameters(args): Parameters<SubtasksArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::query(Query::Subtasks { task: args.task })
+    }
+    #[tool(
+        name = "add_subtask",
+        description = "Add an open subtask to a task, beside or under another one, to any depth, or at the end. Mutating; returns the new subtask's index, or not_found for an index past the last. Blank text adds nothing."
+    )]
+    pub async fn add_subtask(
+        &self,
+        Parameters(args): Parameters<AddSubtaskArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::mutation(
+            Command::AddSubtask {
+                of: NoteOf::Task(args.task),
+                spot: Self::spot(args.before, args.after, args.under)?,
+                text: args.text,
+            },
+            Local::now().naive_local(),
+            false,
+        )
+    }
+    #[tool(
+        name = "delete_subtask",
+        description = "Delete one subtask of a task and all that is under it, the lines of the notes indented under it too. Mutating; read subtasks first. Returns not_found for an index past the last."
+    )]
+    pub async fn delete_subtask(
+        &self,
+        Parameters(args): Parameters<DeleteSubtaskArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::mutation(
+            Command::RemoveSubtask {
+                of: NoteOf::Task(args.task),
+                index: args.index,
             },
             Local::now().naive_local(),
             false,
@@ -759,6 +869,9 @@ mod tests {
             "move_subtask",
             "move_task",
             "rename_subtask",
+            "subtasks",
+            "add_subtask",
+            "delete_subtask",
             "rename_task",
             "create_task",
             "create_event",
