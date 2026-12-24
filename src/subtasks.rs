@@ -503,10 +503,8 @@ impl<'a> Rows<'a> {
         if tick {
             self.act = Some(NoteAct::Tick(index, !item.done));
         }
-        if fold {
-            if !self.kept.folded.remove(&key) {
-                self.kept.folded.insert(key);
-            }
+        if fold && !self.kept.folded.remove(&key) {
+            self.kept.folded.insert(key);
         }
     }
 
