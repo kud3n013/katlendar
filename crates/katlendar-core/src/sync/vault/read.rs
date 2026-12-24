@@ -593,10 +593,7 @@ impl Match {
             return;
         }
         for (j, k) in found.enumerate() {
-            if let Some(l) = k
-                .filter(|_| !self.taken[j])
-                .and_then(|k| at.get_mut(&k))
-            {
+            if let Some(l) = k.filter(|_| !self.taken[j]).and_then(|k| at.get_mut(&k)) {
                 l.1.push(j);
             }
         }

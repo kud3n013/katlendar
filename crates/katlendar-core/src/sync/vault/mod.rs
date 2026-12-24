@@ -114,6 +114,66 @@ pub fn note_link(data: &Data, t: &Task) -> Option<String> {
     ))
 }
 
+/// The vault a folder is in, or is: the nearest one up that Obsidian keeps
+/// its settings in.
+pub fn vault_of(folder: &Path) -> Option<&Path> {
+    folder.ancestors().find(|p| p.join(".obsidian").is_dir())
+}
+
+/// The account for the folder typed or chosen in `opts`, not yet in `data`,
+/// or why it can't be connected.
+pub fn new_account(data: &Data, mut opts: VaultOptions) -> Result<Account, String> {
+    let typed = opts.folder.trim();
+    if typed.is_empty() {
+        return Err(tr("Choose the folder of your notes first.").into());
+    }
+    let home = crate::platform::home();
+    let path = match (typed.strip_prefix('~'), &home) {
+        (Some(rest), Some(home)) => home.join(rest.trim_start_matches(['/', '\\'])),
+        _ => PathBuf::from(typed),
+    };
+    if !path.is_absolute() {
+        return Err(tr("Give the whole path of the folder, from its beginning.").into());
+    }
+    let real = path
+        .canonicalize()
+        .and_then(|p| std::fs::read_dir(&p).map(|_| p))
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => {
+                trf("There is no folder {}.", &[&path.display()])
+            }
+            _ => files::folder_error(&path.display().to_string(), &e),
+        })?;
+    // every note on the computer is not a vault
+    let whole = real.parent().is_none()
+        || home
+            .and_then(|h| h.canonicalize().ok())
+            .is_some_and(|h| h.starts_with(&real));
+    if whole && !real.join(".obsidian").is_dir() {
+        return Err(
+            tr("That folder holds all your files. Choose your vault, or a folder in it.").into(),
+        );
+    }
+    if folder_taken(data, &real) {
+        return Err(tr("This folder is already connected, or is inside one that is.").into());
+    }
+    // the path as it was chosen, which is how Obsidian knows its vault
+    opts.folder = path
+        .to_str()
+        .ok_or(tr("The folder’s name can’t be read."))?
+        .to_string();
+    opts.tidy();
+    Ok(Account {
+        server: format!("{ADDRESS}{}", opts.folder),
+        username: path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Obsidian".into()),
+        vault: Some(opts),
+        ..Default::default()
+    })
+}
+
 /// Why a folder can't be connected beside the ones that are: one inside
 /// another would bring its tasks in twice.
 pub fn folder_taken(data: &Data, folder: &Path) -> bool {
@@ -238,9 +298,7 @@ impl Vault {
     fn find(&self, text: &str, place: &Place, raw: &str) -> Option<Found> {
         let same: Vec<Found> = tasks_of(&place.path, text, &self.opts)
             .into_iter()
-            .filter(|f| {
-                f.place.note == place.note && (f.place.note || head(&f.raw) == head(raw))
-            })
+            .filter(|f| f.place.note == place.note && (f.place.note || head(&f.raw) == head(raw)))
             .collect();
         match same.len() {
             1 => same.into_iter().next(),
@@ -312,11 +370,7 @@ impl Vault {
             (self.changed_note(&text, base, &old, t)?, 0)
         } else {
             let (block, skip) = self.changed_block(&text, &f, base, &old, t)?;
-            let new = format!(
-                "{}{block}{}",
-                &text[..f.range.start],
-                &text[f.range.end..]
-            );
+            let new = format!("{}{block}{}", &text[..f.range.start], &text[f.range.end..]);
             (new, f.range.start + skip)
         };
         // the task has to be found again, and be the only one that moved
@@ -387,7 +441,11 @@ impl Vault {
         let ours: Vec<&str> = if t.notes.trim().is_empty() {
             vec![]
         } else {
-            t.notes.trim_end().split('\n').map(|l| l.trim_end_matches('\r')).collect()
+            t.notes
+                .trim_end()
+                .split('\n')
+                .map(|l| l.trim_end_matches('\r'))
+                .collect()
         };
         let merged = merge::merge(&was.lines, &ours, &now.lines).ok_or(Trouble::Missing)?;
         let lead = if !now.lead.is_empty() {
@@ -451,8 +509,10 @@ impl Vault {
             free(&p, "title")?;
             out = p.set("title", Some(t.title.trim()))?;
         }
-        for (name, new, before) in [("due", t.due, old.due), ("scheduled", t.earliest, old.earliest)]
-        {
+        for (name, new, before) in [
+            ("due", t.due, old.due),
+            ("scheduled", t.earliest, old.earliest),
+        ] {
             if new == before {
                 continue;
             }
@@ -487,7 +547,10 @@ impl Vault {
         }
         for tag in old.tags.iter().filter(|x| !t.tags.contains(x)) {
             let p = Props::of(&out);
-            let written = p.list("tags").into_iter().find(|x| x.trim_start_matches('#') == tag);
+            let written = p
+                .list("tags")
+                .into_iter()
+                .find(|x| x.trim_start_matches('#') == tag);
             if let Some(w) = written {
                 out = p.remove_item("tags", &w)?;
             }
@@ -650,7 +713,9 @@ impl Vault {
                 Err(e) => return Err(e),
             }
         }
-        Err(Trouble::Later(tr("No free name for the note was found.").into()))
+        Err(Trouble::Later(
+            tr("No free name for the note was found.").into(),
+        ))
     }
 
     fn whole_note(&self, rel: &str, text: String) -> Result<(Place, String), Trouble> {
@@ -742,7 +807,9 @@ fn repeats_there() -> Trouble {
 fn next_line(line: &str, today: NaiveDate) -> Option<String> {
     let t = line::parse(line)?;
     let rule = t.value(Kind::Repeat)?.trim().to_lowercase();
-    if t.value(Kind::OnCompletion).is_some_and(|v| v.eq_ignore_ascii_case("delete")) {
+    if t.value(Kind::OnCompletion)
+        .is_some_and(|v| v.eq_ignore_ascii_case("delete"))
+    {
         return None;
     }
     let (rule, when_done) = match rule.strip_suffix("when done") {
@@ -885,9 +952,7 @@ impl Provider for Vault {
             .values()
             .flat_map(|(_, f)| f.iter().cloned())
             .collect();
-        found.sort_by(|a, b| {
-            (&a.place.path, a.range.start).cmp(&(&b.place.path, b.range.start))
-        });
+        found.sort_by(|a, b| (&a.place.path, a.range.start).cmp(&(&b.place.path, b.range.start)));
         let unknown = |path: &str| {
             unsure.contains(path)
                 || notes.unread.iter().any(|d| {
@@ -931,9 +996,7 @@ impl Provider for Vault {
                         d.tasks.push(read::feed(&k.uid, f, &self.opts));
                     }
                 }
-                None => d
-                    .tasks
-                    .push(read::feed(&super::new_uid(), f, &self.opts)),
+                None => d.tasks.push(read::feed(&super::new_uid(), f, &self.opts)),
             }
         }
         self.again.clear();

@@ -50,11 +50,8 @@ impl Box_ {
         fs::read_to_string(self.dir.join("vault").join(rel)).unwrap()
     }
     fn vault(&self) -> Vault {
-        let mut files = Files::open(
-            Path::new(&self.opts.folder),
-            Some(self.dir.join("backups")),
-        )
-        .unwrap();
+        let mut files =
+            Files::open(Path::new(&self.opts.folder), Some(self.dir.join("backups"))).unwrap();
         files.settle = Duration::ZERO;
         Vault::new(
             files,
@@ -80,8 +77,10 @@ impl Box_ {
     fn pull_with(&mut self, v: &mut Vault) -> Result<Delta, SyncError> {
         self.clock += chrono::Duration::seconds(60);
         let d = v.pull_tasks(&RemoteCalendar::default(), Some(&self.known()), self.clock)?;
-        self.tasks
-            .retain(|t| !d.deletes.contains(&RemoteKey::Href(t.href.clone().unwrap())));
+        self.tasks.retain(|t| {
+            !d.deletes
+                .contains(&RemoteKey::Href(t.href.clone().unwrap()))
+        });
         for f in &d.tasks {
             let i = match self.tasks.iter().position(|t| t.href == f.href) {
                 Some(i) => i,
@@ -131,9 +130,7 @@ impl Box_ {
     }
     fn send(&mut self, t: Task) -> PushResult {
         let mut v = self.vault();
-        let r = v
-            .save_task_native(&RemoteCalendar::default(), &t)
-            .unwrap();
+        let r = v.save_task_native(&RemoteCalendar::default(), &t).unwrap();
         if let PushResult::TaskSaved {
             sent, href, etag, ..
         } = &r
@@ -170,8 +167,14 @@ const LIST_NOTE: &str = "# Home\r\n\r\nSome text with #task in it.\n\n- [ ] #tas
 fn reads_tagged_lines_with_what_is_under_them() {
     let mut b = Box_::new(VaultLines::Tagged, false);
     b.put("Home.md", LIST_NOTE);
-    b.put("a/b/Deep.MD", "> [!todo]\n> - [ ] Ask #task\n>   - [ ] sub\n");
-    b.put("code.md", "```\n- [ ] #task in code\n```\n%%\n- [ ] #task in a comment\n%%\n- [ ] #task after\n");
+    b.put(
+        "a/b/Deep.MD",
+        "> [!todo]\n> - [ ] Ask #task\n>   - [ ] sub\n",
+    );
+    b.put(
+        "code.md",
+        "```\n- [ ] #task in code\n```\n%%\n- [ ] #task in a comment\n%%\n- [ ] #task after\n",
+    );
     b.put(".trash/x.md", "- [ ] #task binned\n");
     b.put(".obsidian/x.md", "- [ ] #task set\n");
     b.put("x.sync-conflict-20270101.md", "- [ ] #task twice\n");
@@ -221,7 +224,10 @@ fn a_change_here_touches_only_its_line() {
     assert_eq!(b.task("Paint the door").href, uid);
     // the last line has no line end, and gets none
     assert!(saved(&b.change("Last one", |t| t.done = true)));
-    assert_eq!(b.text("Home.md"), want.replace("- [ ] #task Last", "- [x] #task Last"));
+    assert_eq!(
+        b.text("Home.md"),
+        want.replace("- [ ] #task Last", "- [x] #task Last")
+    );
     // a copy from before the first change is kept
     let kept = b.dir.join("backups/2027-01-10/Home.md");
     assert_eq!(fs::read_to_string(kept).unwrap(), LIST_NOTE);
@@ -237,9 +243,10 @@ fn subtasks_change_line_by_line() {
     assert!(saved(&b.change("Paint the wall", |t| {
         t.notes = t.notes.replace("[ ] buy", "[x] buy") + "\n- [ ] new\n\t- [ ] deeper";
     })));
-    let want = LIST_NOTE
-        .replace("[ ] buy", "[x] buy")
-        .replace("[[Colours]]\n", "[[Colours]]\n\t- [ ] new\r\n\t\t- [ ] deeper\r\n");
+    let want = LIST_NOTE.replace("[ ] buy", "[x] buy").replace(
+        "[[Colours]]\n",
+        "[[Colours]]\n\t- [ ] new\r\n\t\t- [ ] deeper\r\n",
+    );
     assert_eq!(b.text("Home.md"), want);
     // the first subtask of a last line without a line end
     assert!(saved(&b.change("Last one", |t| t.notes = "- [ ] a".into())));
@@ -310,9 +317,17 @@ fn a_line_is_known_again_after_edits_and_moves() {
         id(&b, "keep"),
         id(&b, "other"),
     );
-    let milks: Vec<_> = b.tasks.iter().filter(|t| t.title == "milk").map(|t| t.href.clone()).collect();
+    let milks: Vec<_> = b
+        .tasks
+        .iter()
+        .filter(|t| t.title == "milk")
+        .map(|t| t.href.clone())
+        .collect();
     // edited, moved within the note, moved to another one, and re-dated
-    b.put("A.md", "Intro\n- [x] keep 📅 2027-01-20\n- [ ] milk\n- [ ] milk\n");
+    b.put(
+        "A.md",
+        "Intro\n- [x] keep 📅 2027-01-20\n- [ ] milk\n- [ ] milk\n",
+    );
     b.put("B.md", "- [ ] other\n- [ ] call Anna about the car\n");
     let d = b.pull();
     assert!(d.deletes.is_empty());
@@ -325,7 +340,12 @@ fn a_line_is_known_again_after_edits_and_moves() {
     // a renamed file keeps even its two lines of milk
     fs::rename(b.dir.join("vault/A.md"), b.dir.join("vault/C.md")).unwrap();
     b.pull();
-    let now: Vec<_> = b.tasks.iter().filter(|t| t.title == "milk").map(|t| t.href.clone()).collect();
+    let now: Vec<_> = b
+        .tasks
+        .iter()
+        .filter(|t| t.title == "milk")
+        .map(|t| t.href.clone())
+        .collect();
     assert_eq!(now, milks);
     assert_eq!(id(&b, "other"), other);
     assert_eq!(b.tasks.len(), 5);
@@ -361,7 +381,10 @@ fn the_right_one_of_two_same_lines_is_ticked() {
     assert_eq!(b.text("A.md"), before);
     b.put("A.md", "new\n# Mon\n- [ ] milk\n# Tue\n- [ ] milk\n");
     assert!(saved(&b.send(second)));
-    assert_eq!(b.text("A.md"), "new\n# Mon\n- [ ] milk\n# Tue\n- [x] milk\n");
+    assert_eq!(
+        b.text("A.md"),
+        "new\n# Mon\n- [ ] milk\n# Tue\n- [x] milk\n"
+    );
 }
 
 #[test]
@@ -430,7 +453,9 @@ fn a_note_changed_in_the_last_moment_is_not_written_over() {
     let b = Box_::new(VaultLines::All, false);
     b.put("A.md", "new words\n");
     let v = b.vault();
-    let r = v.files.replace("A.md", "old words\n", "ours\n", day("2027-01-10"));
+    let r = v
+        .files
+        .replace("A.md", "old words\n", "ours\n", day("2027-01-10"));
     assert_eq!(r, Err(Trouble::Changed));
     assert_eq!(b.text("A.md"), "new words\n");
     assert_eq!(fs::read_dir(b.dir.join("vault")).unwrap().count(), 2);
@@ -493,7 +518,14 @@ fn links_and_protected_files_are_left_alone() {
     b.pull();
     assert_eq!(b.titles(), ["one", "twice", "locked"]);
     let v = b.vault();
-    for p in ["dir/x.md", "file.md", "../outside/x.md", "/etc/x.md", ".obsidian/x.md", ""] {
+    for p in [
+        "dir/x.md",
+        "file.md",
+        "../outside/x.md",
+        "/etc/x.md",
+        ".obsidian/x.md",
+        "",
+    ] {
         assert_eq!(v.files.path(p), None, "{p}");
     }
     // a file swapped for a link after it was read
@@ -520,7 +552,10 @@ fn links_and_protected_files_are_left_alone() {
     fs::set_permissions(&p, fs::Permissions::from_mode(0o640)).unwrap();
     b.pull();
     assert!(saved(&b.change("rights", |t| t.done = true)));
-    assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o640);
+    assert_eq!(
+        fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
 }
 
 #[test]
@@ -624,7 +659,10 @@ fn a_tagged_note_is_a_task() {
         b.text("Work/Review report.md"),
         NOTE.replace("in-progress", "done")
             .replace("2027-01-14T09:00", "2027-01-16T09:00")
-            .replace(": 60\n", ": 90\ntitle: Review it\ncompletedDate: 2027-01-10\n")
+            .replace(
+                ": 60\n",
+                ": 90\ntitle: Review it\ncompletedDate: 2027-01-10\n"
+            )
             .replace("[task, home]", "[task, work]")
             .replace("[ ] deeper", "[x] deeper")
     );
@@ -644,7 +682,9 @@ fn a_note_changed_on_both_sides_merges_or_is_kept() {
     let mut b = Box_::new(VaultLines::Off, true);
     b.put("R.md", NOTE);
     b.pull();
-    let there = NOTE.replace("Some words.", "Other words.").replace("normal", "high");
+    let there = NOTE
+        .replace("Some words.", "Other words.")
+        .replace("normal", "high");
     b.put("R.md", &there);
     assert!(saved(&b.change("R", |t| {
         t.due = Some(day("2027-02-01"));
@@ -671,10 +711,7 @@ fn a_deleted_note_task_only_loses_its_tag() {
     b.delete("R").unwrap();
     b.delete("T").unwrap();
     assert_eq!(b.text("R.md"), NOTE.replace("[task, home]", "[home]"));
-    assert_eq!(
-        b.text("T.md"),
-        "Do this soon. #tasks\n- [ ] #task line\n"
-    );
+    assert_eq!(b.text("T.md"), "Do this soon. #tasks\n- [ ] #task line\n");
     b.pull();
     assert!(b.tasks.is_empty());
 }

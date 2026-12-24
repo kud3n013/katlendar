@@ -60,9 +60,7 @@ pub struct Files {
 /// could not merge holds each of its tasks a second time.
 fn skipped(name: &str) -> bool {
     let low = name.to_lowercase();
-    name.starts_with('.')
-        || low.contains(".sync-conflict-")
-        || low.contains("conflicted copy")
+    name.starts_with('.') || low.contains(".sync-conflict-") || low.contains("conflicted copy")
 }
 
 fn is_note(name: &str) -> bool {
@@ -215,10 +213,7 @@ impl Files {
             return Err(Trouble::Missing);
         }
         if m.permissions().readonly() {
-            return Err(Trouble::Never(trf(
-                "“{}” is write-protected.",
-                &[&rel],
-            )));
+            return Err(Trouble::Never(trf("“{}” is write-protected.", &[&rel])));
         }
         #[cfg(unix)]
         {
@@ -256,22 +251,30 @@ impl Files {
             let _ = fs::remove_file(&temp);
             return Err(e);
         }
-        fs::symlink_metadata(&path).map(|m| stamp(&m)).map_err(later)
+        fs::symlink_metadata(&path)
+            .map(|m| stamp(&m))
+            .map_err(later)
     }
 
     /// Makes a new note; never writes over one that is there.
     pub fn create(&self, rel: &str, text: &str) -> Result<Stamp, Trouble> {
         let later = |e: io::Error| Trouble::Later(e.to_string());
-        let path = self.path(rel).ok_or_else(|| {
-            Trouble::Never(trf("“{}” can’t be the name of a note.", &[&rel]))
-        })?;
-        let mut f = match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        let path = self
+            .path(rel)
+            .ok_or_else(|| Trouble::Never(trf("“{}” can’t be the name of a note.", &[&rel])))?;
+        let mut f = match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(Trouble::Changed),
             f => f.map_err(later)?,
         };
         io::Write::write_all(&mut f, text.as_bytes()).map_err(later)?;
         f.sync_all().map_err(later)?;
-        fs::symlink_metadata(&path).map(|m| stamp(&m)).map_err(later)
+        fs::symlink_metadata(&path)
+            .map(|m| stamp(&m))
+            .map_err(later)
     }
 
     /// Keeps the note as it was before its first change of the day, and
@@ -308,10 +311,7 @@ pub fn folder_error(folder: &str, e: &io::Error) -> String {
             "The folder {} isn’t there. Its tasks stay here until it is back.",
             &[&folder],
         ),
-        io::ErrorKind::PermissionDenied => trf(
-            "Katlendar may not read the folder {}.",
-            &[&folder],
-        ),
+        io::ErrorKind::PermissionDenied => trf("Katlendar may not read the folder {}.", &[&folder]),
         _ => format!("{} {e}", tr("The folder could not be read.")),
     }
 }

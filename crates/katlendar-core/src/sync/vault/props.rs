@@ -257,10 +257,9 @@ impl<'a> Props<'a> {
                 continue;
             }
             // `name: value` or `name:`
-            let colon = line
-                .match_indices(':')
-                .map(|(i, _)| i)
-                .find(|i| line[i + 1..].starts_with([' ', '\t', '\r', '\n']) || i + 1 == line.len());
+            let colon = line.match_indices(':').map(|(i, _)| i).find(|i| {
+                line[i + 1..].starts_with([' ', '\t', '\r', '\n']) || i + 1 == line.len()
+            });
             let Some(colon) = colon else {
                 continue;
             };
@@ -349,8 +348,7 @@ impl<'a> Props<'a> {
             .iter()
             .filter(|e| e.name.eq_ignore_ascii_case(name));
         let first = of_name.next();
-        if self.json || of_name.next().is_some() || first.is_some_and(|e| e.shape == Shape::Other)
-        {
+        if self.json || of_name.next().is_some() || first.is_some_and(|e| e.shape == Shape::Other) {
             return Err(Unwritable);
         }
         Ok(first)
@@ -439,9 +437,10 @@ impl<'a> Props<'a> {
                 Some(l) => self.splice(l.end..l.end, &format!(", {word}")),
                 None => self.splice(e.value.clone(), &format!("[{word}]")),
             },
-            _ if e.value.is_empty() => {
-                self.splice(e.lines.end..e.lines.end, &format!("  - {word}{}", self.eol()))
-            }
+            _ if e.value.is_empty() => self.splice(
+                e.lines.end..e.lines.end,
+                &format!("  - {word}{}", self.eol()),
+            ),
             _ => {
                 let old = &self.text[e.value.clone()];
                 if old.starts_with(['"', '\'']) {
@@ -473,11 +472,7 @@ impl<'a> Props<'a> {
                 self.splice(r, "")
             }
             (Shape::Scalar, _) => {
-                let left: Vec<String> = self
-                    .list(name)
-                    .into_iter()
-                    .filter(|v| v != item)
-                    .collect();
+                let left: Vec<String> = self.list(name).into_iter().filter(|v| v != item).collect();
                 if left.len() == self.list(name).len() {
                     return Ok(self.text.to_string());
                 }
@@ -581,7 +576,9 @@ mod tests {
             "---\r\ntags: a, b\r\nmore:\r\n  - x\r\n---\r\n"
         );
         assert_eq!(
-            Props::of("---\ntags: a, b\n---\n").remove_item("tags", "a").unwrap(),
+            Props::of("---\ntags: a, b\n---\n")
+                .remove_item("tags", "a")
+                .unwrap(),
             "---\ntags: b\n---\n"
         );
     }

@@ -440,6 +440,8 @@ pub struct App {
     pub sync_rx: std::sync::mpsc::Receiver<SyncDone>,
     pub synced_on_start: bool,
     pub last_auto_sync: f64,
+    /// when the vaults were last looked through, on the same clock
+    pub last_vault_look: f64,
     /// the last check for a newer version, and when it was started
     pub update: crate::update::Check,
     pub update_at: Option<f64>,
@@ -451,6 +453,8 @@ pub struct App {
     pub acct_user: String,
     pub acct_pass: String,
     pub acct_error: Option<String>,
+    /// the form for a folder of Obsidian notes
+    pub vault_form: VaultOptions,
     /// synced events and tasks as the server last knew them, to tell what
     /// was changed here since
     pub shadow: crate::edits::Shadow,
@@ -642,6 +646,40 @@ impl App {
                 remote_id: Some("901234567890".into()),
                 ..Default::default()
             });
+            // and a folder of Obsidian notes
+            data.accounts.push(Account {
+                id: 940,
+                server: crate::sync::vault::ADDRESS.into(),
+                username: "Notes".into(),
+                home: Some(crate::sync::vault::ADDRESS.into()),
+                vault: Some(VaultOptions {
+                    folder: "/home/sam/Notes".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+            data.lists.push(TaskList {
+                id: 941,
+                name: "Notes".into(),
+                color: [0x7c, 0x3a, 0xed],
+                account: Some(940),
+                remote_id: Some("vault".into()),
+                ..Default::default()
+            });
+            data.tasks.push(Task {
+                id: 942,
+                title: tr("Plan the trip").into(),
+                list: 941,
+                due: today.succ_opt(),
+                notes: format!(
+                    "- [x] {}\n- [ ] {}\n    - [ ] {}",
+                    tr("Pick the dates"),
+                    tr("Book the train"),
+                    tr("Ask about the bikes")
+                ),
+                etag: Some(r#"{"path":"Trips/Coast.md","note":true,"sum":""}"#.into()),
+                ..Default::default()
+            });
         }
         if let (Some(_), Some((color, name))) = (&shot, &testaid::get().label) {
             if let Some(e) = data
@@ -749,11 +787,13 @@ impl App {
             update_at: None,
             update_hidden: false,
             last_auto_sync: 0.0,
+            last_vault_look: 0.0,
             was_focused: true,
             acct_server: String::new(),
             acct_user: String::new(),
             acct_pass: String::new(),
             acct_error: None,
+            vault_form: VaultOptions::default(),
             shadow: Default::default(),
             outbox_changed: None,
             nextcloud_wait: None,

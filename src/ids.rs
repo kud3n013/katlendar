@@ -123,6 +123,8 @@ keyed! {
     /// a section heading of the task panel
     section = "sec";
     section_chevron = "chev";
+    /// how a connected folder of notes is read, while a name is typed
+    vault_draft = "vaultdraft";
     section_open = "open";
     /// a list heading lit while a task is dragged over it
     section_drop = "drop";

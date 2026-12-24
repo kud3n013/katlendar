@@ -189,13 +189,45 @@ impl App {
         self.sync_account(ctx, id, Some(token));
     }
 
+    /// Connects the folder of Obsidian notes chosen in preferences. Nothing
+    /// is signed in to; an empty password only says it is the first time.
+    pub fn connect_vault(&mut self, ctx: &egui::Context) {
+        match sync::vault::new_account(&self.data, self.vault_form.clone()) {
+            Ok(account) if self.shot.is_none() => {
+                self.acct_error = None;
+                let id = self.data.new_id();
+                self.data.accounts.push(Account { id, ..account });
+                self.sync_account(ctx, id, Some(String::new()));
+            }
+            Ok(_) => {}
+            Err(why) => self.acct_error = Some(why),
+        }
+    }
+
+    /// Reads a connected folder another way from now on: which of its notes
+    /// and lines are tasks. The notes stay as they are; tasks that are none
+    /// any more leave the list.
+    pub fn set_vault_options(&mut self, ctx: &egui::Context, id: u64, mut opts: VaultOptions) {
+        opts.tidy();
+        let Some(old) = self.data.account_mut(id).and_then(|a| a.vault.as_mut()) else {
+            return;
+        };
+        if *old != opts {
+            *old = opts;
+            self.commit();
+            self.pull_account(ctx, id);
+        }
+    }
+
     /// Signs out: the calendars go, and the password leaves the keyring.
     pub fn remove_account(&mut self, id: u64) {
         self.snapshot();
         let gone = self.data.account(id).cloned();
         self.data.remove_account(id);
         let allow_file = self.data.prefs.plaintext_secrets;
-        if self.shot.is_none() {
+        // a vault has nothing in the keyring
+        let vault = gone.as_ref().is_some_and(|a| a.vault.is_some());
+        if self.shot.is_none() && !vault {
             crate::worker::spawn("sign-out", move || {
                 let key = secrets::account_key(id);
                 // a Nextcloud app password is taken back at the server too

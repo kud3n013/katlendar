@@ -522,14 +522,16 @@ impl SyncEngine {
                         sync::push(dav.as_mut(), &remote, &out, chrono::Utc::now().naive_utc());
                     // after a conflict the server's copy is read afresh; a
                     // vault hands on again whatever was tried
-                    if a.vault.is_none() && results.iter().any(|r| {
-                        matches!(
-                            r,
-                            sync::PushResult::Conflict { .. }
-                                | sync::PushResult::TaskConflict { .. }
-                                | sync::PushResult::DeleteConflict { .. }
-                        )
-                    }) {
+                    if a.vault.is_none()
+                        && results.iter().any(|r| {
+                            matches!(
+                                r,
+                                sync::PushResult::Conflict { .. }
+                                    | sync::PushResult::TaskConflict { .. }
+                                    | sync::PushResult::DeleteConflict { .. }
+                            )
+                        })
+                    {
                         state = None;
                     }
                     send(Report::Pushed { cal, results });

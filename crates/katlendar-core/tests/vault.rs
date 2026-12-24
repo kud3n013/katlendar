@@ -107,7 +107,10 @@ fn a_vault_comes_in_and_changes_go_back() {
     assert_eq!(s.data.lists.len(), 1);
     assert_eq!(
         s.data.list_title(s.list),
-        format!("Obsidian - {}", s.dir.file_name().unwrap().to_str().unwrap())
+        format!(
+            "Obsidian - {}",
+            s.dir.file_name().unwrap().to_str().unwrap()
+        )
     );
     let t = s.task("Paint");
     let id = t.id;
@@ -119,7 +122,10 @@ fn a_vault_comes_in_and_changes_go_back() {
     let today = chrono::Local::now().format("%Y-%m-%d");
     assert_eq!(
         s.text("Home.md"),
-        HOME.replace("- [ ] #task Paint 📅 2027-01-15", &format!("- [x] #task Paint 📅 2027-01-15 🛫 2027-01-12 ✅ {today}"))
+        HOME.replace(
+            "- [ ] #task Paint 📅 2027-01-15",
+            &format!("- [x] #task Paint 📅 2027-01-15 🛫 2027-01-12 ✅ {today}")
+        )
     );
     let t = s.task("Paint");
     assert_eq!((t.id, t.duration_min, t.dirty), (id, Some(45), false));
@@ -202,7 +208,11 @@ fn a_missing_folder_changes_nothing_and_is_tried_again() {
     s.task("Paint").done = true;
     s.sync();
     s.sync();
-    assert!(s.data.accounts[0].error.as_deref().unwrap().contains("isn’t there"));
+    assert!(s.data.accounts[0]
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("isn’t there"));
     assert_eq!(s.data.tasks.len(), 1);
     fs::rename(&away, &s.dir).unwrap();
     // no long wait as after a server's failure

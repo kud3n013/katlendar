@@ -1798,6 +1798,7 @@ impl App {
                                                 self.edit_task(id);
                                                 ui.close();
                                             }
+                                            self.note_item(ui, &mut m, id);
                                             if m.item(
                                                 ui,
                                                 icons::LIST_PLUS,
@@ -2028,11 +2029,14 @@ impl App {
                     }
                     btns
                 });
-            // test aid: the first task's card open (KATLENDAR_SHOW_PEEK=task)
+            // test aid: the first task's card open (KATLENDAR_SHOW_PEEK=task),
+            // or that of the task with the given name
             let aid = self.shot.is_some()
                 && self.frames == 30
                 && self.peek.is_none()
-                && crate::testaid::get().show_peek.as_deref() == Some("task");
+                && (crate::testaid::get().show_peek.as_deref()).is_some_and(|p| {
+                    p == "task" || self.data.task(id).is_some_and(|t| t.title == p)
+                });
             if peeked || aid {
                 self.peek_task(id, inner.response.rect);
             }

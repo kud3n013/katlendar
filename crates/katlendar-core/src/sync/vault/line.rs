@@ -152,6 +152,11 @@ fn tag_name(word: &str) -> Option<&str> {
         .then_some(name)
 }
 
+/// Whether `name` can be a tag, its `#` left out.
+pub fn is_name(name: &str) -> bool {
+    tag_name(&format!("#{name}")) == Some(name)
+}
+
 /// The tags in a text: `#` after a space or at the start of a line.
 pub fn tags_in(text: &str) -> impl Iterator<Item = &str> {
     text.split_whitespace().filter_map(|w| {
@@ -203,14 +208,10 @@ fn fits(kind: Kind, value: &str) -> bool {
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, ',' | ' ' | '!'))
         }
-        Kind::OnCompletion => {
-            !value.is_empty() && value.chars().all(|c| c.is_ascii_alphabetic())
-        }
+        Kind::OnCompletion => !value.is_empty() && value.chars().all(|c| c.is_ascii_alphabetic()),
         Kind::Id => id(value),
         Kind::DependsOn => value.split(',').all(|v| id(v.trim())),
-        Kind::Priority => PRIORITIES
-            .iter()
-            .any(|p| p.1.eq_ignore_ascii_case(value)),
+        Kind::Priority => PRIORITIES.iter().any(|p| p.1.eq_ignore_ascii_case(value)),
         Kind::Tag | Kind::Block => false,
     }
 }
@@ -270,9 +271,9 @@ fn last_mark(line: &str, from: usize, end: usize) -> Option<Mark> {
             });
         }
     }
-    let word = s.rfind(char::is_whitespace).map_or(0, |i| {
-        i + s[i..].chars().next().map_or(1, char::len_utf8)
-    });
+    let word = s
+        .rfind(char::is_whitespace)
+        .map_or(0, |i| i + s[i..].chars().next().map_or(1, char::len_utf8));
     tag_name(&s[word..]).map(|_| Mark {
         kind: Kind::Tag,
         start: from + word,
@@ -319,9 +320,8 @@ pub fn parse(line: &str) -> Option<TaskLine<'_>> {
         .rfind([' ', '\t'])
         .map_or(start, |i| start + i + 1);
     let id = line[word..end].strip_prefix('^');
-    if id.is_some_and(|i| {
-        !i.is_empty() && i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-    }) {
+    if id.is_some_and(|i| !i.is_empty() && i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+    {
         marks.push(Mark {
             kind: Kind::Block,
             start: word,
@@ -342,10 +342,7 @@ pub fn parse(line: &str) -> Option<TaskLine<'_>> {
     // tags in front of the title, as in `- [ ] #task Call Anna`
     let mut lead = vec![];
     while start < end {
-        let word = start
-            + line[start..end]
-                .find([' ', '\t'])
-                .unwrap_or(end - start);
+        let word = start + line[start..end].find([' ', '\t']).unwrap_or(end - start);
         if tag_name(&line[start..word]).is_none() {
             break;
         }
@@ -626,8 +623,8 @@ mod tests {
 
     #[test]
     fn reads_dataview_fields() {
-        let t = parse("- [ ] Pay [link](https://a.b) [due:: 2027-02-01]  (priority:: high)")
-            .unwrap();
+        let t =
+            parse("- [ ] Pay [link](https://a.b) [due:: 2027-02-01]  (priority:: high)").unwrap();
         assert_eq!(t.title(), "Pay [link](https://a.b)");
         assert_eq!(t.priority(), 2);
         assert_eq!(t.date(Kind::Due), Some(day("2027-02-01")));
@@ -674,17 +671,24 @@ mod tests {
             set_date(l, Kind::Due, None),
             l.replace(" 📅 2027-01-15", "")
         );
-        assert_eq!(set_title(l, "Ring Bob"), l.replace("Call   Anna", "Ring Bob"));
+        assert_eq!(
+            set_title(l, "Ring Bob"),
+            l.replace("Call   Anna", "Ring Bob")
+        );
         assert_eq!(set_priority(l, 1), l);
         assert_eq!(set_priority(l, 5), l.replace('⏫', "🔼"));
         assert_eq!(set_priority(l, 0), l.replace(" ⏫", ""));
         assert_eq!(
             set_done(l, true, day("2027-01-10")),
-            l.replace("[/]", "[x]").replace(" ^id", " ✅ 2027-01-10 ^id")
+            l.replace("[/]", "[x]")
+                .replace(" ^id", " ✅ 2027-01-10 ^id")
         );
         assert_eq!(remove_tag(l, "home"), l.replace("  #home", ""));
         assert_eq!(remove_tag(l, "task"), l.replace("#task  ", ""));
-        assert_eq!(add_tag(l, "big plan"), l.replace("#home", "#home #big-plan"));
+        assert_eq!(
+            add_tag(l, "big plan"),
+            l.replace("#home", "#home #big-plan")
+        );
     }
 
     #[test]
@@ -710,7 +714,10 @@ mod tests {
             "- [ ] milk [priority:: low]  [due:: 2027-01-10]"
         );
         assert_eq!(set_priority(f, 1), "- [ ] milk [priority:: high]");
-        assert_eq!(add_tag("- [ ] milk 📅 2027-01-10", "a"), "- [ ] milk #a 📅 2027-01-10");
+        assert_eq!(
+            add_tag("- [ ] milk 📅 2027-01-10", "a"),
+            "- [ ] milk #a 📅 2027-01-10"
+        );
     }
 
     #[test]

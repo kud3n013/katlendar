@@ -203,12 +203,12 @@ fn native_base(unix: &str) -> Option<PathBuf> {
 }
 
 #[cfg(not(windows))]
-fn home() -> Option<PathBuf> {
+pub(crate) fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
 
 #[cfg(windows)]
-fn home() -> Option<PathBuf> {
+pub(crate) fn home() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE")
         .or_else(|| {
             let drive = std::env::var_os("HOMEDRIVE")?;

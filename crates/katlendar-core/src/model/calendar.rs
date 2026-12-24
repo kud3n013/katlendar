@@ -160,6 +160,25 @@ impl Default for VaultOptions {
 }
 
 impl VaultOptions {
+    /// Puts right what was typed: the tag without its `#` and never empty,
+    /// the note without its ending. When neither notes nor lines would be
+    /// tasks, lines with the tag are.
+    pub fn tidy(&mut self) {
+        let tag: String = (self.tag.trim().trim_matches(['#', '/']))
+            .chars()
+            .map(|c| if c.is_whitespace() { '-' } else { c })
+            .collect();
+        self.tag = if crate::sync::vault::line::is_name(&tag) {
+            tag
+        } else {
+            VaultOptions::default().tag
+        };
+        self.new_note = self.new_note().to_string();
+        if !self.notes && self.lines == VaultLines::Off {
+            self.lines = VaultLines::Tagged;
+        }
+    }
+
     pub fn new_note(&self) -> &str {
         let n = self.new_note.trim().trim_matches('/');
         let n = n.strip_suffix(".md").unwrap_or(n);
