@@ -627,6 +627,31 @@ pub fn indent_unit(text: &str) -> String {
         .unwrap_or_else(|| "\t".into())
 }
 
+/// Notes written here, whose lists are indented by spaces, with `unit` for
+/// each step, as the note they go into has it. Notes with code are left as
+/// they are.
+pub fn reindent(notes: &str, unit: &str) -> String {
+    let spaces = |l: &str| l.len() - l.trim_start_matches(' ').len();
+    let step = notes
+        .lines()
+        .filter(|l| l.trim_start().starts_with(['-', '*', '+']))
+        .map(spaces)
+        .filter(|n| *n > 0)
+        .min();
+    let code = ["```", "~~~"].iter().any(|f| notes.contains(f));
+    match step.filter(|_| !code) {
+        None => notes.to_string(),
+        Some(step) => notes
+            .lines()
+            .map(|l| {
+                let steps = spaces(l) / step;
+                format!("{}{}", unit.repeat(steps), &l[steps * step..])
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    }
+}
+
 /// A name a file can have on every system, for a title.
 pub fn file_name(title: &str) -> String {
     let clean: String = title

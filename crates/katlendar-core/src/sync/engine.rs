@@ -466,6 +466,14 @@ impl SyncEngine {
                         .cloned()
                         .map(sync::PushJob::SaveTask),
                 );
+                if a.vault.is_some() {
+                    // the order they were made in is the one they are
+                    // written in
+                    out.sort_by_key(|j| match j {
+                        sync::PushJob::SaveTask(t) => t.id,
+                        _ => 0,
+                    });
+                }
                 out.extend(data.outbox.iter().filter(|d| d.calendar == l.id).map(|d| {
                     sync::PushJob::Delete {
                         href: d.href.clone(),

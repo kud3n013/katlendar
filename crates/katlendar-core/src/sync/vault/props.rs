@@ -476,7 +476,12 @@ impl<'a> Props<'a> {
                 if left.len() == self.list(name).len() {
                     return Ok(self.text.to_string());
                 }
-                self.splice(e.value.clone(), &left.join(", "))
+                let mut r = e.value.clone();
+                if left.is_empty() {
+                    // nor the space after the colon
+                    r.start = self.text[..r.start].trim_end_matches(' ').len();
+                }
+                self.splice(r, &left.join(", "))
             }
             _ => self.text.to_string(),
         })

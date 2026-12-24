@@ -614,7 +614,7 @@ impl Vault {
         let unit = read::indent_unit(&text);
         let mut block = format!("{line}{nl}");
         if !t.notes.trim().is_empty() {
-            for l in t.notes.trim_end().lines() {
+            for l in read::reindent(t.notes.trim_end(), &unit).lines() {
                 if !l.trim().is_empty() {
                     block += &format!("{unit}{l}");
                 }

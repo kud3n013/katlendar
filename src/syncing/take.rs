@@ -184,10 +184,17 @@ impl App {
         // a change made here goes out a moment later, so a burst of edits
         // travels together
         if let Some(at) = self.outbox_changed {
+            // asked for on every frame until then: the next frame forgets what
+            // this one asked for
+            let wake = |s: f64| {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(s.max(0.0) + 0.1))
+            };
             if at.is_nan() {
                 self.outbox_changed = Some(time + PUSH_AFTER_S);
-                ctx.request_repaint_after(std::time::Duration::from_secs_f64(PUSH_AFTER_S + 0.1));
-            } else if time >= at {
+                wake(PUSH_AFTER_S);
+            } else if time < at {
+                wake(at - time);
+            } else {
                 self.outbox_changed = None;
                 let accounts: Vec<u64> = self.data.accounts.iter().map(|a| a.id).collect();
                 for a in accounts {

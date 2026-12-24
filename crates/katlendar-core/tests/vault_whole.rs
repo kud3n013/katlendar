@@ -280,10 +280,14 @@ fn every_change_to_every_task_touches_one_line() {
             }
         }
     }
-    println!(
-        "{written} written, {moved} not to the letter as before once taken back; not written:\n{}",
-        refused.join("\n")
+    // the rest asked for what the note says already, but for one: a repeat
+    // that can't be worked out here is not ticked, and the reason is said
+    let said: Vec<&String> = refused.iter().filter(|r| !r.ends_with("[]")).collect();
+    assert!(
+        matches!(&said[..], [one] if one.starts_with("tick Renew the passport")),
+        "{said:?}"
     );
+    println!("{written} written, {moved} of them not to the letter as before once taken back");
     assert!(start == files(&r.dir()));
 }
 
@@ -306,4 +310,36 @@ fn a_vault_of_thousands_is_read_and_left_alone() {
         .map(|(k, _)| k)
         .collect();
     assert_eq!(other, ["Archive/2005/7/Note 1230.md"]);
+}
+
+#[test]
+fn tasks_made_together_are_written_in_order_and_indented_as_the_note() {
+    let mut r = Run::new(0);
+    let list = r.data.lists[0].id;
+    let note = r.dir().join("Tasks.md");
+    fs::write(&note, "# Mine\n- [ ] #task Old\n  - [ ] two spaces\n").unwrap();
+    r.age();
+    r.sync();
+    for title in ["First", "Second"] {
+        let id = r.data.new_id();
+        // new ones stand at the top here
+        r.data.tasks.insert(
+            0,
+            Task {
+                id,
+                title: title.into(),
+                list,
+                notes: "- [ ] one\n    - [ ] two\n\n    words".into(),
+                ..Default::default()
+            },
+        );
+    }
+    r.sync();
+    let under = "  - [ ] one\n    - [ ] two\n\n    words\n";
+    assert_eq!(
+        fs::read_to_string(&note).unwrap(),
+        format!(
+            "# Mine\n- [ ] #task Old\n  - [ ] two spaces\n- [ ] #task First\n{under}- [ ] #task Second\n{under}"
+        )
+    );
 }
