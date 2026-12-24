@@ -1232,3 +1232,26 @@ fn what_waits_stays_through_the_question_of_which_events() {
     assert_eq!(app.editor.as_ref().unwrap().ev.id, ids[1]);
     assert_eq!(app.selected, Some(ids[1]));
 }
+
+#[test]
+fn deleting_a_task_that_is_not_there_says_nothing_and_keeps_the_undo() {
+    let mut app = app_with_event();
+    let ctx = egui::Context::default();
+    app.data.tasks.push(Task {
+        id: 710,
+        title: "Report".into(),
+        ..Default::default()
+    });
+    app.data.event_mut(700).unwrap().task_id = Some(710);
+    app.delete_task(&ctx, 710);
+    assert!(app.data.events.is_empty() && app.data.task(710).is_none());
+    assert_eq!(app.toast.take().unwrap().text, "Task deleted");
+    let steps = app.undo.len();
+    // the window, and a request from outside
+    app.delete_task(&ctx, 710);
+    let r = app.act(Command::DeleteTask { id: 999_999 });
+    app.tell(&ctx, &r);
+    assert_eq!(r, Err(crate::api::Refusal::NotFound));
+    assert!(app.toast.is_none(), "no false message");
+    assert_eq!(app.undo.len(), steps, "no step that undoes nothing");
+}

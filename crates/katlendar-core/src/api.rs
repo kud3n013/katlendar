@@ -338,7 +338,8 @@ pub enum Outcome {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "refusal", rename_all = "snake_case")]
 pub enum Refusal {
-    /// No event or task has that id, or the event is not a task's session.
+    /// Nothing of that kind has that id, or the event is not a task's
+    /// session.
     NotFound,
     /// The event is on a calendar that can't be changed here; says why.
     Locked {
@@ -557,6 +558,10 @@ impl Data {
                 Ok(renamed.map_or(Outcome::Unchanged, |_| Outcome::TaskSaved))
             }
             Command::DeleteTask { id } => {
+                // blocks left by a task that is gone can still be cleared
+                if self.task(id).is_none() && !self.task_is_scheduled(id) {
+                    return Err(Refusal::NotFound);
+                }
                 self.tasks.retain(|t| t.id != id);
                 self.events.retain(|e| e.task_id != Some(id));
                 Ok(Outcome::TaskDeleted)
@@ -582,6 +587,9 @@ impl Data {
             Command::FollowUp { id } => self.follow_up(id, now),
             Command::SplitSession { id } => self.split_session(id, now),
             Command::Plan { list } => {
+                if list.is_some_and(|l| !self.has_list(l)) {
+                    return Err(Refusal::InvalidList);
+                }
                 let (made, left) = self.plan_tasks_in(now, list);
                 Ok(Outcome::Planned { made, left })
             }
@@ -648,6 +656,7 @@ impl Data {
                 Ok(Outcome::CalendarRemoved { name, forget_link })
             }
             Command::SetDefaultCalendar { id } => {
+                self.calendar(id).ok_or(Refusal::NotFound)?;
                 self.prefs.default_calendar = Some(id);
                 Ok(Outcome::DefaultSet)
             }
@@ -674,6 +683,9 @@ impl Data {
                 Ok(Outcome::ListRemoved { name, to, tasks })
             }
             Command::SetDefaultList { id } => {
+                if !self.has_list(id) {
+                    return Err(Refusal::NotFound);
+                }
                 self.prefs.default_list = Some(id).filter(|id| *id != 0);
                 Ok(Outcome::DefaultSet)
             }
@@ -752,6 +764,11 @@ impl Data {
                 start: self.next_free_slot(from, minutes, task.and_then(|id| self.task(id))),
             },
         }
+    }
+
+    /// Whether there is such a task list; 0 is the Inbox, always there.
+    fn has_list(&self, id: u64) -> bool {
+        id == 0 || self.lists.iter().any(|l| l.id == id)
     }
 
     fn refuse_locked(&self, e: &Event) -> Result<(), Refusal> {
