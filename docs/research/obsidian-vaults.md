@@ -111,6 +111,24 @@ There is no start date and no field for planned blocks.
   change is worth keeping.
 - **Links.** A symbolic link in a vault can lead anywhere.
 
+## Checked in Obsidian 1.16.2
+
+A made-up vault (`cargo run -p katlendar-core --example sample_vault`) was
+opened in Obsidian itself, which was asked what it had read.
+
+- A checkbox in a callout is drawn as one, but is not among the note's list
+  items in Obsidian's own index.
+- A tag inside a comment (`%%`), and one right after a box with no space
+  (`- [ ]#task`), count as tags of the note.
+- `obsidian://open?path=` opens a note by its whole path without `.md`, also
+  with spaces, accents (composed or not) and emoji in it.
+- When Obsidian changes one property itself, it writes all of them anew:
+  `[home]` becomes a list over two lines, and comments are gone. A program
+  that changes only the one line is gentler than that.
+- Properties that are not valid YAML are ignored as a whole, and the lines
+  under them are read as usual.
+- Links to folders and notes outside the vault are followed.
+
 ## Not found
 
 No setting, plugin or property in wide use names the time a task was planned

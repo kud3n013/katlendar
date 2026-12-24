@@ -747,6 +747,53 @@ mod tests {
     use egui_kittest::{kittest::Queryable, Harness};
 
     #[test]
+    fn a_vaults_row_says_what_is_a_task_and_waits_for_a_typed_tag() {
+        let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
+        app.data.accounts.push(Account {
+            id: 900,
+            username: "Notes".into(),
+            home: Some("/home/sam/Notes".into()),
+            vault: Some(VaultOptions {
+                folder: "/home/sam/Notes".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let mut h = Harness::builder()
+            .with_size(vec2(1100.0, 900.0))
+            .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut App| {
+                    let ctx = ui.ctx().clone();
+                    app.page_calendars(ui, &ctx);
+                },
+                app,
+            );
+        h.run_steps(3);
+        h.get_by_label_contains("Obsidian vault");
+        h.get_by_label("What is a task").click();
+        h.run_steps(5);
+        let tag = |h: &Harness<App>| h.state().data.accounts[0].vault.clone().unwrap().tag;
+        // the first of the two fields, the other names a note
+        let field = egui::accesskit::Role::TextInput;
+        h.get_all_by_role(field).next().unwrap().focus();
+        h.run_steps(2);
+        h.get_all_by_role(field).next().unwrap().type_text("s");
+        h.run_steps(3);
+        assert_eq!(tag(&h), "task", "still typing");
+        h.key_press(egui::Key::Tab);
+        h.run_steps(3);
+        assert_ne!(tag(&h), "task");
+        // there is nothing to sign out of
+        h.get_by_label(icons::ELLIPSIS).click();
+        h.run_steps(3);
+        h.get_by_label_contains("Disconnect and remove").click();
+        h.run_steps(3);
+        assert!(h.state().data.accounts.is_empty());
+    }
+
+    #[test]
     fn an_accounts_menu_ends_with_the_removing_row() {
         let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
         app.data.accounts.push(Account {
