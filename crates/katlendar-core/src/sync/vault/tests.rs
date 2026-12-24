@@ -760,7 +760,7 @@ fn a_link_opens_the_note() {
     let mut b = Box_::new(VaultLines::All, false);
     b.put("Übung/A & B.md", "- [ ] one\n");
     b.pull();
-    let mut data = Data::default();
+    let mut data = Data::sample(day("2027-01-10"));
     data.accounts.push(Account {
         id: 5,
         vault: Some(VaultOptions {

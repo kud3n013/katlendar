@@ -157,10 +157,17 @@ fn joined(old: &str, merged: Vec<Merged>, lead: &str, eol: &str) -> String {
     for (i, m) in merged.into_iter().enumerate() {
         match m {
             Merged::Theirs(n) => out.push_str(lines[n]),
-            Merged::Ours(s) if s.trim().is_empty() => out.push_str(lead.trim_end()),
-            Merged::Ours(s) => {
-                out.push_str(lead);
-                out.push_str(&s);
+            Merged::Ours(s, instead) => {
+                if s.trim().is_empty() {
+                    out.push_str(lead.trim_end());
+                } else {
+                    out.push_str(lead);
+                    out.push_str(&s);
+                }
+                // a changed line keeps its own line end
+                if let Some(l) = instead.and_then(|n| lines.get(n)) {
+                    out.push_str(&l[l.trim_end_matches(['\n', '\r']).len()..]);
+                }
             }
         }
         if i + 1 < last && !out.ends_with('\n') || i + 1 == last && ended && !out.ends_with('\n') {

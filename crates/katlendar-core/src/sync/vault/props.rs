@@ -143,9 +143,10 @@ fn quoted(word: &str, always: bool) -> String {
             "true" | "false" | "yes" | "no" | "on" | "off" | "null"
         )
         // a title such as 2027 or 1e3 would become a number, 10:30 a time
-        && !word
-            .chars()
-            .all(|c| c.is_ascii_digit() || ".:-+eExX_".contains(c));
+        && !(word.contains(|c: char| c.is_ascii_digit())
+            && word
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() || ".:-+xoXO_".contains(c)));
     if safe {
         return word.to_string();
     }

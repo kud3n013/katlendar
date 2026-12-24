@@ -53,8 +53,9 @@ fn kept(a: &[&str], b: &[&str]) -> Vec<Option<usize>> {
 pub enum Merged {
     /// line `n` of theirs, to be left as it is
     Theirs(usize),
-    /// a line changed or added on our side
-    Ours(String),
+    /// a line changed or added on our side, and the line of theirs it
+    /// stands in place of, if there is just one
+    Ours(String, Option<usize>),
 }
 
 /// `base` as both sides knew it, with what `ours` and `theirs` changed
@@ -79,7 +80,10 @@ pub fn merge(base: &[&str], ours: &[&str], theirs: &[&str]) -> Option<Vec<Merged
             for (i, line) in so.iter().enumerate() {
                 out.push(match stay[i] {
                     Some(n) => Merged::Theirs(t + n),
-                    None => Merged::Ours(line.to_string()),
+                    None => {
+                        let one = (so.len() == st.len()).then_some(t + i);
+                        Merged::Ours(line.to_string(), one)
+                    }
                 });
             }
         } else if so.len() == sb.len() && st.len() == sb.len() {
@@ -88,7 +92,7 @@ pub fn merge(base: &[&str], ours: &[&str], theirs: &[&str]) -> Option<Vec<Merged
                 out.push(if *line == sb[i] || *line == st[i] {
                     Merged::Theirs(t + i)
                 } else if st[i] == sb[i] {
-                    Merged::Ours(line.to_string())
+                    Merged::Ours(line.to_string(), Some(t + i))
                 } else {
                     return None;
                 });
@@ -117,7 +121,7 @@ mod tests {
             m.iter()
                 .map(|x| match x {
                     Merged::Theirs(n) => t[*n].to_string(),
-                    Merged::Ours(s) => s.to_uppercase(),
+                    Merged::Ours(s, _) => s.to_uppercase(),
                 })
                 .collect::<Vec<_>>()
                 .join(" "),

@@ -804,7 +804,7 @@ mod tests {
             priority: f.priority,
             done: f.done,
             tags: x.tags,
-            duration_min: x.duration_min,
+            duration_min: x.duration_min.flatten(),
             uid: Some("T1".into()),
             href: Some("T1".into()),
             raw: Some(v.to_string()),
