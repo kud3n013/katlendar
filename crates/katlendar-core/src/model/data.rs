@@ -860,7 +860,7 @@ impl Data {
         let waiting: Vec<u64> = self
             .dropped
             .iter()
-            .filter(|d| d.account == id)
+            .filter(|d| d.account == id && self.task(d.id).is_none())
             .map(|d| d.id)
             .collect();
         self.events

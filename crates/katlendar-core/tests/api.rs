@@ -785,3 +785,28 @@ fn a_store_does_not_save_when_there_was_no_task_to_delete() {
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// An editor left open while its task's list went saves a task that shows.
+#[test]
+fn a_task_saved_in_a_list_that_is_gone_goes_to_the_inbox() {
+    let mut d = Data::sample(day());
+    let event = d.events.iter().find(|e| e.task_id.is_some()).unwrap();
+    let (event, id) = (event.clone(), event.task_id.unwrap());
+    let mut task = d.task(id).unwrap().clone();
+    task.list = 999_999;
+    let of_task = Command::SaveTask { task: task.clone() };
+    // the task as edited beside its block
+    let of_block = Command::SaveEvent {
+        event,
+        task: Some(task),
+        repeat: Repeat::None,
+        ends: Ends::Never,
+        scope: None,
+        base: None,
+    };
+    for save in [of_task, of_block] {
+        d.task_mut(id).unwrap().list = 1;
+        d.run(save, at(9, 0)).unwrap();
+        assert_eq!(d.task(id).unwrap().list, 0);
+    }
+}

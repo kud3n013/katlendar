@@ -959,3 +959,88 @@ fn a_task_moved_out_of_a_clickup_list_before_it_was_deleted_keeps_its_sessions()
         assert!(app.d.dropped.is_empty());
     }
 }
+
+/// Every task under a name here: the name of its list ("" for the Inbox)
+/// and its id.
+fn everywhere(app: &App, title: &str) -> Vec<(String, u64)> {
+    let list = |id: u64| app.d.lists.iter().find(|l| l.id == id);
+    app.d
+        .tasks
+        .iter()
+        .filter(|t| t.title == title)
+        .map(|t| (list(t.list).map_or(String::new(), |l| l.name.clone()), t.id))
+        .collect()
+}
+
+#[test]
+fn unsent_work_of_a_list_deleted_in_clickup_is_kept_in_the_inbox() {
+    for (two_lists, moved, quiet_moves) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        (true, true, true),
+    ] {
+        let (fake, mut app, id) = scheduled(two_lists, quiet_moves);
+        let edited = app.named("Write report")[0].id;
+        app.run(Command::RenameTask {
+            id: edited,
+            title: "Edited here".into(),
+        });
+        let new = app.add("Never sent");
+        if moved {
+            fake.lock().unwrap().move_away(&id);
+        }
+        fake.lock().unwrap().delete_list();
+        fake.lock().unwrap().log.clear();
+        let told: Vec<String> = app.sync().iter().filter_map(|t| t.message()).collect();
+        assert_eq!(
+            told,
+            ["A task list is no longer on the server. 2 tasks with unsent changes were kept in the Inbox."]
+        );
+        for _ in 0..3 {
+            app.sync();
+            assert_eq!(everywhere(&app, "Edited here"), [("".into(), edited)]);
+            assert_eq!(everywhere(&app, "Never sent"), [("".into(), new)]);
+            let there = everywhere(&app, "Write report");
+            assert_eq!(there.len(), moved as usize, "the server's version");
+            let holder = there.first().map_or(edited, |t| t.1);
+            let held: Vec<_> = app.d.events.iter().filter_map(|e| e.task_id).collect();
+            assert_eq!(held.iter().filter(|t| **t == holder).count(), 2);
+            assert!(moved == held.iter().all(|t| *t != edited));
+            assert!(app.d.dropped.is_empty());
+        }
+        for id in [edited, new] {
+            let t = app.d.task(id).unwrap();
+            assert!(t.href.is_none() && t.uid.is_none() && t.raw.is_none());
+            assert!(!t.dirty && t.sending.is_none());
+        }
+        let f = fake.lock().unwrap();
+        assert!(f.log.iter().all(|l| l.starts_with("GET ")), "nothing sent");
+    }
+}
+
+/// A send whose reply was lost may have made the task there. When its list
+/// goes, the task here is kept; when the list comes back, what is there
+/// comes in once more, and only once.
+#[test]
+fn a_task_sent_without_a_reply_is_kept_once_when_its_list_goes_and_returns() {
+    let fake = Arc::new(Mutex::new(Fake::default()));
+    let mut app = App::new(&fake);
+    let id = app.add("Call the bank");
+    fake.lock().unwrap().faults = vec![Fault::LoseCreateReply, Fault::FailListRead];
+    app.sync();
+    assert!(app.d.task(id).unwrap().sending.is_some());
+    // archived in ClickUp, with its task
+    fake.lock().unwrap().list_gone = true;
+    app.sync();
+    app.sync();
+    assert_eq!(everywhere(&app, "Call the bank"), [("".into(), id)]);
+    assert!(app.d.task(id).unwrap().sending.is_none());
+    fake.lock().unwrap().list_gone = false;
+    for _ in 0..3 {
+        app.sync();
+        assert_eq!(everywhere(&app, "Call the bank").len(), 2);
+    }
+    let f = fake.lock().unwrap();
+    assert_eq!(on_server(&f, "Call the bank").len(), 1);
+}

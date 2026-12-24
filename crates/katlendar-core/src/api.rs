@@ -612,9 +612,13 @@ impl Data {
                 ends,
                 scope,
                 base,
-            } => Ok(self.save_event(event, task, repeat, ends, scope, base)),
+            } => {
+                let task = task.map(|t| self.in_a_list(t));
+                Ok(self.save_event(event, task, repeat, ends, scope, base))
+            }
             Command::SaveTask { task } => {
                 let id = task.id;
+                let task = self.in_a_list(task);
                 match self.task_mut(id) {
                     Some(t) => t.take_edits(task),
                     // gone while the window was open: the edit brings it back
@@ -769,6 +773,15 @@ impl Data {
     /// Whether there is such a task list; 0 is the Inbox, always there.
     fn has_list(&self, id: u64) -> bool {
         id == 0 || self.lists.iter().any(|l| l.id == id)
+    }
+
+    /// A task as an editor left it; in the Inbox when its list went while
+    /// the editor was open.
+    fn in_a_list(&self, mut t: Task) -> Task {
+        if !self.has_list(t.list) {
+            t.list = 0;
+        }
+        t
     }
 
     fn refuse_locked(&self, e: &Event) -> Result<(), Refusal> {
