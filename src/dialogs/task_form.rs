@@ -90,15 +90,15 @@ impl App {
             let label = |ui: &mut egui::Ui, t: &str| editor_label(ui, t, muted);
             label(ui, tr("List"));
             let mut items = self.list_items(false);
-            // one that comes from GitHub stays in its list
             if self
                 .data
                 .task(ed.task.id)
                 .is_some_and(|t| self.data.is_mirrored(t))
             {
+                // one that comes from GitHub stays in its list
                 items.retain(|(id, ..)| *id == ed.task.list);
-            }
-            if let Some(name) = list_pick(ui, "tlist", &items, &mut ed.task.list) {
+                super::pick_one(ui, "tlist", &items, &mut ed.task.list);
+            } else if let Some(name) = list_pick(ui, "tlist", &items, &mut ed.task.list) {
                 ed.task.list = self.new_list(&name);
                 self.commit();
             }
