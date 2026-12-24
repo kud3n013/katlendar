@@ -34,20 +34,43 @@ pub struct Payload {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub app_version: Option<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub os: Option<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub architecture: Option<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub locale: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub view: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub report_context: Option<&'static str>,
+    #[serde(flatten)]
+    pub technical: Option<Technical>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub attachment: Option<Attachment>,
+}
+
+/// What "Include technical details" adds to a report, however it is sent.
+#[derive(Clone, Debug, Serialize)]
+pub struct Technical {
+    pub app_version: &'static str,
+    pub os: &'static str,
+    pub architecture: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
+    pub view: String,
+    pub report_context: &'static str,
+}
+
+impl Technical {
+    /// The details as text, named as in the mail the site makes of a report.
+    fn text(&self) -> String {
+        // naming every field makes a new one be placed here too
+        let Technical {
+            app_version,
+            os,
+            architecture,
+            locale,
+            view,
+            report_context: _, // says only that it came through the form
+        } = self;
+        let mut out =
+            format!("App version: {app_version}\nOS: {os}\nArchitecture: {architecture}\n");
+        if let Some(locale) = locale {
+            out += &format!("Locale: {locale}\n");
+        }
+        out + &format!("View: {view}\n")
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -120,14 +143,21 @@ impl State {
             category: self.category,
             message: self.message.trim().to_string(),
             email: (!self.email.trim().is_empty()).then(|| self.email.trim().to_string()),
-            app_version: self.diagnostics.then_some(env!("CARGO_PKG_VERSION")),
-            os: self.diagnostics.then_some(std::env::consts::OS),
-            architecture: self.diagnostics.then_some(std::env::consts::ARCH),
-            locale: if self.diagnostics { locale() } else { None },
-            view: self.diagnostics.then_some(view),
-            report_context: self.diagnostics.then_some("user_feedback"),
+            technical: self.technical(view),
             attachment: self.attachment.clone(),
         }
+    }
+
+    /// The technical details, only while their box is ticked.
+    fn technical(&self, view: String) -> Option<Technical> {
+        self.diagnostics.then(|| Technical {
+            app_version: env!("CARGO_PKG_VERSION"),
+            os: std::env::consts::OS,
+            architecture: std::env::consts::ARCH,
+            locale: locale(),
+            view,
+            report_context: "user_feedback",
+        })
     }
 }
 
@@ -469,20 +499,20 @@ impl crate::App {
             .add(button(ui, Btn::Secondary, crate::tr("Copy report details")))
             .clicked()
         {
-            ui.ctx().copy_text(report_text(state));
+            ui.ctx().copy_text(report_text(state, self.view.label()));
         }
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add(button(ui, Btn::Ghost, crate::tr("Open email draft")))
                 .clicked()
             {
-                crate::platform::open_url(&email_url(state));
+                crate::platform::open_url(&email_url(state, self.view.label()));
             }
             if ui
                 .add(button(ui, Btn::Ghost, crate::tr("Open GitHub issue")))
                 .clicked()
             {
-                crate::platform::open_url(&github_url(state));
+                crate::platform::open_url(&github_url(state, self.view.label()));
             }
         });
         ui.label(
@@ -575,21 +605,24 @@ fn field(ui: &mut egui::Ui, name: &str, add: impl FnOnce(&mut egui::Ui)) {
     });
 }
 
-fn report_text(state: &State) -> String {
-    format!(
-        "Category: {}\n\n{}\n\nApp version: {}\nOS: {}\nArchitecture: {}\nView: {}\n",
+/// The report to copy or send another way. A GitHub issue is public, so the
+/// reply address and the picture stay out of it.
+fn report_text(state: &State, view: String) -> String {
+    let mut text = format!(
+        "Category: {}\n\n{}\n",
         state.category.label(),
-        state.message.trim(),
-        env!("CARGO_PKG_VERSION"),
-        std::env::consts::OS,
-        std::env::consts::ARCH,
-        "current"
-    )
+        state.message.trim()
+    );
+    if let Some(technical) = state.technical(view) {
+        text += "\n";
+        text += &technical.text();
+    }
+    text
 }
 
-fn email_url(state: &State) -> String {
+fn email_url(state: &State, view: String) -> String {
     let subject = format!("Katlendar feedback: {}", state.category.label());
-    let body = report_text(state);
+    let body = report_text(state, view);
     format!(
         "mailto:contact@katlendar.date?subject={}&body={}",
         encode(&subject),
@@ -597,13 +630,13 @@ fn email_url(state: &State) -> String {
     )
 }
 
-fn github_url(state: &State) -> String {
+fn github_url(state: &State, view: String) -> String {
     let title = format!("Katlendar {}", state.category.label());
     format!(
         "{}?title={}&body={}",
         GITHUB_ISSUES,
         encode(&title),
-        encode(&report_text(state))
+        encode(&report_text(state, view))
     )
 }
 
@@ -679,7 +712,100 @@ mod tests {
         assert_eq!(json["message"], "A suggestion");
         assert!(json.get("app_version").is_none());
         assert!(json.get("os").is_none());
+        assert!(json.get("architecture").is_none());
+        assert!(json.get("locale").is_none());
         assert!(json.get("view").is_none());
+        assert!(json.get("report_context").is_none());
+    }
+
+    /// A report with everything filled in, the box ticked or not.
+    fn full(diagnostics: bool) -> State {
+        State {
+            category: Category::Suggestion,
+            message: " Add a year view & more ".into(),
+            email: "someone@example.com".into(),
+            diagnostics,
+            attachment: Some(Attachment {
+                filename: "feedback-picture.png".into(),
+                content_type: "image/png",
+                data_base64: "UElDVFVSRQ==".into(),
+            }),
+            ..Default::default()
+        }
+    }
+
+    /// The value of `name` in an address's query, decoded.
+    fn query(url: &str, name: &str) -> String {
+        let (_, query) = url.split_once('?').unwrap();
+        let value = query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+            .unwrap();
+        let mut bytes = Vec::new();
+        let mut rest = value.bytes();
+        while let Some(b) = rest.next() {
+            if b == b'%' {
+                let hex = [rest.next().unwrap(), rest.next().unwrap()];
+                let hex = std::str::from_utf8(&hex).unwrap();
+                bytes.push(u8::from_str_radix(hex, 16).unwrap());
+            } else {
+                bytes.push(b);
+            }
+        }
+        String::from_utf8(bytes).unwrap()
+    }
+
+    /// The copied text, and the bodies of the email draft and GitHub issue.
+    fn fallbacks(state: &State) -> [String; 3] {
+        let email = email_url(state, "2 weeks".into());
+        let github = github_url(state, "2 weeks".into());
+        assert!(email.starts_with("mailto:contact@katlendar.date?subject="));
+        assert!(github.starts_with("https://katlendar.date/issues/new?title="));
+        assert_eq!(
+            query(&email, "subject"),
+            "Katlendar feedback: Suggest an improvement"
+        );
+        assert_eq!(query(&github, "title"), "Katlendar Suggest an improvement");
+        [
+            report_text(state, "2 weeks".into()),
+            query(&email, "body"),
+            query(&github, "body"),
+        ]
+    }
+
+    #[test]
+    fn unticked_fallbacks_hold_only_the_category_and_message() {
+        for text in fallbacks(&full(false)) {
+            assert_eq!(
+                text,
+                "Category: Suggest an improvement\n\nAdd a year view & more\n"
+            );
+        }
+    }
+
+    #[test]
+    fn ticked_fallbacks_hold_the_details_a_sent_report_does() {
+        let state = full(true);
+        let sent = serde_json::to_value(state.payload("2 weeks".into())).unwrap();
+        let mut expected =
+            "Category: Suggest an improvement\n\nAdd a year view & more\n\n".to_string();
+        for (name, key) in [
+            ("App version", "app_version"),
+            ("OS", "os"),
+            ("Architecture", "architecture"),
+            ("Locale", "locale"),
+            ("View", "view"),
+        ] {
+            // the locale is not known everywhere
+            if let Some(value) = sent.get(key) {
+                expected += &format!("{name}: {}\n", value.as_str().unwrap());
+            }
+        }
+        assert!(expected.ends_with("View: 2 weeks\n"));
+        // whole texts, so no reply address or picture is in them either
+        for text in fallbacks(&state) {
+            assert_eq!(text, expected);
+        }
     }
 
     #[test]
@@ -708,6 +834,32 @@ mod tests {
             .build_ui_state(|ui, app: &mut crate::App| app.ui_feedback(ui.ctx()), app);
         h.run_steps(3);
         h
+    }
+
+    #[test]
+    fn copying_a_failed_report_follows_the_box_and_names_the_view() {
+        use egui_kittest::kittest::Queryable;
+        for ticked in [true, false] {
+            let mut h = window("It broke");
+            h.state_mut().view = crate::model::View::TwoWeeks;
+            let state = h.state_mut().feedback.as_mut().unwrap();
+            state.diagnostics = ticked;
+            state.result = Some(Err("No connection".into()));
+            h.run_steps(3);
+            h.get_by_label("Copy report details").click();
+            let copied = (0..3).find_map(|_| {
+                h.step();
+                let commands = &h.output().platform_output.commands;
+                commands.iter().find_map(|command| match command {
+                    egui::OutputCommand::CopyText(text) => Some(text.clone()),
+                    _ => None,
+                })
+            });
+            let copied = copied.expect("copied");
+            assert!(copied.starts_with("Category: Report a problem\n\nIt broke\n"));
+            assert_eq!(copied.contains("\nView: 2 weeks\n"), ticked);
+            assert_eq!(copied.contains("App version:"), ticked);
+        }
     }
 
     #[test]
