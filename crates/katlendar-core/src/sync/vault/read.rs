@@ -238,8 +238,8 @@ pub fn under(raw: &str) -> Under<'_> {
 pub fn body_lines(text: &str) -> (Vec<&str>, Range<usize>) {
     let all: Vec<&str> = text.split_inclusive('\n').map(bare).collect();
     let used = |l: &&str| !l.trim().is_empty();
-    let start = all.iter().position(|l| used(&l)).unwrap_or(all.len());
-    let end = all.iter().rposition(|l| used(&l)).map_or(start, |i| i + 1);
+    let start = all.iter().position(|l| used(l)).unwrap_or(all.len());
+    let end = all.iter().rposition(|l| used(l)).map_or(start, |i| i + 1);
     (all, start..end)
 }
 
