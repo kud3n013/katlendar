@@ -1,5 +1,7 @@
 # Quick-add syntax in task apps, and presets for katlendar
 
+> A dated note, gathered 2026-11-16: its file paths, and what it says is built or not, are from that time.
+
 Research notes, gathered 2026-11-16. Scope: how popular task apps read a typed line in their quick-add
 field (dates, times, durations, repeats, priority, tags, lists), so that katlendar's quick task field
 (`src/model/quick.rs`) can offer **presets** that feel familiar to people coming from those apps.

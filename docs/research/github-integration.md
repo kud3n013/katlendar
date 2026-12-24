@@ -1,5 +1,7 @@
 # GitHub integration for katlendar
 
+> A dated note, gathered 2026-11-20: its file paths, and what it says is built or not, are from that time.
+
 Research notes, gathered 2026-11-20. Scope: how katlendar (a Rust/egui Linux desktop calendar and task planner,
 GPL-2.0, local-first, one JSON data file, no account of its own, blocking `ureq` on worker threads) could
 show a person's GitHub work as **tasks** and their GitHub activity as **read-only calendar events**.

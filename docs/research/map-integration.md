@@ -1,5 +1,7 @@
 # Map integration for katlendar
 
+> A dated note, gathered 2026-11-21: its file paths, and what it says is built or not, are from that time.
+
 Research notes, gathered 2026-11-21. Scope: how calendars store an event's place, which map
 providers a desktop egui app can use, and a plan for a place picker, provider settings and
 round-trip compatibility with Google, Microsoft, CalDAV and Proton. Nothing here is built yet.

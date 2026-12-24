@@ -1,5 +1,7 @@
 # Calendar service integrations for katlendar
 
+> A dated note, gathered 2026-11-14: its file paths, and what it says is built or not, are from that time.
+
 Research notes, gathered 2026-11-14. Scope: how katlendar (a Rust/egui desktop calendar,
 GPL-2.0) could do **two-way** sync with the popular hosted calendars, in place of today's read-only
 ICS feed import.

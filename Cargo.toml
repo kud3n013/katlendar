@@ -6,6 +6,8 @@ description = "A fast, local-first desktop calendar and task planner"
 license = "GPL-2.0-only"
 repository = "https://github.com/kud3n013/katlendar"
 homepage = "https://katlendar.date"
+# a plain `cargo run` starts the window, not one of the agent binaries
+default-run = "katlendar"
 
 [workspace]
 members = ["crates/katlendar-core", "crates/katlendar-mcp", "crates/katlendar-cli"]
