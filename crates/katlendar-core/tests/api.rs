@@ -713,3 +713,75 @@ fn tasks_and_subtasks_are_renamed() {
     assert_eq!(d.run(sub(0, ""), at(9, 0)), Ok(Outcome::Unchanged));
     assert_eq!(d.run(sub(2, "x"), at(9, 0)), Err(Refusal::NotFound));
 }
+
+/// The id of a task, event, list or calendar that isn't there must not be
+/// answered as if something was done.
+#[test]
+fn an_id_that_matches_nothing_is_refused() {
+    let mut d = Data::sample(day());
+    let before = serde_json::to_string(&d).unwrap();
+    let event = d.events.iter().find(|e| e.task_id.is_none()).unwrap().id;
+    for id in [999_999, event] {
+        assert_eq!(
+            d.run(Command::DeleteTask { id }, at(9, 0)),
+            Err(Refusal::NotFound)
+        );
+        assert_eq!(
+            d.run(Command::Plan { list: Some(id) }, at(9, 0)),
+            Err(Refusal::InvalidList)
+        );
+        assert_eq!(
+            d.run(Command::SetDefaultCalendar { id }, at(9, 0)),
+            Err(Refusal::NotFound)
+        );
+        assert_eq!(
+            d.run(Command::SetDefaultList { id }, at(9, 0)),
+            Err(Refusal::NotFound)
+        );
+    }
+    assert_eq!(serde_json::to_string(&d).unwrap(), before);
+    // the Inbox is no list of its own, but it can be planned and be the default
+    assert!(matches!(
+        d.run(Command::Plan { list: Some(0) }, at(9, 0)),
+        Ok(Outcome::Planned { .. })
+    ));
+    assert_eq!(
+        d.run(Command::SetDefaultList { id: 0 }, at(9, 0)),
+        Ok(Outcome::DefaultSet)
+    );
+}
+
+/// A block left behind by a task that is gone still goes with "Delete task".
+#[test]
+fn deleting_a_task_that_is_gone_clears_the_blocks_it_left() {
+    let mut d = Data::sample(day());
+    let task = d.events.iter().find_map(|e| e.task_id).unwrap();
+    d.tasks.retain(|t| t.id != task);
+    assert_eq!(
+        d.run(Command::DeleteTask { id: task }, at(9, 0)),
+        Ok(Outcome::TaskDeleted)
+    );
+    assert!(d.events.iter().all(|e| e.task_id != Some(task)));
+    assert_eq!(
+        d.run(Command::DeleteTask { id: task }, at(9, 0)),
+        Err(Refusal::NotFound),
+        "nothing is left of it"
+    );
+}
+
+#[test]
+fn a_store_does_not_save_when_there_was_no_task_to_delete() {
+    let dir = std::env::temp_dir().join(format!("katlendar-no-task-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (data_file, config_file) = (dir.join("data.json"), dir.join("config.json"));
+    Data::sample(day()).save_to(&data_file, &config_file);
+    let mut store = Store::open_at(data_file.clone(), config_file).unwrap();
+    // a save would write the file again
+    std::fs::remove_file(&data_file).unwrap();
+    let refused = store.run(Command::DeleteTask { id: 999_999 }, at(9, 0));
+    assert!(refused.is_err(), "{refused:?}");
+    assert!(!data_file.exists());
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
