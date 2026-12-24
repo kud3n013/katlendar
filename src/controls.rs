@@ -488,6 +488,11 @@ impl Reorder {
         resp
     }
 
+    /// The next row, out of sight at `r` and not drawn.
+    pub fn unseen(&mut self, r: egui::Rect) {
+        self.rows.push(r);
+    }
+
     /// Where the rows were drawn.
     pub fn rows(&self) -> &[egui::Rect] {
         &self.rows

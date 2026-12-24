@@ -15,7 +15,7 @@ use crate::theme::{self, Palette};
 use crate::views::{context_menu, Menu};
 use crate::{icons, ids, tr};
 use eframe::egui::{self, pos2, vec2, Align2, FontId, Id, Margin, Rect, Sense, Stroke};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// What was done to a checklist.
 #[derive(Clone, Debug, PartialEq)]
@@ -192,6 +192,10 @@ struct Kept {
     folded: HashSet<u64>,
     /// where the row carried would go
     carried: Option<Spot>,
+    /// how tall the rows were in a list `wide`, so those out of sight are
+    /// not drawn
+    tall: HashMap<u64, f32>,
+    wide: f32,
 }
 
 /// What an item is known by while its text stands: its words, and which
@@ -248,7 +252,7 @@ impl<'a> Rows<'a> {
         let id = ui.make_persistent_id("checklist");
         let mut kept: Kept = ui.data(|d| d.get_temp(id)).unwrap_or_default();
         // an item is known by its words, and which of those alike it is
-        let mut alike = std::collections::HashMap::<&str, u32>::new();
+        let mut alike = HashMap::<&str, u32>::new();
         let keys: Vec<u64> = list
             .items
             .iter()
@@ -258,6 +262,10 @@ impl<'a> Rows<'a> {
                 key_of(&i.text, *n)
             })
             .collect();
+        if kept.wide != ui.available_width() {
+            kept.wide = ui.available_width();
+            kept.tall.clear();
+        }
         if let Some(words) = &crate::testaid::get().fold {
             kept.folded.extend(
                 list.items
@@ -433,6 +441,18 @@ impl<'a> Rows<'a> {
         let item: &Item = &self.list.items[index];
         self.up_to(ui, item.line);
         let x = self.inset(depth);
+        let typed = self.typing.as_ref().map(|t| t.of) == Some(Typed::Item(index));
+        let key = self.keys[index];
+        if let Some(tall) = self.kept.tall.get(&key).filter(|_| self.live && !typed) {
+            // out of sight it only takes its room
+            let r = Rect::from_min_size(ui.cursor().min, vec2(self.width, *tall));
+            if !ui.is_rect_visible(r.expand(tall + 100.0)) {
+                ui.allocate_space(r.size());
+                self.order.unseen(r);
+                self.shown.push((index, x));
+                return;
+            }
+        }
         let under = item.total_under(index);
         let folded = self.folded(index);
         let line = self.line(ui);
@@ -448,7 +468,7 @@ impl<'a> Rows<'a> {
                     ui.add_space(me.arrows);
                 }
                 tick = markdown::sub_check(ui, me.pal, item.done, line, me.live).clicked();
-                if me.typing.as_ref().map(|t| t.of) == Some(Typed::Item(index)) {
+                if typed {
                     me.typed(ui);
                     return;
                 }
@@ -471,6 +491,11 @@ impl<'a> Rows<'a> {
             let resp = order.row(ui, |ui| draw(self, ui));
             self.order = order;
             self.shown.push((index, x));
+            if typed {
+                self.kept.tall.remove(&key);
+            } else {
+                self.kept.tall.insert(key, resp.rect.height());
+            }
             context_menu(&resp, |ui| self.menu(ui, index));
         } else {
             draw(self, ui);
@@ -479,7 +504,6 @@ impl<'a> Rows<'a> {
             self.act = Some(NoteAct::Tick(index, !item.done));
         }
         if fold {
-            let key = self.keys[index];
             if !self.kept.folded.remove(&key) {
                 self.kept.folded.insert(key);
             }
@@ -652,6 +676,29 @@ mod tests {
             assert_eq!(inset(2, width), 2.0 * STEP);
             assert!(inset(8, width) > inset(7, width) + 1.0);
             assert!(inset(5_000, width) <= width * 0.5);
+        }
+    }
+
+    /// Draws a long, deep checklist and says how long a frame takes; run by
+    /// hand, with `--ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn how_long_a_long_list_takes() {
+        let text: String = (0..3000)
+            .map(|n| format!("{}- [ ] item {n}\n", "  ".repeat(n % 30)))
+            .collect();
+        let ctx = egui::Context::default();
+        crate::fonts::apply(&ctx, "");
+        let pal = Palette::new(true);
+        for pass in 0..4 {
+            let at = std::time::Instant::now();
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    markdown::show(ui, &pal, &text, 14.0, true);
+                });
+            });
+            out.textures_delta.clear();
+            println!("frame {pass}: {:?}", at.elapsed());
         }
     }
 }

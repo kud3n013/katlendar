@@ -14,6 +14,8 @@ const PEEK_W: f32 = 320.0;
 const ICON_COL: f32 = 28.0;
 /// How many lines of notes the card shows before it stops with "…".
 const NOTE_LINES: usize = 6;
+/// How tall notes get before they scroll.
+const NOTES_H: f32 = 280.0;
 
 /// One line of the card: an icon and what it says.
 #[derive(Clone, Debug, PartialEq)]
@@ -114,12 +116,16 @@ pub(crate) fn when_text(e: &Event, p: &Prefs, today: NaiveDate) -> String {
     }
 }
 
-/// The first lines of a note, with "…" where it goes on.
+/// The first lines of a note, with "…" where it goes on. One with a
+/// checklist is whole: its items are counted and changed on the card.
 fn note_text(notes: &str) -> Option<String> {
-    let notes = notes.trim();
-    if notes.is_empty() {
+    if notes.trim().is_empty() {
         return None;
     }
+    if crate::notes::progress(notes).is_some() {
+        return Some(notes.trim_end().to_string());
+    }
+    let notes = notes.trim();
     let lines: Vec<&str> = notes.lines().collect();
     let mut out = lines
         .iter()
@@ -529,13 +535,19 @@ fn peek_card_ui(
                 pal.text
             };
             if row.markdown {
-                let t = crate::markdown::show(
-                    ui,
-                    pal,
-                    &row.text,
-                    theme::size::BODY,
-                    row.ticks.is_some(),
-                );
+                let t = egui::ScrollArea::vertical()
+                    .id_salt(row.tip)
+                    .max_height(NOTES_H)
+                    .show(ui, |ui| {
+                        crate::markdown::show(
+                            ui,
+                            pal,
+                            &row.text,
+                            theme::size::BODY,
+                            row.ticks.is_some(),
+                        )
+                    })
+                    .inner;
                 if let (Some(on), Some(act)) = (row.ticks, t) {
                     *tick = Some((on, act));
                 }
