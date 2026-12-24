@@ -4,7 +4,8 @@ use eframe::egui;
 use serde::{Deserialize, Serialize};
 
 pub const ENDPOINT: &str = "https://katlendar.date/api/feedback";
-/// The site sends it on to GitHub's new-issue form, keeping `title` and `body`.
+/// The site sends it on to GitHub's new-issue form, with the `title` and `body`
+/// that follow its `#` (its `?` in copies up to 0.1.0-beta.10).
 pub const GITHUB_ISSUES: &str = "https://katlendar.date/issues/new";
 /// The window's width, and that of the column its fields' names stand in.
 const WIDTH: f32 = 440.0;
@@ -632,8 +633,10 @@ fn email_url(state: &State, view: String) -> String {
 
 fn github_url(state: &State, view: String) -> String {
     let title = format!("Katlendar {}", state.category.label());
+    // a browser keeps what follows a # to itself, so the report reaches only
+    // GitHub and not the site's logs, which an address's ? part would
     format!(
-        "{}?title={}&body={}",
+        "{}#title={}&body={}",
         GITHUB_ISSUES,
         encode(&title),
         encode(&report_text(state, view))
@@ -734,10 +737,10 @@ mod tests {
         }
     }
 
-    /// The value of `name` in an address's query, decoded.
-    fn query(url: &str, name: &str) -> String {
-        let (_, query) = url.split_once('?').unwrap();
-        let value = query
+    /// The value of `name` after an address's `mark`, decoded.
+    fn part(url: &str, mark: char, name: &str) -> String {
+        let (_, part) = url.split_once(mark).unwrap();
+        let value = part
             .split('&')
             .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
             .unwrap();
@@ -760,16 +763,20 @@ mod tests {
         let email = email_url(state, "2 weeks".into());
         let github = github_url(state, "2 weeks".into());
         assert!(email.starts_with("mailto:contact@katlendar.date?subject="));
-        assert!(github.starts_with("https://katlendar.date/issues/new?title="));
+        assert!(github.starts_with("https://katlendar.date/issues/new#title="));
+        assert!(!github.contains('?'), "nothing goes to the site");
         assert_eq!(
-            query(&email, "subject"),
+            part(&email, '?', "subject"),
             "Katlendar feedback: Suggest an improvement"
         );
-        assert_eq!(query(&github, "title"), "Katlendar Suggest an improvement");
+        assert_eq!(
+            part(&github, '#', "title"),
+            "Katlendar Suggest an improvement"
+        );
         [
             report_text(state, "2 weeks".into()),
-            query(&email, "body"),
-            query(&github, "body"),
+            part(&email, '?', "body"),
+            part(&github, '#', "body"),
         ]
     }
 
