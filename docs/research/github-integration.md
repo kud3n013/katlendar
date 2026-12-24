@@ -15,13 +15,12 @@ Where this section and the rest differ, this section holds.
   https://docs.github.com/en/rest/authentication/endpoints-available-for-fine-grained-personal-access-tokens
 - **`GET /search/issues` and `GET /user` work with fine-grained tokens too**
   (same list). Section 4 marked this as unverified.
-- **A transferred issue is a new issue.** `GET /repos/{o}/{r}/issues/{n}` answers
-  301 for one that moved, 410 for one that was deleted, and 404 when the token
-  can't see where it went. The webhook for a transfer has the old and the new
-  issue side by side. Section 3 guessed that `node_id` survives a transfer;
-  don't build on that. Follow the 301 instead.
-  https://docs.github.com/en/rest/issues/issues#get-an-issue,
-  https://docs.github.com/en/webhooks/webhook-events-and-payloads#issues
+- **A transferred issue answers with a redirect.** `GET /repos/{o}/{r}/issues/{n}`
+  gives 301 for one that moved, 410 for one that was deleted, and 404 when the
+  token can't see where it went. Whether `node_id` stays the same is not
+  documented (section 3 guessed that it does), so the code follows the 301 and
+  works either way.
+  https://docs.github.com/en/rest/issues/issues#get-an-issue
 - **Assignees survive a transfer;** labels only where the new repository has one
   of the same name.
   https://docs.github.com/en/issues/tracking-your-work-with-issues/administering-issues/transferring-an-issue-to-another-repository
@@ -34,7 +33,8 @@ Where this section and the rest differ, this section holds.
   organisations that block such tokens or have not approved this one yet. It
   always reads public repositories.
   https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens
-- **Not verified, for lack of a test account:** whether `GET /issues` with a
+- **Not verified, for lack of a test account:** whether an issue keeps its
+  `node_id` when it is transferred, whether `GET /issues` with a
   fine-grained token also returns assigned issues in public repositories of
   other owners, and what GitHub answers for an issue turned into a discussion.
 
