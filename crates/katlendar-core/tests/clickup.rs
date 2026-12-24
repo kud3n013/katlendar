@@ -8,12 +8,14 @@ use chrono::{Duration, NaiveDate, NaiveDateTime, TimeZone};
 use katlendar_core::api::{Command, Outcome, TaskRequest};
 use katlendar_core::edits::Shadow;
 use katlendar_core::model::*;
-use katlendar_core::sync::{clickup::ClickUp, SyncEngine, Taken};
+use katlendar_core::sync::{clickup::ClickUp, Delta, Report, SyncEngine, SyncError, Taken};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 const LIST: &str = "901";
+/// A second list, there only in the tests that move a task to it.
+const OTHER: &str = "902";
 /// ClickUp's page size for a list's tasks.
 const PAGE: usize = 100;
 
@@ -26,7 +28,7 @@ enum Fault {
     FailListRead,
 }
 
-/// ClickUp as far as katlendar uses it: one team, one space, one list.
+/// ClickUp as far as katlendar uses it: one team, one space, one list or two.
 #[derive(Default)]
 struct Fake {
     /// ClickUp's clock, Unix milliseconds; each change moves it on
@@ -34,6 +36,10 @@ struct Fake {
     next_id: u64,
     tasks: BTreeMap<String, Value>,
     faults: Vec<Fault>,
+    /// the space has the list `OTHER` too
+    two_lists: bool,
+    /// moving a task leaves its `date_updated` as it was
+    quiet_moves: bool,
     /// "METHOD path" of each request, in order
     log: Vec<String>,
 }
@@ -99,6 +105,15 @@ impl Fake {
         t["date_updated"] = json!(now.to_string());
     }
 
+    /// A task moved to the other list in ClickUp itself.
+    fn move_away(&mut self, id: &str) {
+        let updated = self.tasks[id]["date_updated"].clone();
+        self.edit(id, |t| t["list"]["id"] = json!(OTHER));
+        if self.quiet_moves {
+            self.tasks.get_mut(id).unwrap()["date_updated"] = updated;
+        }
+    }
+
     fn set_fields(t: &mut Value, body: &Value) {
         for (k, v) in body.as_object().unwrap() {
             match k.as_str() {
@@ -151,10 +166,14 @@ impl Fake {
             }
             ("GET", ["space", "7", "folder"]) => (200, json!({"folders": []})),
             ("GET", ["space", "7", "list"]) => {
-                (200, json!({"lists": [{"id": LIST, "name": "Launch"}]}))
+                let mut lists = vec![json!({"id": LIST, "name": "Launch"})];
+                if self.two_lists {
+                    lists.push(json!({"id": OTHER, "name": "Later"}));
+                }
+                (200, json!({ "lists": lists }))
             }
             ("GET", ["list", LIST]) => (200, json!({"id": LIST, "statuses": statuses()})),
-            ("GET", ["list", LIST, "task"]) => {
+            ("GET", ["list", list @ (LIST | OTHER), "task"]) => {
                 if self.fault(Fault::FailListRead) {
                     return (502, json!({"err": "Bad gateway"}));
                 }
@@ -167,7 +186,7 @@ impl Fake {
                 let mut all: Vec<&Value> = self
                     .tasks
                     .values()
-                    .filter(|t| t["list"]["id"] == LIST)
+                    .filter(|t| t["list"]["id"] == *list)
                     .filter(|t| closed || t["status"]["type"] != "closed")
                     .filter(|t| subtasks || t["parent"].is_null())
                     .filter(|t| {
@@ -342,7 +361,7 @@ impl App {
             .d
             .lists
             .iter()
-            .find(|l| l.account == Some(account))
+            .find(|l| l.account == Some(account) && l.remote_id.as_deref() == Some(LIST))
             .expect("the ClickUp list was found")
             .id;
         app
@@ -768,4 +787,121 @@ fn an_account_whose_clickup_mark_was_dropped_is_clickup_again_on_load() {
     assert!(a(1).clickup && !a(1).todoist, "ClickUp again");
     assert!(a(2).todoist && !a(2).clickup, "Todoist again");
     assert!(!a(3).tasks_only(), "a CalDAV server stays one");
+}
+
+/// A task made in ClickUp, with a session yesterday and one tomorrow.
+fn scheduled(two_lists: bool, quiet_moves: bool) -> (Arc<Mutex<Fake>>, App, String) {
+    let fake = Arc::new(Mutex::new(Fake {
+        two_lists,
+        quiet_moves,
+        ..Default::default()
+    }));
+    let id = fake.lock().unwrap().add("Write report", None);
+    let mut app = App::new(&fake);
+    let task = app.named("Write report")[0].id;
+    for days in [-1, 1] {
+        let start = app.now + Duration::days(days);
+        app.run(Command::ScheduleTask { task, start });
+    }
+    app.sync();
+    (fake, app, id)
+}
+
+/// The sessions of the task: when each starts, and its task's id.
+fn sessions(app: &App) -> Vec<(NaiveDateTime, Option<u64>)> {
+    let mut all: Vec<_> = app
+        .d
+        .events
+        .iter()
+        .filter(|e| e.title == "Write report")
+        .map(|e| (e.start, e.task_id))
+        .collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn a_task_deleted_or_archived_in_clickup_leaves_only_what_was_done() {
+    for (two_lists, archived) in [(false, false), (true, false), (true, true)] {
+        let (fake, mut app, id) = scheduled(two_lists, false);
+        let done = app.now - Duration::days(1);
+        // read whole on the day tomorrow's session is still ahead
+        app.now += Duration::hours(1);
+        if archived {
+            fake.lock()
+                .unwrap()
+                .edit(&id, |t| t["archived"] = json!(true));
+        } else {
+            fake.lock().unwrap().tasks.remove(&id);
+            for l in &mut app.d.lists {
+                l.sync_state = None;
+            }
+        }
+        app.sync();
+        assert!(app.named("Write report").is_empty());
+        app.sync();
+        assert_eq!(sessions(&app), vec![(done, None)], "{two_lists} {archived}");
+        assert!(app.d.dropped.is_empty());
+    }
+}
+
+#[test]
+fn a_task_moved_to_another_clickup_list_keeps_its_sessions() {
+    for quiet_moves in [false, true] {
+        let (fake, mut app, id) = scheduled(true, quiet_moves);
+        fake.lock().unwrap().move_away(&id);
+        // only the old list is due to be read whole
+        let list = app.list;
+        for l in app.d.lists.iter_mut().filter(|l| l.id == list) {
+            l.sync_state = None;
+        }
+        app.sync();
+        assert!(app.named("Write report").is_empty(), "gone from the old");
+        app.sync();
+        let moved: Vec<&Task> = app
+            .d
+            .tasks
+            .iter()
+            .filter(|t| t.title == "Write report")
+            .collect();
+        assert_eq!(moved.len(), 1, "and in the other one");
+        let held = sessions(&app);
+        assert_eq!(held.len(), 2, "quiet moves: {quiet_moves}");
+        assert!(held.iter().all(|s| s.1 == Some(moved[0].id)));
+        assert!(app.d.dropped.is_empty());
+    }
+}
+
+#[test]
+fn sessions_wait_while_one_of_the_lists_cannot_be_read() {
+    let (fake, mut app, id) = scheduled(true, false);
+    fake.lock().unwrap().tasks.remove(&id);
+    let list = app.list;
+    let other = app
+        .d
+        .lists
+        .iter()
+        .find(|l| l.remote_id.as_deref() == Some(OTHER))
+        .unwrap()
+        .id;
+    let gone = Delta {
+        full: true,
+        ..Default::default()
+    };
+    let error = SyncError::Network("down".into());
+    let take = |app: &mut App, list: u64, res: Result<Delta, SyncError>| {
+        let report = Report::PulledTasks { list, res };
+        app.engine.take(&mut app.d, report, app.now, 0.0);
+    };
+    take(&mut app, other, Err(error.clone()));
+    take(&mut app, list, Ok(gone.clone()));
+    assert_eq!(sessions(&app).len(), 2);
+    take(&mut app, other, Ok(gone.clone()));
+    assert_eq!(
+        sessions(&app).len(),
+        2,
+        "the other list is read whole first"
+    );
+    take(&mut app, other, Ok(gone));
+    assert_eq!(sessions(&app).len(), 1, "then the one ahead goes");
 }

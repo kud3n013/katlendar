@@ -651,6 +651,15 @@ impl SyncEngine {
                         self.back_off(account, time);
                     }
                 }
+                // a task gone from one list may have moved to another, so
+                // its blocks wait until every list was read
+                let unread = data.lists.iter().any(|l| {
+                    l.account == Some(account)
+                        && (self.syncing.contains(&l.id) || l.error.is_some())
+                });
+                if !unread {
+                    data.settle_dropped(account, now);
+                }
                 Taken::Quiet
             }
             Report::Pushed { cal, results } => data.take_push_results(cal, results),

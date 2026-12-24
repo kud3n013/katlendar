@@ -66,6 +66,7 @@ impl Data {
             frames: vec![],
             accounts: vec![],
             outbox: vec![],
+            dropped: vec![],
             prefs: Prefs::default(),
             next_id: 10,
         };

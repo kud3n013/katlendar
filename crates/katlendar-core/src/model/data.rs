@@ -24,6 +24,9 @@ pub struct Data {
     /// deletions waiting to be sent to a server
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outbox: Vec<PendingDelete>,
+    /// tasks a sync dropped whose blocks wait to hear what became of them
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropped: Vec<DroppedTask>,
     /// settings live in config.json; this stays readable for old data files
     #[serde(default, skip_serializing)]
     pub prefs: Prefs,
@@ -734,11 +737,12 @@ impl Data {
     }
     /// Takes in the tasks a pull brought back for a synced list. A task
     /// already here is matched by its UID; one changed here and not yet
-    /// sent is left alone.
+    /// sent is left alone. The blocks of a task that goes stay until
+    /// `settle_dropped`.
     pub fn apply_tasks(&mut self, list: u64, d: crate::sync::Delta) {
         use std::collections::HashSet;
         let got: HashSet<&str> = d.tasks.iter().map(|t| t.uid.as_str()).collect();
-        self.tasks.retain(|t| {
+        let stays = |t: &Task| {
             if t.list != list || t.dirty {
                 return true;
             }
@@ -751,7 +755,9 @@ impl Data {
                 !(d.deletes.contains(&RemoteKey::Href(href.clone()))
                     || (d.changed.contains(href) && !named))
             }
-        });
+        };
+        let gone: Vec<Task> = self.tasks.iter().filter(|t| !stays(t)).cloned().collect();
+        self.tasks.retain(stays);
         for f in d.tasks {
             let known = |t: &Task| t.list == list && t.uid.as_deref() == Some(f.uid.as_str());
             // made there by a send whose reply never came: the task sent
@@ -803,19 +809,31 @@ impl Data {
             let id = t.id;
             self.sync_blocks(id);
         }
+        let mut account = None;
         if let Some(l) = self.lists.iter_mut().find(|l| l.id == list) {
             l.sync_state = d.state;
             l.ctag = d.ctag;
             l.error = None;
+            account = l.account;
+        }
+        if let Some(account) = account {
+            self.note_dropped(account, gone);
+            self.follow_moved(account);
         }
     }
     /// Removes a synced task list with its tasks. The server keeps them.
     pub fn remove_synced_list(&mut self, list: u64) {
         self.outbox.retain(|d| d.calendar != list);
+        // its own tasks' blocks go; another task's may be waiting to follow it
+        let gone: std::collections::HashSet<u64> = self
+            .tasks
+            .iter()
+            .filter(|t| t.list == list)
+            .map(|t| t.id)
+            .collect();
         self.tasks.retain(|t| t.list != list);
-        let sessions: std::collections::HashSet<u64> = self.tasks.iter().map(|t| t.id).collect();
         self.events
-            .retain(|e| e.task_id.is_none_or(|t| sessions.contains(&t)));
+            .retain(|e| e.task_id.is_none_or(|t| !gone.contains(&t)));
         self.lists.retain(|l| l.id != list);
     }
     /// Removes an account with its calendars.
@@ -838,6 +856,15 @@ impl Data {
         for c in cals {
             self.remove_calendar(c);
         }
+        let waiting: Vec<u64> = self
+            .dropped
+            .iter()
+            .filter(|d| d.account == id)
+            .map(|d| d.id)
+            .collect();
+        self.events
+            .retain(|e| e.task_id.is_none_or(|t| !waiting.contains(&t)));
+        self.dropped.retain(|d| d.account != id);
         self.accounts.retain(|a| a.id != id);
     }
     pub fn account(&self, id: u64) -> Option<&Account> {
