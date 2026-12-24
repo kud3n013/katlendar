@@ -199,7 +199,13 @@ With Animations off it all happens at once and nothing glows. `panel::section` d
 
 Subtasks (in the panel, the editor and the card) show a 2 px `accent` line in the gap where the
 row would land; the row held stays lit with a faint wash. `controls::Reorder` does this for a
-list of rows.
+list of rows. The line starts at the level the row would get, and dragging sideways changes that
+level.
+
+A subtask under another is a step further in, with a 1 px line down from the one it is under; the
+step gets smaller when the levels would not fit. A chevron before the box folds what is under it,
+and a `muted` count behind the words says how much of that is done. `subtasks::Rows` draws this in
+all three places. A task that is a subtask on its server is a step further in the same way.
 
 ### The task panel
 
