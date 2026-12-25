@@ -1334,18 +1334,26 @@ impl App {
         };
         // those under the one held on its server go along with it
         let nested = rows.iter().any(|r| r.1 > 0);
-        let along: Vec<u64> = match rows.iter().position(|r| Some(r.0) == mover) {
-            Some(at) => rows[at + 1..]
-                .iter()
-                .take_while(|r| r.1 > rows[at].1)
-                .map(|r| r.0)
-                .collect(),
-            None => vec![],
+        let under = |id: Option<u64>| -> Vec<u64> {
+            match rows.iter().position(|r| Some(r.0) == id) {
+                Some(at) => rows[at + 1..]
+                    .iter()
+                    .take_while(|r| r.1 > rows[at].1)
+                    .map(|r| r.0)
+                    .collect(),
+                None => vec![],
+            }
         };
+        let along = under(mover);
         let tall = |id: u64| ids::drop_gap(("tall", id));
         let tall_of = |id: u64| ctx.data(|d| d.get_temp::<f32>(tall(id))).unwrap_or(row_h);
         let space = ui.spacing().item_spacing.y;
-        let slot_h = row_h + along.iter().map(|id| space + tall_of(*id)).sum::<f32>();
+        // and unfold again under the one let go a moment ago
+        let just = ctx.data(|d| d.get_temp::<(u64, f64)>(ids::just_moved()));
+        let (back, unfolds) = match just {
+            Some((t, at)) => (under(Some(t)), motion::unfolding(time - at)),
+            None => (vec![], 0.0),
+        };
         // the rows other than those carried, where they are drawn
         let mut others: Vec<(u64, Rect)> = vec![];
         let mut drawn: Vec<Rect> = vec![];
@@ -1353,19 +1361,25 @@ impl App {
             ui.scope(|ui| {
                 ui.set_opacity(a);
                 for &(id, depth) in &rows {
-                    if let Some(r) = self.landing(ui, open(Some(id)), slot_h) {
+                    if let Some(r) = self.landing(ui, open(Some(id)), row_h) {
                         drawn.push(r);
                     }
                     let held = place == Some(id);
                     let moves = mover == Some(id) || along.contains(&id);
-                    let h = if along.contains(&id) {
-                        tall_of(id)
-                    } else {
+                    let h = if mover == Some(id) {
                         row_h
+                    } else {
+                        tall_of(id)
                     };
                     // out of the list while it is carried over it; a faint
                     // placeholder while it is carried elsewhere
-                    let lift = if moves { out } else { 0.0 };
+                    let lift = if moves {
+                        out
+                    } else if back.contains(&id) {
+                        unfolds
+                    } else {
+                        0.0
+                    };
                     let dim = motion::eased(ctx, ids::drop_gap((key, gen, "dim", id)), held);
                     // a subtask on its server is further in than its parent
                     let x = crate::subtasks::inset(depth, ui.available_width());
@@ -1401,7 +1415,7 @@ impl App {
                     });
                     ui.add_space(theme::space::TIGHT);
                 }
-                if let Some(r) = self.landing(ui, open(None), slot_h) {
+                if let Some(r) = self.landing(ui, open(None), row_h) {
                     drawn.push(r);
                 }
             });

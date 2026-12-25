@@ -58,7 +58,7 @@ pub fn eased(ctx: &egui::Context, id: egui::Id, on: bool) -> f32 {
 /// Rows making room for one that is carried over them: it folds out of the
 /// list while a gap opens where it would land, a place `K`. Aimed at another
 /// place half way, everything goes on from where it is, so the gaps together
-/// are always as tall as what has folded away and the rows after them stay.
+/// are always open as far as it is folded away, and the rows after them stay.
 #[derive(Clone, Debug)]
 pub struct Room<K> {
     since: f64,
@@ -125,6 +125,16 @@ impl<K: Copy + PartialEq> Room<K> {
     pub fn moving(&self, now: f64) -> bool {
         now - self.since < NORMAL.secs() as f64
     }
+}
+
+/// How far what is under a row is still folded away (1..0), `age` seconds
+/// after the row was let go at its new place.
+pub fn unfolding(age: f64) -> f32 {
+    let secs = NORMAL.secs();
+    if secs <= 0.0 {
+        return 0.0;
+    }
+    1.0 - egui::emath::easing::cubic_out((age as f32 / secs).clamp(0.0, 1.0))
 }
 
 /// How long a row let go at its new place glows, in seconds.

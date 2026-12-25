@@ -280,12 +280,14 @@ fn a_carried_subtask_makes_room_where_it_lands() {
     let was = ["a one", "b one", "a two", "a three"].map(|w| top(&h, w));
     let (from, to) = (
         label(&h, "a one").center(),
-        label(&h, "a two").center() + vec2(0.0, 4.0),
+        // where "a two" is once what is under "a one" folded away
+        label(&h, "b one").center() + vec2(0.0, 4.0),
     );
     carry(&mut h, from, to);
     assert!(labels(&h, "a one").is_empty() && labels(&h, "b one").is_empty());
     near(top(&h, "a two"), was[0]);
-    near(top(&h, "a three"), was[3]);
+    // the room is one row, though it has one under it
+    near(top(&h, "a three"), was[2]);
     let_go(&mut h, to);
     assert_eq!(
         h.state().data.task(id).unwrap().notes,
@@ -305,9 +307,10 @@ fn a_carried_subtask_makes_room_where_it_lands() {
 }
 
 /// Carries `held` past `next`, frame by frame at 60 a second: the rows slide
-/// aside a little at a time, `last` stays where it is, and nothing jumps at
-/// the drop. `down` is from the words of `next` to past its row's middle.
-fn slides_aside(app: App, [held, next, last]: [&str; 3], down: f32) {
+/// aside a little at a time and nothing jumps at the drop. `last` stays where
+/// it is, or with `under`, what is under `held` folds away and `last` follows
+/// that, and back. `down` is from the words of `next` to past its row's middle.
+fn slides_aside(app: App, [held, next, last]: [&str; 3], down: f32, under: bool) {
     let id = app.data.tasks[0].id;
     let mut h = Harness::builder()
         .with_size(vec2(500.0, 1800.0))
@@ -327,7 +330,7 @@ fn slides_aside(app: App, [held, next, last]: [&str; 3], down: f32) {
     let rest = tops(&h);
     let from = label(&h, held).center();
     let to = pos2(from.x, label(&h, next).center().y + down);
-    let mut seen = vec![];
+    let (mut seen, mut before) = (vec![], rest.1);
     // on past `next` before the first slot is open
     for n in 0..40 {
         let event = match n {
@@ -339,7 +342,9 @@ fn slides_aside(app: App, [held, next, last]: [&str; 3], down: f32) {
         h.input_mut().events.push(event);
         h.step();
         let (x, y) = tops(&h);
-        assert!((y - rest.1).abs() < 1.5, "{n}: {y} {rest:?}");
+        assert!(under || (y - rest.1).abs() < 1.5, "{n}: {y} {rest:?}");
+        assert!((y - before).abs() < 16.0, "{n}: {before} {y}");
+        before = y;
         seen.push(x);
     }
     assert!(seen[39] < rest.0 - 10.0, "{seen:?} {rest:?}");
@@ -353,8 +358,12 @@ fn slides_aside(app: App, [held, next, last]: [&str; 3], down: f32) {
     for _ in 0..30 {
         h.step();
         let now = tops(&h);
-        assert!((now.0 - end.0).abs() < 1.0 && (now.1 - end.1).abs() < 1.0);
+        assert!((now.0 - end.0).abs() < 1.0);
+        assert!((now.1 - before).abs() < 16.0, "{before} {now:?}");
+        before = now.1;
     }
+    assert_eq!(under, end.1 < rest.1 - 10.0, "{end:?} {rest:?}");
+    assert!((before - rest.1).abs() < 1.0, "{before} {rest:?}");
 }
 
 #[test]
@@ -368,7 +377,7 @@ fn rows_slide_aside_for_what_is_carried() {
     };
     let mut with = app();
     with.data.tasks[0].notes = "- [ ] a one\n  - [ ] b one\n- [ ] a two\n- [ ] a three".into();
-    slides_aside(with, ["a one", "a two", "a three"], 4.0);
+    slides_aside(with, ["a one", "a two", "a three"], -18.0, true);
     let mut plain = app();
     plain.data.tasks[0].notes = String::new();
     let titles = [
@@ -376,7 +385,7 @@ fn rows_slide_aside_for_what_is_carried() {
         "Write the monthly report",
         "Reply to open emails",
     ];
-    slides_aside(plain, titles, 26.0);
+    slides_aside(plain, titles, 26.0, false);
     // and with one under it on its server
     let mut nested = app();
     nested.data.tasks[0].notes = String::new();
@@ -387,7 +396,7 @@ fn rows_slide_aside_for_what_is_carried() {
         .iter_mut()
         .find(|t| t.title == "Prepare slides");
     slides.unwrap().parent_href = Some("A".into());
-    slides_aside(nested, titles, 26.0);
+    slides_aside(nested, titles, -28.0, true);
 }
 
 /// Let go under a subtask that is folded, it unfolds, so what was carried
@@ -457,11 +466,11 @@ fn a_servers_subtasks_are_under_their_parent() {
     let moved = label(&h, "Review the budget");
     let next = label(&h, "Write the monthly report");
     assert!(a.top() < b.top() && b.top() < moved.top() && moved.top() < next.top());
-    // carried itself, it takes those under it along, and all of them land
-    // in the room that was made
+    // carried itself, it takes those under it along
     let from = a.center();
-    // past the middle of the row, its chips included
-    let to = next.center() + vec2(0.0, 26.0);
+    // past the middle of the row, its chips included, once "Prepare slides"
+    // folded away
+    let to = next.center() + vec2(0.0, 26.0 - (b.top() - a.top()));
     carry(&mut h, from, to);
     let folded = [label(&h, "Send the invoice"), label(&h, "Prepare slides")];
     assert!(
@@ -469,15 +478,12 @@ fn a_servers_subtasks_are_under_their_parent() {
         "{folded:?}"
     );
     let above = label(&h, "Write the monthly report");
-    let after = labels(&h, "Reply to open emails")[0];
     let_go(&mut h, to);
     let (a, b) = (label(&h, "Send the invoice"), label(&h, "Prepare slides"));
     let now = label(&h, "Write the monthly report");
     assert!((now.top() - above.top()).abs() < 1.0);
     assert!(now.top() < a.top() && a.top() < b.top());
-    let last = labels(&h, "Reply to open emails")[0];
-    assert!((last.top() - after.top()).abs() < 1.0, "{last:?} {after:?}");
-    assert!(b.top() < last.top());
+    assert!(b.top() < label(&h, "Reply to open emails").top());
 }
 
 /// In the panel subtasks nest to any depth: the menu adds one under

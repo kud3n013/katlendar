@@ -257,8 +257,9 @@ pub struct Rows<'a> {
     asked: bool,
     /// how far what is carried is folded out of the list (0..1)
     lift: f32,
-    /// how tall that is, with the space after each row
-    block: f32,
+    /// the item let go a moment ago, and how far what is under it is still
+    /// folded away
+    unfolds: Option<(usize, f32)>,
     /// under the rows, for the glow of the one let go
     glow: egui::layers::ShapeIdx,
 }
@@ -325,6 +326,10 @@ impl<'a> Rows<'a> {
         kept.held = kept.held.filter(|i| *i < list.items.len());
         let now = ui.input(|i| i.time);
         let lift = kept.held.map_or(0.0, |_| kept.room.out(now));
+        let unfolds = kept
+            .settled
+            .filter(|s| s.0 < list.items.len())
+            .map(|(i, at)| (i, motion::unfolding(now - at)));
         Rows {
             list,
             pal,
@@ -343,7 +348,7 @@ impl<'a> Rows<'a> {
             act: None,
             asked: false,
             lift,
-            block: 0.0,
+            unfolds,
             glow: ui.painter().add(egui::Shape::Noop),
         }
     }
@@ -354,36 +359,30 @@ impl<'a> Rows<'a> {
         held.is_some_and(|h| (h..self.list.items[h].next).contains(&i))
     }
 
-    /// How tall what is carried was, with the space after each row.
-    fn block(&self, space: f32) -> f32 {
-        let mut tall = 0.0;
-        let Some(held) = self.kept.held else {
-            return tall;
-        };
-        let mut i = held;
-        while i < self.list.items[held].next {
-            tall += self.kept.tall.get(&self.keys[i]).map_or(0.0, |t| t + space);
-            // what is folded away takes no room
-            i = if self.folded(i) {
-                self.list.items[i].next
-            } else {
-                i + 1
-            };
+    /// How far item `i` is folded away: carried, or under the one let go a
+    /// moment ago, which unfolds again.
+    fn folded_away(&self, i: usize) -> f32 {
+        if self.carried(i) {
+            return self.lift;
         }
-        tall
+        match self.unfolds {
+            Some((item, out)) if (item + 1..self.list.items[item].next).contains(&i) => out,
+            _ => 0.0,
+        }
     }
 
-    /// The room made at `at` for the item carried, opening or closing.
+    /// The room made at `at` for the item carried, opening or closing: one
+    /// row, however much is under it.
     fn gap(&mut self, ui: &mut egui::Ui, at: Gap) {
         let t = self.kept.room.open(ui.input(|i| i.time), at);
         if t <= 0.0 {
             return;
         }
         let space = std::mem::take(&mut ui.spacing_mut().item_spacing.y);
-        if self.block == 0.0 {
-            self.block = self.block(space);
-        }
-        let (_, r) = ui.allocate_space(vec2(self.width, self.block * t));
+        let held = self.kept.held.map(|i| self.keys[i]);
+        let tall = held.and_then(|k| self.kept.tall.get(&k).copied());
+        let tall = tall.unwrap_or_else(|| self.line(ui)) + space;
+        let (_, r) = ui.allocate_space(vec2(self.width, tall * t));
         ui.spacing_mut().item_spacing.y = space;
         // carried to the side, it slides over to its new level
         let x = self.kept.to.map_or(0.0, |to| to.x);
@@ -535,7 +534,7 @@ impl<'a> Rows<'a> {
         let x = self.inset(depth);
         let typed = self.typing.as_ref().map(|t| t.of) == Some(Typed::Item(index));
         let key = self.keys[index];
-        let lift = if self.carried(index) { self.lift } else { 0.0 };
+        let lift = self.folded_away(index);
         let tall = self.kept.tall.get(&key).copied();
         if let Some(tall) = tall.filter(|_| self.live && !typed && lift <= 0.0) {
             // out of sight it only takes its room
@@ -581,7 +580,7 @@ impl<'a> Rows<'a> {
             });
         };
         if let Some(tall) = tall.filter(|_| lift > 0.0) {
-            // carried: it fades and folds out of the list, from the bottom
+            // it fades and folds out of the list, from the bottom, or back in
             let space = std::mem::take(&mut ui.spacing_mut().item_spacing.y);
             let room = vec2(self.width, (tall + space) * (1.0 - lift));
             let mut fold_up = |me: &mut Self, ui: &mut egui::Ui| {

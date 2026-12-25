@@ -196,13 +196,14 @@ all over `motion::NORMAL`, easing out:
   glows `accent` (16 % wash, 70 % edge) fading out over 0.7 s.
 
 With Animations off it all happens at once and nothing glows. `panel::section` does this. A task
-with subtasks of its server under it takes them along, and the slot is as tall as all of them.
+with subtasks of its server under it takes them along.
 
 A subtask carried in the panel, the editor or the card moves its list the same way: it folds out
-with all that is under it, a slot as tall opens where it would land, the card is under the pointer
+with all that is under it, a slot opens where it would land, the card is under the pointer
 (with how much under it is done), and it glows where it is let go. The slot starts at the level
 the row would get; dragging sideways slides it to another level (`motion::HOVER`).
-`subtasks::Rows` does this. The looks of slot, card and glow are `paint_slot`, `paint_card` and
+`subtasks::Rows` does this. For both, the slot is one row tall however much goes along, and what
+is under the row unfolds again once it is let go. The looks of slot, card and glow are `paint_slot`, `paint_card` and
 `settle_glow` in `controls`, for tasks and subtasks alike.
 
 A subtask under another is a step further in, with a 1 px line down from the one it is under; the
