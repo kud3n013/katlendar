@@ -270,3 +270,26 @@ fn a_frame_opened_from_the_settings_is_not_hidden_by_them() {
         assert_eq!(h.state().show_prefs, stays);
     }
 }
+
+/// A click on a small link asks for its page to be opened by the app, and
+/// not through egui, which has nothing here to open it with.
+#[test]
+fn a_page_link_is_opened_by_the_app() {
+    use egui_kittest::{kittest::Queryable, Harness};
+    let draw = |ui: &mut egui::Ui, opened: &mut usize| {
+        *opened += usize::from(page_link_clicked(ui, "The guide", "https://example.com/"));
+    };
+    let mut h = Harness::builder()
+        .with_accessibility_check(false)
+        .build_ui_state(draw, 0);
+    h.run_steps(2);
+    assert_eq!(*h.state(), 0);
+    h.get_by_label("The guide").click();
+    for _ in 0..3 {
+        h.step();
+        let commands = &h.output().platform_output.commands;
+        let left = |c: &egui::OutputCommand| matches!(c, egui::OutputCommand::OpenUrl(_));
+        assert!(!commands.iter().any(left), "left to egui: {commands:?}");
+    }
+    assert_eq!(*h.state(), 1);
+}
