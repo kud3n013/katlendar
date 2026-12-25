@@ -366,7 +366,7 @@ fn whole_day_events_come_at_the_set_time() {
     d.events.push(whole(11, "Trip", 19));
     d.events.push(whole(12, "Fair", 19));
     let v = r.check(&d, &at(t(18, 20, 0)));
-    assert_eq!(titles(&v), ["2 whole-day events"]);
+    assert_eq!(titles(&v), ["2 all-day events"]);
     // with a reminder of its own: nine in the morning, from midnight on
     d.events.push(Event {
         alarms: vec![-9 * 60],

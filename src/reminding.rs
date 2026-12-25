@@ -1,0 +1,289 @@
+//! Reminders as system notifications: the core says what is due
+//! ([`Reminders`]), `crate::notify` shows it, and what the person presses
+//! comes back here. Runs with a window and, on Linux, without one while
+//! Katlendar is closed to the tray.
+
+use crate::api::Command;
+use crate::model::*;
+use crate::notify::{Button, Clock, Note, Notifier, Pressed, Waker, OPEN};
+use crate::*;
+use chrono::{DateTime, Local, TimeZone, Utc};
+use eframe::egui;
+use katlendar_core::reminders::{About, Item, Reminder, Reminders};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+const SNOOZE: &str = "snooze";
+const DONE: &str = "done";
+/// The key of the notification sent from the settings to try them.
+const TRIAL: &str = "trial";
+/// With nothing known to have changed, the data is looked through this
+/// often at most.
+const LOOK_EVERY: Duration = Duration::from_secs(10);
+/// That Katlendar was awake is written down this often, so a crash does
+/// not bring up reminders from long before it.
+const SAVE_EVERY: Duration = Duration::from_secs(300);
+
+/// What a click on a notification asked to see.
+pub struct Opened {
+    /// nothing in particular when empty
+    pub items: Vec<Item>,
+    /// Wayland's leave to bring a window to the front
+    pub token: Option<String>,
+    /// the window was brought up for it
+    raised: bool,
+}
+
+pub struct Reminding {
+    state: Reminders,
+    pub notifier: Notifier,
+    clock: Clock,
+    /// what shows, by key
+    live: HashMap<String, Reminder>,
+    next: Option<DateTime<Utc>>,
+    looked: Option<Instant>,
+    saved: Instant,
+    pub opened: Option<Opened>,
+}
+
+impl Reminding {
+    pub fn start(waker: Waker) -> Reminding {
+        Reminding {
+            state: Reminders::load(&Reminders::path()),
+            notifier: Notifier::start(waker.clone()),
+            clock: Clock::start(waker),
+            live: HashMap::new(),
+            next: None,
+            looked: None,
+            saved: Instant::now(),
+            opened: None,
+        }
+    }
+
+    /// The data or the settings changed: look again soon.
+    pub fn changed(&mut self) {
+        self.looked = None;
+    }
+}
+
+impl Drop for Reminding {
+    fn drop(&mut self) {
+        self.state.save();
+    }
+}
+
+/// Now, with the time zone; KATLENDAR_NOW overrides it as in `App::now`.
+fn now() -> DateTime<Local> {
+    testaid::get()
+        .now
+        .and_then(|t| Local.from_local_datetime(&t).earliest())
+        .unwrap_or_else(Local::now)
+}
+
+/// A reminder with its buttons.
+fn note(r: &Reminder, snooze_min: i64) -> Note {
+    let mut buttons = vec![
+        Button {
+            id: OPEN,
+            label: tr("Open").into(),
+        },
+        Button {
+            id: SNOOZE,
+            label: trf("Snooze {}", &[&fmt_duration(snooze_min)]),
+        },
+    ];
+    if r.task.is_some() {
+        buttons.push(Button {
+            id: DONE,
+            label: tr("Complete").into(),
+        });
+    }
+    Note {
+        key: r.key.clone(),
+        title: r.title.clone(),
+        body: r.body.clone(),
+        buttons,
+    }
+}
+
+impl App {
+    /// Shows what is due, takes back what no longer holds, does what was
+    /// pressed, and sets the clock for the next time. Called whenever the
+    /// app is awake, with a window or without.
+    pub fn poll_reminders(&mut self, ctx: &egui::Context) {
+        while let Some(a) = self.remind.as_ref().and_then(|r| r.notifier.answer()) {
+            self.take_answer(ctx, a);
+        }
+        let wake_for_sync = self.next_sync();
+        let Some(r) = &mut self.remind else { return };
+        let now = now();
+        let due = r.next.is_some_and(|t| t <= now);
+        if due || r.looked.is_none_or(|t| t.elapsed() > LOOK_EVERY) {
+            r.looked = Some(Instant::now());
+            let data = &self.data;
+            let stale: Vec<String> = r
+                .live
+                .iter()
+                .filter(|(_, l)| !Reminders::holds(data, &now, &l.items))
+                .map(|(k, _)| k.clone())
+                .collect();
+            for key in stale {
+                r.live.remove(&key);
+                r.notifier.withdraw(&key);
+            }
+            let show = r.state.check(data, &now);
+            // written down first: were it shown and then forgotten, it
+            // would come again
+            if !show.is_empty() || r.saved.elapsed() > SAVE_EVERY {
+                r.state.save();
+                r.saved = Instant::now();
+            }
+            for s in show {
+                r.notifier.show(note(&s, data.prefs.notify.snooze_min));
+                r.live.insert(s.key.clone(), s);
+            }
+            r.next = r.state.next(data, &now);
+        }
+        // whole seconds, so that it is not set anew in every frame
+        let sync =
+            wake_for_sync.and_then(|s| DateTime::from_timestamp(Utc::now().timestamp() + s, 0));
+        // a made-up time never passes, so it is nothing to wait for
+        let next = r.next.filter(|_| testaid::get().now.is_none());
+        r.clock.set(next.into_iter().chain(sync).min());
+    }
+
+    /// Does what was pressed on a notification.
+    fn take_answer(&mut self, ctx: &egui::Context, a: crate::notify::Answer) {
+        let snooze_min = self.data.prefs.notify.snooze_min;
+        let Some(r) = &mut self.remind else { return };
+        let of = r.live.remove(&a.key);
+        if a.pressed != Pressed::Closed {
+            // not every desktop closes one that was answered
+            r.notifier.withdraw(&a.key);
+        }
+        let button = match &a.pressed {
+            Pressed::Closed => return,
+            Pressed::Note => OPEN,
+            Pressed::Button(b) => b.as_str(),
+        };
+        match (button, of) {
+            (OPEN, of) => {
+                r.opened = Some(Opened {
+                    items: of.map(|of| of.items).unwrap_or_default(),
+                    token: a.token,
+                    raised: false,
+                });
+            }
+            (SNOOZE, Some(of)) => {
+                r.state.snooze(&of.items, snooze_min, &now());
+                r.state.save();
+                r.changed();
+            }
+            (DONE, Some(of)) => {
+                // ticked off already meanwhile: it must not be opened again
+                let open = |t: &u64| self.data.task(*t).is_some_and(|t| !t.done);
+                if let Some(id) = of.task.filter(open) {
+                    let res = self.act(Command::ToggleTask { id });
+                    self.tell(ctx, &res);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Seconds until a sync is due that nothing but the clock would
+    /// wake a hidden window for. Reminders need the events as they are now.
+    fn next_sync(&self) -> Option<i64> {
+        let synced =
+            !self.data.accounts.is_empty() || self.data.calendars.iter().any(|c| c.url.is_some());
+        if !self.data.prefs.notify.on || !synced {
+            return None;
+        }
+        let edits = self.outbox_changed.filter(|t| !t.is_nan());
+        let at = edits
+            .unwrap_or(f64::MAX)
+            .min(self.last_auto_sync + SYNC_EVERY_S);
+        Some((at - self.sync_time()).max(0.0) as i64 + 1)
+    }
+
+    /// The leave to come forward for a click on a notification, when one
+    /// waits for a window to be opened.
+    pub fn wants_window(&mut self) -> Option<Option<String>> {
+        let o = self.remind.as_mut()?.opened.as_mut()?;
+        Some(o.token.take())
+    }
+
+    /// Brings the window up for a click on a notification.
+    pub fn raise_for_reminder(&mut self, ctx: &egui::Context) {
+        let Some(o) = self.remind.as_mut().and_then(|r| r.opened.as_mut()) else {
+            return;
+        };
+        if std::mem::replace(&mut o.raised, true) {
+            return;
+        }
+        self.show_window(ctx);
+        // where a window can't take the front by itself, it is marked
+        ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+            egui::UserAttentionType::Informational,
+        ));
+        ctx.request_repaint();
+    }
+
+    /// Shows what a clicked notification was about: its day, and its card
+    /// when it is one thing. Called where the window is drawn.
+    pub fn show_reminded(&mut self, ctx: &egui::Context) {
+        // the first passes of a window don't know its size yet
+        if ctx.cumulative_pass_nr() < 3 {
+            if self.remind.as_ref().is_some_and(|r| r.opened.is_some()) {
+                ctx.request_repaint();
+            }
+            return;
+        }
+        let Some(o) = self.remind.as_mut().and_then(|r| r.opened.take()) else {
+            return;
+        };
+        self.show_items(ctx, &o.items);
+    }
+
+    fn show_items(&mut self, ctx: &egui::Context, items: &[Item]) {
+        let middle = egui::Rect::from_center_size(ctx.content_rect().center(), egui::Vec2::ZERO);
+        let day = match items {
+            [Item {
+                about: About::Event(id),
+                ..
+            }] => self.data.event(*id).map(|e| e.start.date()),
+            _ => None,
+        };
+        self.anchor_to(day.unwrap_or_else(|| Self::now().date()));
+        match items {
+            [one] => match one.about {
+                About::Event(id) if self.data.event(id).is_some() => self.peek_event(id, middle),
+                About::Task(id) if self.data.task(id).is_some() => self.peek_task(id, middle),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    /// Shows a made-up reminder, to see how they look.
+    pub fn try_notification(&self) {
+        let Some(r) = &self.remind else { return };
+        let min = self.data.prefs.notify.snooze_min;
+        r.notifier.show(Note {
+            key: TRIAL.into(),
+            title: tr("A reminder from Katlendar").into(),
+            body: tr("This is how reminders look.").into(),
+            buttons: note(
+                &Reminder {
+                    key: String::new(),
+                    title: String::new(),
+                    body: String::new(),
+                    items: vec![],
+                    task: None,
+                },
+                min,
+            )
+            .buttons,
+        });
+    }
+}

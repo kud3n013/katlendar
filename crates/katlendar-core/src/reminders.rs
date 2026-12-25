@@ -502,7 +502,7 @@ fn one<Tz: TimeZone>(data: &Data, now: &DateTime<Tz>, (c, item): &(&Candidate, I
         Kind::AllDay => {
             let day = fmt_date(c.start.date(), local.date());
             (
-                trf("A whole-day event on {}", &[&day]),
+                trf("An all-day event on {}", &[&day]),
                 trf("All day, {}", &[&day]),
             )
         }
@@ -545,7 +545,7 @@ fn several<Tz: TimeZone>(
     let title = match kind {
         Some(Kind::Due) => trn(n, "1 task is due today", "{} tasks are due today", &[&n]),
         Some(Kind::Overdue) => trn(n, "1 task is overdue", "{} tasks are overdue", &[&n]),
-        Some(_) => trn(n, "1 whole-day event", "{} whole-day events", &[&n]),
+        Some(_) => trn(n, "1 all-day event", "{} all-day events", &[&n]),
         None => trn(n, "1 reminder", "{} reminders", &[&n]),
     };
     let today = now.naive_local().date();

@@ -34,10 +34,23 @@ fontique = "0.11"
 # the tray icon: a StatusNotifierItem over D-Bus (KDE, and GNOME with the
 # AppIndicator extension), with no GTK to install
 ksni = { version = "0.3.8", default-features = false, features = ["async-io", "blocking"] }
+# notifications: the desktop's own service over D-Bus; ksni brings zbus already
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 
 # the tray icon on Windows and macOS
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 tray-icon = { version = "0.27.0", default-features = false }
+
+# toast notifications
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_System_Registry"] }
+
+# the notification centre
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSBundle", "NSError", "NSSet", "NSString"] }
+objc2-user-notifications = "0.3"
 
 # headless egui for the layout tests: no GPU, it reads where widgets landed
 [dev-dependencies]
