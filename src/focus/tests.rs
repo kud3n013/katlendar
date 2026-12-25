@@ -56,15 +56,11 @@ fn a_block_that_is_on_starts_its_timer_and_a_later_one_wakes_the_window() {
 
     // one in the future starts nothing yet, but asks to be woken for it
     let mut app = app_with_block(-10, 60);
-    let ctx = ctx();
-    let (tx, rx) = std::sync::mpsc::channel();
-    ctx.set_request_repaint_callback(move |i| {
-        let _ = tx.send(i.delay);
-    });
-    app.focus_tick(&ctx);
+    app.focus_tick(&ctx());
     assert_eq!(app.focus_now().state, Phase::Off);
-    let wake = rx.try_iter().min().expect("it asks to be woken");
-    assert!(wake > Duration::from_secs(500) && wake <= Duration::from_secs(601));
+    let now = chrono::Utc::now();
+    let wake = app.data.focus_next(now).expect("the clock is set for it") - now;
+    assert!((500..=601).contains(&wake.num_seconds()), "{wake}");
 }
 
 #[test]
@@ -194,11 +190,13 @@ fn only_what_just_happened_is_news() {
     let mut app = app_with_block(0, 120);
     let began = instant(App::now());
     let changes = app.data.focus_settle(began, true);
-    let (title, _) = App::focus_news(&changes).expect("work began");
+    let (title, _) = App::focus_news(&changes, true).expect("work began");
     assert!(title.contains("Write report"));
+    let (title, body) = App::focus_news(&changes, false).unwrap();
+    assert!(!format!("{title}{body}").contains("Write report"));
     let mut old = changes.clone();
     old[0].at -= chrono::Duration::minutes(10);
-    assert_eq!(App::focus_news(&old), None, "the computer was asleep");
+    assert_eq!(App::focus_news(&old, true), None, "the computer was asleep");
 }
 
 #[test]

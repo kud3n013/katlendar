@@ -193,6 +193,8 @@ pub struct Prefs {
     pub focus_timer: bool,
     /// it starts by itself when the block begins; else only by hand
     pub focus_auto: bool,
+    /// notifications when work and breaks begin and the time is over
+    pub focus_notify: bool,
     /// minutes of work and of break, in turns
     pub focus_work_min: i64,
     pub focus_break_min: i64,
@@ -274,6 +276,7 @@ impl Default for Prefs {
             local_api_port: crate::http::DEFAULT_PORT,
             focus_timer: true,
             focus_auto: true,
+            focus_notify: true,
             focus_work_min: 25,
             focus_break_min: 5,
             unknown: Default::default(),

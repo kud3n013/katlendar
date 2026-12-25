@@ -133,11 +133,24 @@ pub enum End {
 }
 
 impl Change {
-    /// The notification for it: a title and a line under it. None for what
-    /// the person did themself, or needs no word.
-    pub fn notice(&self) -> Option<(String, String)> {
-        let title = self.title.clone();
+    /// The notification for it: a title and a line under it, which is empty
+    /// where only the task's name would stand and `names` leaves names out.
+    /// None for what the person did themself, or needs no word.
+    pub fn notice(&self, names: bool) -> Option<(String, String)> {
+        let title = if names {
+            self.title.clone()
+        } else {
+            String::new()
+        };
         Some(match self.what {
+            What::Work { round: 1, minutes } if !names => (
+                tr("Time for a planned task").into(),
+                trf("Work for {}", &[&fmt_duration(minutes)]),
+            ),
+            What::Work { minutes, .. } if !names => (
+                tr("Break is over").into(),
+                trf("Work for {}", &[&fmt_duration(minutes)]),
+            ),
             What::Work { round: 1, minutes } => (
                 trf("Time for “{}”", &[&title]),
                 trf("Work for {}", &[&fmt_duration(minutes)]),

@@ -134,6 +134,14 @@ impl App {
                 switch(ui, &mut n.overdue, accent);
             },
         );
+        row(
+            ui,
+            tr("Focus timer notifications"),
+            tr("When work and breaks begin, and when the time planned for a task is over."),
+            |ui| {
+                switch(ui, &mut self.data.prefs.focus_notify, accent);
+            },
+        );
 
         let calendars: Vec<(u64, String)> = self
             .data

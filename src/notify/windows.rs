@@ -222,6 +222,11 @@ fn show(
 }
 
 fn xml_of(note: &Note) -> String {
+    let audio = if note.quiet {
+        "<audio silent=\"true\"/>"
+    } else {
+        ""
+    };
     let buttons: String = note
         .buttons
         .iter()
@@ -234,7 +239,7 @@ fn xml_of(note: &Note) -> String {
         })
         .collect();
     format!(
-        "<toast launch=\"{NOTE}\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual><actions>{buttons}</actions></toast>",
+        "<toast launch=\"{NOTE}\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual><actions>{buttons}</actions>{audio}</toast>",
         escape(&note.title),
         escape(&note.body)
     )

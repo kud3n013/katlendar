@@ -151,7 +151,7 @@ fn a_pause_over_the_end_of_the_block_ends_with_it() {
         paused: true,
     };
     assert_eq!((seen[0].at, seen[0].what), (at(11, 0), What::Ended(end)));
-    assert_eq!(seen[0].notice(), None, "it is not in the way");
+    assert_eq!(seen[0].notice(true), None, "it is not in the way");
     assert_eq!(d.focus_worked_s(1, at(12, 0)), 20 * 60);
 }
 
@@ -172,7 +172,7 @@ fn a_block_shorter_than_a_round_is_all_work() {
     let mut d = data(&[(1, (10, 0), (10, 15))]);
     let seen = d.focus_settle_in(at(10, 0), Z, true);
     assert_eq!(seen[0].what, work(1, 15));
-    assert_eq!(seen[0].notice().unwrap().1, "Work for 15m");
+    assert_eq!(seen[0].notice(true).unwrap().1, "Work for 15m");
     let s = see(&d, at(10, 5));
     assert_eq!((s.left_s, s.length_s), (10 * 60, 15 * 60));
     assert_eq!(tick(&mut d, at(10, 15)), [over(101)]);

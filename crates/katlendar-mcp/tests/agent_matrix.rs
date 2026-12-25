@@ -95,8 +95,8 @@ fn an_id_that_matches_nothing_is_refused_over_mcp() {
     ask(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}"#.into());
     // one call after the other: each waits for its answer
-    let mut reply_to = |tool: &str, arguments: serde_json::Value| -> serde_json::Value {
-        ask(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+    let mut call = |tool: &str, arguments: serde_json::Value| -> serde_json::Value {
+        let reply = ask(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
             "params": {"name": tool, "arguments": arguments}})
         .to_string());
         let text = reply["result"]["content"][0]["text"].as_str();
@@ -165,8 +165,8 @@ fn the_focus_timer_is_read_and_controlled_over_mcp() {
     ask(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}"#.into());
     // one call after the other: each waits for its answer
-    let mut call = |tool: &str, arguments: serde_json::Value| -> serde_json::Value {
-        let reply = ask(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+    let mut reply_to = |tool: &str, arguments: serde_json::Value| -> serde_json::Value {
+        ask(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
             "params": {"name": tool, "arguments": arguments}})
         .to_string())
     };

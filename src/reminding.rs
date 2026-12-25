@@ -103,6 +103,7 @@ fn note(r: &Reminder, snooze_min: i64) -> Note {
         title: r.title.clone(),
         body: r.body.clone(),
         buttons,
+        quiet: false,
     }
 }
 
@@ -149,7 +150,12 @@ impl App {
             wake_for_sync.and_then(|s| DateTime::from_timestamp(Utc::now().timestamp() + s, 0));
         // a made-up time never passes, so it is nothing to wait for
         let next = r.next.filter(|_| testaid::get().now.is_none());
-        r.clock.set(next.into_iter().chain(sync).min());
+        // the focus timer goes on without a window too
+        let focus = self
+            .data
+            .focus_next(Utc::now())
+            .filter(|_| testaid::get().now.is_none());
+        r.clock.set(next.into_iter().chain(sync).chain(focus).min());
     }
 
     /// Does what was pressed on a notification.
@@ -187,6 +193,7 @@ impl App {
                     self.tell(ctx, &res);
                 }
             }
+            (button, None) if a.key == crate::focus::KEY => self.focus_pressed(ctx, button),
             _ => {}
         }
     }
@@ -284,6 +291,7 @@ impl App {
                 min,
             )
             .buttons,
+            quiet: false,
         });
     }
 }

@@ -5,6 +5,7 @@
 use crate::api::Command;
 use crate::controls::{self, Btn};
 use crate::model::*;
+use crate::notify::{Button, Note};
 use crate::panel::icon_btn;
 use crate::strings::{tr, trf};
 use crate::views::Menu;
@@ -23,6 +24,15 @@ const NAME_W: f32 = 200.0;
 /// is no news any more.
 const NEWS_S: i64 = 90;
 
+/// The key of the timer's notification: there is one, which the next takes
+/// the place of.
+pub const KEY: &str = "focus";
+// its buttons
+const STOP: &str = "stop";
+const SKIP: &str = "skip";
+const DONE: &str = "done";
+const MORE: &str = "more";
+
 /// What the window keeps of the timer beside the data.
 #[derive(Default)]
 pub struct Shown {
@@ -30,6 +40,10 @@ pub struct Shown {
     over: Option<Over>,
     /// the header has no room for the bar, so it is under it
     below: bool,
+    /// the timer's count of changes, as last seen
+    rev: u64,
+    /// what the notification that shows is about
+    noted: Option<Over>,
 }
 
 /// Planned time that is over: its task, and the block that ended.
@@ -65,6 +79,11 @@ impl App {
             self.save();
             ctx.request_repaint();
         }
+        // what a notification says holds only while the timer does that
+        if self.data.focus.rev != self.focus.rev {
+            self.focus.rev = self.data.focus.rev;
+            self.focus_withdraw();
+        }
         for c in &changes {
             if let What::Ended(End::Over { block, .. }) = c.what {
                 self.focus.over = Some(Over {
@@ -81,19 +100,95 @@ impl App {
             self.focus.over = None;
         }
         self.focus_tray();
-        if let Some(next) = self.data.focus_next(now) {
-            ctx.request_repaint_after((next - now).to_std().unwrap_or_default());
+        self.focus_notify(&changes);
+    }
+
+    /// Takes the timer's notification back.
+    fn focus_withdraw(&mut self) {
+        if let Some(r) = self.remind.as_ref().filter(|_| self.focus.noted.is_some()) {
+            r.notifier.withdraw(KEY);
+        }
+        self.focus.noted = None;
+    }
+
+    /// Shows a notification for what the timer just did.
+    fn focus_notify(&mut self, changes: &[Change]) {
+        let p = &self.data.prefs;
+        if !p.notify.on || !p.focus_notify {
+            return;
+        }
+        let Some((title, body)) = Self::focus_news(changes, p.notify.titles) else {
+            return;
+        };
+        let Some(c) = changes.last() else { return };
+        let block = match c.what {
+            What::Ended(End::Over { block, .. }) => block,
+            _ => self.data.focus.run.as_ref().and_then(|r| r.block),
+        };
+        self.focus.noted = Some(Over {
+            task: c.task,
+            block,
+        });
+        let button = |id, label: &str| Button {
+            id,
+            label: label.into(),
+        };
+        let buttons = match c.what {
+            What::Work { .. } => vec![
+                button(STOP, tr("Stop the timer")),
+                button(DONE, tr("Complete")),
+            ],
+            What::Break { .. } => vec![
+                button(SKIP, tr("Skip the break")),
+                button(STOP, tr("Stop the timer")),
+            ],
+            What::Ended(_) => vec![
+                button(DONE, tr("Complete")),
+                button(MORE, tr("Book more time")),
+            ],
+        };
+        if let Some(r) = &self.remind {
+            r.notifier.show(Note {
+                key: KEY.into(),
+                title,
+                body,
+                buttons,
+                quiet: true,
+            });
+        }
+    }
+
+    /// Does what was pressed on the timer's notification.
+    pub fn focus_pressed(&mut self, ctx: &egui::Context, button: &str) {
+        let Some(of) = self.focus.noted.take() else {
+            return;
+        };
+        match button {
+            STOP => self.focus_do(ctx, FocusAction::Stop),
+            SKIP => self.focus_do(ctx, FocusAction::SkipBreak),
+            // ticked off already meanwhile: it must not be opened again
+            DONE if self.data.task(of.task).is_some_and(|t| !t.done) => {
+                self.toggle_task(of.task);
+                self.focus_tick(ctx);
+            }
+            MORE => {
+                self.focus.over = None;
+                if let Some(block) = of.block.filter(|b| self.data.event(*b).is_some()) {
+                    self.follow_up(ctx, block);
+                }
+            }
+            _ => {}
         }
     }
 
     /// The one change worth a notification out of those that came at once:
     /// the last, if it just happened.
-    pub fn focus_news(changes: &[Change]) -> Option<(String, String)> {
+    pub fn focus_news(changes: &[Change], names: bool) -> Option<(String, String)> {
         let now = instant(Self::now());
         changes
             .last()
             .filter(|c| (now - c.at).num_seconds() < NEWS_S)
-            .and_then(Change::notice)
+            .and_then(|c| c.notice(names))
     }
 
     /// Keeps the tray's menu and tooltip in step with the timer.

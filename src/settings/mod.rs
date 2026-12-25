@@ -57,7 +57,7 @@ const ROW_H: f32 = 36.0;
 const ROW2_H: f32 = 56.0;
 
 /// The order pages are listed in search results.
-const SEARCH_ORDER: [(Page, &str); 15] = [
+const SEARCH_ORDER: [(Page, &str); 16] = [
     (Page::General, later("General")),
     (Page::Appearance, later("Appearance")),
     (Page::ActiveCalendars, later("Active calendars")),

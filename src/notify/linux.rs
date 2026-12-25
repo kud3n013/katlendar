@@ -221,6 +221,7 @@ fn show(bus: &Connection, shown: &Mutex<Shown>, note: &Note) -> zbus::Result<()>
         ("desktop-entry", Value::from(crate::APP_ID)),
         // normal: Do not disturb holds it back
         ("urgency", Value::U8(1)),
+        ("suppress-sound", Value::Bool(note.quiet)),
     ]);
     // held until the number is noted, so an answer finds it
     let mut s = shown.lock().unwrap_or_else(|e| e.into_inner());
