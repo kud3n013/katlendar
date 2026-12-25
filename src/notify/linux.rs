@@ -290,3 +290,51 @@ fn escape(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn signal(
+        member: &str,
+        body: impl serde::Serialize + zbus::zvariant::DynamicType,
+    ) -> zbus::Message {
+        zbus::Message::signal(PATH, NAME, member)
+            .unwrap()
+            .build(&body)
+            .unwrap()
+    }
+
+    #[test]
+    fn answers_are_told_apart_and_carry_their_token() {
+        let shown = Mutex::new(Shown {
+            now: HashMap::from([("a".into(), 7)]),
+            keys: vec![(5, "a".into()), (7, "a".into())],
+            tokens: HashMap::new(),
+        });
+        // another program's
+        assert!(heard(&signal("ActionInvoked", (99u32, "default")), &shown).is_none());
+        assert!(heard(&signal("ActivationToken", (7u32, "tok")), &shown).is_none());
+        let a = heard(&signal("ActionInvoked", (7u32, "snooze")), &shown).unwrap();
+        assert_eq!(a.key, "a");
+        assert_eq!(a.pressed, Pressed::Button("snooze".into()));
+        assert_eq!(a.token.as_deref(), Some("tok"));
+        // the one it took the place of closing says nothing
+        assert!(heard(&signal("NotificationClosed", (5u32, 3u32)), &shown).is_none());
+        let a = heard(&signal("NotificationClosed", (7u32, 2u32)), &shown).unwrap();
+        assert_eq!(a.pressed, Pressed::Closed);
+        assert!(heard(&signal("NotificationClosed", (7u32, 2u32)), &shown).is_none());
+        // a list of old ones can still be clicked in
+        let a = heard(&signal("ActionInvoked", (7u32, "default")), &shown).unwrap();
+        assert_eq!(a.pressed, Pressed::Note);
+    }
+
+    #[test]
+    fn text_and_paths_are_written_out() {
+        assert_eq!(escape("a <b> & c"), "a &lt;b&gt; &amp; c");
+        assert_eq!(
+            file_uri(std::path::Path::new("/a b/ü.png")),
+            "file:///a%20b/%C3%BC.png"
+        );
+    }
+}

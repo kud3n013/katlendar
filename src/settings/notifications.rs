@@ -67,12 +67,13 @@ impl App {
                 combo(ui, "nz", &mut n.snooze_min, &opts);
             },
         );
-        let mut send = false;
+        let (mut send, mut drawn) = (false, false);
         row(
             ui,
             tr("Test notification"),
             tr("Shows a made-up reminder, to see how they look on this system."),
             |ui| {
+                drawn = true;
                 send = ui
                     .add(controls::button(ui, Btn::Secondary, tr("Send")))
                     .clicked();
@@ -82,7 +83,7 @@ impl App {
             self.try_notification();
         }
         let trouble = self.remind.as_ref().and_then(|r| r.notifier.trouble());
-        if let Some(why) = trouble.filter(|_| !finding(ui)) {
+        if let Some(why) = trouble.filter(|_| drawn) {
             let line = trf("The last notification could not be shown: {}", &[&why]);
             let line = RichText::new(line)
                 .size(theme::size::LABEL)

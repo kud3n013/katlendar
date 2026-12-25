@@ -48,8 +48,12 @@ pub struct Reminding {
 
 impl Reminding {
     pub fn start(waker: Waker) -> Reminding {
+        Reminding::with(Reminders::load(&Reminders::path()), waker)
+    }
+
+    fn with(state: Reminders, waker: Waker) -> Reminding {
         Reminding {
-            state: Reminders::load(&Reminders::path()),
+            state,
             notifier: Notifier::start(waker.clone()),
             clock: Clock::start(waker),
             live: HashMap::new(),
@@ -254,21 +258,27 @@ impl App {
 
     fn show_items(&mut self, ctx: &egui::Context, items: &[Item]) {
         let middle = egui::Rect::from_center_size(ctx.content_rect().center(), egui::Vec2::ZERO);
-        let day = match items {
+        let start = match items {
             [Item {
                 about: About::Event(id),
                 ..
-            }] => self.data.event(*id).map(|e| e.start.date()),
+            }] => self.data.event(*id).map(|e| match e.all_day {
+                true => e.start.date().and_time(Self::now().time()),
+                false => e.start,
+            }),
             _ => None,
         };
-        self.anchor_to(day.unwrap_or_else(|| Self::now().date()));
-        match items {
-            [one] => match one.about {
+        let at = start.unwrap_or_else(Self::now);
+        self.anchor_to(at.date());
+        let p = &self.data.prefs;
+        let min = opening_scroll_min(at) - p.grid_start_h * 60;
+        self.scroll_to = Some((min as f32 / 60.0 * p.hour_height()).max(0.0));
+        if let [one] = items {
+            match one.about {
                 About::Event(id) if self.data.event(id).is_some() => self.peek_event(id, middle),
                 About::Task(id) if self.data.task(id).is_some() => self.peek_task(id, middle),
                 _ => {}
-            },
-            _ => {}
+            }
         }
     }
 
@@ -293,5 +303,99 @@ impl App {
             .buttons,
             quiet: false,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::notify::Answer;
+    use katlendar_core::reminders::Kind;
+
+    /// The sample with a reminder of a planned task showing, nothing of it
+    /// kept and nothing sent to the desktop.
+    fn showing() -> (App, egui::Context, u64, u64) {
+        let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
+        let (event, task) = app
+            .data
+            .events
+            .iter()
+            .filter_map(|e| Some((e.id, e.task_id?)))
+            .find(|(_, t)| app.data.task(*t).is_some_and(|t| !t.done))
+            .unwrap();
+        let mut r = Reminding::with(Reminders::default(), app.waker.clone());
+        r.live.insert(
+            "k".into(),
+            Reminder {
+                key: "k".into(),
+                title: "t".into(),
+                body: String::new(),
+                items: vec![Item {
+                    about: About::Event(event),
+                    kind: Kind::Planned,
+                    moment: app.data.event(event).unwrap().start,
+                }],
+                task: Some(task),
+            },
+        );
+        app.remind = Some(r);
+        (app, egui::Context::default(), event, task)
+    }
+
+    fn answer(pressed: Pressed) -> Answer {
+        Answer {
+            key: "k".into(),
+            pressed,
+            token: Some("token".into()),
+        }
+    }
+
+    #[test]
+    fn a_task_is_ticked_off_once_and_can_be_undone() {
+        let (mut app, ctx, _, task) = showing();
+        app.take_answer(&ctx, answer(Pressed::Button(DONE.into())));
+        assert!(app.data.task(task).unwrap().done);
+        // a second press finds nothing to do, rather than opening it again
+        app.take_answer(&ctx, answer(Pressed::Button(DONE.into())));
+        assert!(app.data.task(task).unwrap().done);
+        app.do_undo(&ctx);
+        assert!(!app.data.task(task).unwrap().done);
+    }
+
+    #[test]
+    fn one_done_meanwhile_stays_done() {
+        let (mut app, ctx, _, task) = showing();
+        let _ = app.act(Command::ToggleTask { id: task });
+        app.take_answer(&ctx, answer(Pressed::Button(DONE.into())));
+        assert!(app.data.task(task).unwrap().done);
+    }
+
+    #[test]
+    fn a_click_opens_what_it_was_about_and_closing_opens_nothing() {
+        let (mut app, ctx, event, _) = showing();
+        app.take_answer(&ctx, answer(Pressed::Closed));
+        assert!(app.wants_window().is_none());
+
+        let (mut app2, _, _, _) = showing();
+        app2.take_answer(&ctx, answer(Pressed::Note));
+        assert_eq!(app2.wants_window(), Some(Some("token".into())));
+        let items = &app2.remind.as_ref().unwrap().opened.as_ref().unwrap().items;
+        assert_eq!(items[0].about, About::Event(event));
+        // one from an earlier run still brings the window up
+        app.take_answer(&ctx, answer(Pressed::Note));
+        assert!(app.wants_window().is_some());
+    }
+
+    #[test]
+    fn only_a_single_task_can_be_ticked_off() {
+        let (app, ..) = showing();
+        let mut r = app.remind.as_ref().unwrap().live["k"].clone();
+        let ids = |r: &Reminder| {
+            let n = note(r, 10);
+            n.buttons.iter().map(|b| b.id).collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&r), [OPEN, SNOOZE, DONE]);
+        r.task = None;
+        assert_eq!(ids(&r), [OPEN, SNOOZE]);
     }
 }

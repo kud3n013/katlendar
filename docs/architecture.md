@@ -62,6 +62,10 @@ src/                    the egui app: window state and drawing
                         of their own, and collections.rs holds Active
                         calendars beside Task lists
   maps/                 map pictures, the map, place search and the picker
+  notify/               shows a system notification and hears what was
+                        pressed, a file for each system; knows nothing of
+                        events
+  reminding.rs          the reminders that are due, as notifications
 crates/
   katlendar-core/
     src/
@@ -76,6 +80,7 @@ crates/
       focus.rs          the focus timer: its rules, from saved moments
       reminders.rs      which reminder is due when
       edits.rs          what changed since the last sync (the shadow)
+      reminders.rs      which events and tasks to remind of, and when
       sync/             one Provider per service
         engine.rs       SyncEngine: what is due, backoff, taking in reports
       ics.rs, tz.rs     iCalendar, time zones
@@ -167,6 +172,11 @@ its back would lose.
 - **Saves replace a file whole.** They write a temporary file and rename it
   over the old one, so a reader sees the old file or the new one, never
   half.
+
+While the window is closed to the tray, Windows and macOS keep it hidden
+and still run `App::logic`. On Linux there is no window at all: `main`
+waits on the tray's channel, and a request, the clock for the next reminder
+or a pressed notification wakes that wait (`notify::Waker`).
 
 Rejected: locking per save with both processes writing (the window would
 need to notice and reload, and its undo history would break); a database

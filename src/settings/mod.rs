@@ -1068,8 +1068,25 @@ fn setup_links(ui: &mut egui::Ui, links: &[(&str, &str)]) {
             if i > 0 {
                 ui.label(RichText::new("·").size(theme::size::LABEL).weak());
             }
-            ui.hyperlink_to(RichText::new(*name).size(theme::size::LABEL), *url);
+            page_link(ui, name, url);
         }
     });
     ui.add_space(theme::space::HAIR);
+}
+
+/// A small link that opens a web page.
+fn page_link(ui: &mut egui::Ui, name: &str, url: &str) {
+    if page_link_clicked(ui, name, url) {
+        crate::platform::open_url(url);
+    }
+}
+
+/// Draws the link and says whether to open it. Not `ui.hyperlink_to`: it
+/// leaves the opening to eframe's "links" feature, which is off here, so a
+/// click on it does nothing.
+fn page_link_clicked(ui: &mut egui::Ui, name: &str, url: &str) -> bool {
+    let r = ui
+        .link(RichText::new(name).size(theme::size::LABEL))
+        .on_hover_text(url);
+    r.clicked() || r.middle_clicked()
 }
