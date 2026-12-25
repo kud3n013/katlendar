@@ -8,6 +8,7 @@ pub mod agent;
 pub mod api;
 pub mod checklist;
 pub mod edits;
+pub mod focus;
 pub mod http;
 pub mod icons;
 pub mod ics;

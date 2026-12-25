@@ -67,6 +67,7 @@ impl Data {
             accounts: vec![],
             outbox: vec![],
             dropped: vec![],
+            focus: Default::default(),
             prefs: Prefs::default(),
             next_id: 10,
         };

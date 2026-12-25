@@ -4,6 +4,7 @@ use chrono::{Local, NaiveDate};
 use katlendar_core::agent::{Client, Error as AgentError};
 use katlendar_core::api::{Answer, Command, NoteOf, Outcome, Query, Refusal};
 use katlendar_core::checklist::Spot;
+use katlendar_core::focus::{wait, FocusAction, FocusState};
 use katlendar_core::store::OpenError;
 use serde_json::json;
 use std::env;
@@ -43,6 +44,13 @@ enum Request {
     Serve {
         port: u16,
     },
+    /// the focus timer as it is
+    Focus,
+    FocusDo(FocusAction),
+    /// a line at every change of it, and every so many seconds as well
+    FocusWatch {
+        every: Option<u64>,
+    },
 }
 
 fn subtask(command: Command) -> Request {
@@ -50,7 +58,7 @@ fn subtask(command: Command) -> Request {
 }
 
 fn usage() -> &'static str {
-    "Usage: katlendar [--json] <agenda|task|event|collections|plan|doctor|serve>\n\nCommands:\n  agenda [DATE] [--days N]\n  task list [--all] [--list ID]\n  task complete ID\n  task subtasks ID    each with its number N, those under it further in\n  task tick ID N\n  task untick ID N\n  task add ID TEXT [--before N | --after N | --under N]\n  task move ID N <--before M | --after M | --under M>\n  event list [DATE] [--days N]\n  collections\n  plan [--list ID]\n  doctor\n  serve [--port N]    the read-only local HTTP API, until stopped"
+    "Usage: katlendar [--json] <agenda|task|event|collections|plan|focus|doctor|serve>\n\nCommands:\n  agenda [DATE] [--days N]\n  task list [--all] [--list ID]\n  task complete ID\n  task subtasks ID    each with its number N, those under it further in\n  task tick ID N\n  task untick ID N\n  task add ID TEXT [--before N | --after N | --under N]\n  task move ID N <--before M | --after M | --under M>\n  event list [DATE] [--days N]\n  collections\n  plan [--list ID]\n  focus               the focus timer: its task, work or break, the time left\n  focus start [TASK]  for the task planned now, or for this one\n  focus <pause|continue|skip|stop>    skip ends a break early\n  focus <on|off> TASK    whether it starts by itself for a task\n  focus watch [--every SECONDS]    a line at every change, until stopped\n  doctor\n  serve [--port N]    the read-only local HTTP API, until stopped"
 }
 
 fn parse_date(value: &str) -> Result<NaiveDate, String> {
@@ -142,6 +150,46 @@ fn parse_subtasks(action: &str, args: &[String]) -> Result<Request, String> {
     })
 }
 
+fn parse_focus(args: &[String]) -> Result<Request, String> {
+    let action = args.first().map_or("state", String::as_str);
+    let most = match action {
+        "start" | "on" | "off" => 2,
+        "watch" => 3,
+        _ => 1,
+    };
+    if let Some(more) = args.get(most) {
+        return Err(format!("unknown focus {action} argument: {more}"));
+    }
+    let task = || args.get(1).map(|id| parse_id(id)).transpose();
+    Ok(Request::FocusDo(match action {
+        "state" => return Ok(Request::Focus),
+        "watch" => {
+            let every = match (args.get(1).map(String::as_str), args.get(2)) {
+                (None, _) => None,
+                (Some("--every"), Some(n)) => Some(
+                    n.parse()
+                        .ok()
+                        .filter(|n| *n > 0)
+                        .ok_or("--every is a number of seconds")?,
+                ),
+                (Some("--every"), None) => return Err("--every needs a value".into()),
+                (Some(more), _) => return Err(format!("unknown focus watch argument: {more}")),
+            };
+            return Ok(Request::FocusWatch { every });
+        }
+        "start" => FocusAction::Start { task: task()? },
+        "pause" => FocusAction::Pause,
+        "continue" => FocusAction::Continue,
+        "skip" => FocusAction::SkipBreak,
+        "stop" => FocusAction::Stop,
+        "on" | "off" => FocusAction::SetTask {
+            task: task()?.ok_or_else(|| format!("focus {action} needs a task id"))?,
+            on: action == "on",
+        },
+        _ => return Err(format!("unknown focus command: {action}")),
+    }))
+}
+
 fn parse_request(args: &[String]) -> Result<Request, String> {
     let command = args.first().ok_or_else(|| usage().to_string())?.as_str();
     let today = Local::now().date_naive();
@@ -230,6 +278,7 @@ fn parse_request(args: &[String]) -> Result<Request, String> {
             }
             Ok(Request::Plan { list })
         }
+        "focus" => parse_focus(&args[1..]),
         "doctor" => Ok(Request::Doctor),
         "serve" => {
             let mut port = katlendar_core::http::DEFAULT_PORT;
@@ -324,6 +373,7 @@ fn print_answer(answer: Answer, json_output: bool) {
                 println!("  {}  {}  [#{}]", l.name, color(l.color), l.id);
             }
         }
+        Answer::FocusTimer { timer } => println!("{}", timer.line()),
         Answer::FreeTime {
             from,
             minutes,
@@ -350,6 +400,8 @@ fn print_answer(answer: Answer, json_output: bool) {
 fn print_outcome(outcome: Outcome, json_output: bool) {
     if json_output {
         print_json(json!({"ok": true, "outcome": outcome}));
+    } else if let Outcome::Focus { timer } = &outcome {
+        println!("{}", timer.line());
     } else if let Some(message) = outcome.message() {
         println!("{message}");
     } else {
@@ -499,8 +551,70 @@ fn run(request: Request, json_output: bool) -> i32 {
             Err(error) => return print_agent_error(error, json_output),
         },
         Request::Serve { port } => return serve(port, json_output),
+        Request::Focus => match client.ask(Query::FocusTimer { now }) {
+            Ok(answer) => print_answer(answer, json_output),
+            Err(error) => return print_agent_error(error, json_output),
+        },
+        Request::FocusDo(focus) => match client.run(Command::Focus { focus }, now) {
+            Ok(outcome) => print_outcome(outcome, json_output),
+            Err(error) => return print_agent_error(error, json_output),
+        },
+        Request::FocusWatch { every } => return watch_focus(every, json_output),
     }
     OK
+}
+
+fn focus_now(client: &Client) -> Result<FocusState, AgentError> {
+    let now = Local::now().naive_local();
+    match client.ask(Query::FocusTimer { now })? {
+        Answer::FocusTimer { timer } => Ok(*timer),
+        _ => Err(AgentError::Protocol("another answer than asked for")),
+    }
+}
+
+/// Prints the focus timer now and at every change, for scripts and status
+/// bars. It ends when nobody reads any more, or when there is no answer the
+/// first time; later it waits for Katlendar to answer again.
+fn watch_focus(every: Option<u64>, json_output: bool) -> i32 {
+    use std::io::Write;
+    use std::time::{Duration, Instant};
+    let client = Client::new();
+    let mut timer = match focus_now(&client) {
+        Ok(timer) => timer,
+        Err(error) => return print_agent_error(error, json_output),
+    };
+    loop {
+        let line = if json_output {
+            serde_json::to_string(&timer).unwrap()
+        } else {
+            timer.line()
+        };
+        // a status bar that closed the pipe is done with it
+        if writeln!(std::io::stdout(), "{line}").is_err() {
+            return OK;
+        }
+        let rev = timer.rev;
+        let until = every.map(|s| Instant::now() + Duration::from_secs(s));
+        timer = loop {
+            let seen = wait::wait(
+                &katlendar_core::model::data_path(),
+                until,
+                || false,
+                || {
+                    let seen = focus_now(&client);
+                    wait::Look {
+                        enough: seen.as_ref().map_or(true, |t| t.rev != rev),
+                        next: seen.as_ref().ok().and_then(|t| t.next()),
+                        seen,
+                    }
+                },
+            );
+            match seen {
+                Ok(timer) => break timer,
+                Err(_) => std::thread::sleep(Duration::from_secs(2)),
+            }
+        };
+    }
 }
 
 /// Serves the local HTTP API until the process is stopped. It answers the
@@ -579,6 +693,44 @@ mod tests {
         );
         assert!(parse_request(&args(&["serve", "--port", "80"])).is_err());
         assert!(parse_request(&args(&["serve", "--bind", "0.0.0.0"])).is_err());
+    }
+
+    #[test]
+    fn parses_focus_commands() {
+        let parse =
+            |line: &str| parse_request(&line.split(' ').map(str::to_string).collect::<Vec<_>>());
+        assert_eq!(parse("focus"), Ok(Request::Focus));
+        for (line, action) in [
+            ("focus start", FocusAction::Start { task: None }),
+            ("focus start 7", FocusAction::Start { task: Some(7) }),
+            ("focus pause", FocusAction::Pause),
+            ("focus continue", FocusAction::Continue),
+            ("focus skip", FocusAction::SkipBreak),
+            ("focus stop", FocusAction::Stop),
+            ("focus off 7", FocusAction::SetTask { task: 7, on: false }),
+            ("focus on 7", FocusAction::SetTask { task: 7, on: true }),
+        ] {
+            assert_eq!(parse(line), Ok(Request::FocusDo(action)), "{line}");
+        }
+        assert_eq!(
+            parse("focus watch"),
+            Ok(Request::FocusWatch { every: None })
+        );
+        assert_eq!(
+            parse("focus watch --every 30"),
+            Ok(Request::FocusWatch { every: Some(30) })
+        );
+        for bad in [
+            "focus now",
+            "focus start x",
+            "focus pause 7",
+            "focus off",
+            "focus watch --every",
+            "focus watch --every 0",
+            "focus watch 5",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

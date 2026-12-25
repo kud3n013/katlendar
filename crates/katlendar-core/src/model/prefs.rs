@@ -77,6 +77,9 @@ pub enum PanelSide {
     Right,
 }
 
+/// The longest a part of the focus timer can be set to, in minutes.
+pub const FOCUS_MAX_MIN: i64 = 240;
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
@@ -186,6 +189,13 @@ pub struct Prefs {
     pub local_api: bool,
     /// the port the local HTTP API listens on, on 127.0.0.1
     pub local_api_port: u16,
+    /// the focus timer runs while a task's block is on (`crate::focus`)
+    pub focus_timer: bool,
+    /// it starts by itself when the block begins; else only by hand
+    pub focus_auto: bool,
+    /// minutes of work and of break, in turns
+    pub focus_work_min: i64,
+    pub focus_break_min: i64,
     /// settings a newer version wrote that this one doesn't know, written
     /// back as they were, so running an older copy doesn't wipe them
     #[serde(flatten)]
@@ -262,12 +272,24 @@ impl Default for Prefs {
             photon_server: String::new(),
             local_api: false,
             local_api_port: crate::http::DEFAULT_PORT,
+            focus_timer: true,
+            focus_auto: true,
+            focus_work_min: 25,
+            focus_break_min: 5,
             unknown: Default::default(),
         }
     }
 }
 
 impl Prefs {
+    /// How long a part of the focus timer is.
+    pub fn focus_minutes(&self, part: crate::focus::Part) -> i64 {
+        match part {
+            crate::focus::Part::Work => self.focus_work_min,
+            crate::focus::Part::Break => self.focus_break_min,
+        }
+        .clamp(1, FOCUS_MAX_MIN)
+    }
     pub fn inbox_name(&self) -> String {
         let n = self.inbox_name.trim();
         if n.is_empty() {

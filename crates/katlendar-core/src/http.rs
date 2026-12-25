@@ -15,22 +15,35 @@
 //! - `/v1/tasks?list=ID&open=false`: tasks, open ones of every list by default
 //! - `/v1/collections`: calendars and task lists with their ids
 //! - `/v1/free-time?from=YYYY-MM-DDTHH:MM&minutes=N&task=ID`: the first free slot
+//! - `/v1/focus`: the focus timer. With `?rev=N&wait=SECONDS` the answer
+//!   comes as soon as the timer's `rev` is another one than `N`, or after
+//!   that many seconds
 
 use std::io;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use chrono::{NaiveDate, NaiveDateTime};
 use serde_json::{json, Value};
 
 use crate::api::{Answer, Query};
+use crate::focus::wait::{wait, Look};
 
 /// The port the API listens on unless another is chosen.
 pub const DEFAULT_PORT: u16 = 7841;
 
 /// The longest agenda one request may ask for.
 const MAX_DAYS: u32 = 366;
+
+/// The longest a request may wait for the focus timer to change, in seconds.
+const MAX_WAIT: u64 = 300;
+
+/// How many requests may wait at once; one more is refused. Each has a
+/// thread of its own, so the others are answered meanwhile.
+const MAX_WAITING: usize = 16;
 
 /// How a request is answered: a query in, the answer or a message out.
 pub type Ask = dyn Fn(Query) -> Result<Answer, String> + Send + Sync;
@@ -107,6 +120,8 @@ fn write_private(path: &std::path::Path, text: &str) -> io::Result<()> {
 /// A running server; dropping it stops it.
 pub struct Running {
     server: Arc<tiny_http::Server>,
+    /// tells the requests that wait to answer now
+    stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     port: u16,
 }
@@ -124,6 +139,7 @@ impl Drop for Running {
     /// window drops this on its own thread, and a request being answered
     /// may be waiting on that very thread to answer it.
     fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
         self.server.unblock();
         let Some(thread) = self.thread.take() else {
             return;
@@ -169,24 +185,102 @@ pub fn start(port: u16, token: String, ask: Box<Ask>) -> io::Result<Running> {
         .map(|addr| addr.port())
         .unwrap_or(port);
     let server = Arc::new(server);
+    let stop = Arc::new(AtomicBool::new(false));
     let thread = {
-        let server = Arc::clone(&server);
+        let (server, stop) = (Arc::clone(&server), Arc::clone(&stop));
+        let (token, ask): (Arc<str>, Arc<Ask>) = (token.into(), ask.into());
+        let waiting = Arc::new(AtomicUsize::new(0));
         std::thread::Builder::new()
             .name("katlendar-http".into())
             .spawn(move || {
                 for request in server.incoming_requests() {
-                    answer(request, &token, &*ask);
+                    let Some((rev, seconds)) = waits(request.url()) else {
+                        answer(request, &token, &*ask);
+                        continue;
+                    };
+                    if waiting.fetch_add(1, Ordering::Relaxed) >= MAX_WAITING {
+                        waiting.fetch_sub(1, Ordering::Relaxed);
+                        respond(request, error(503, "too many requests wait already"));
+                        continue;
+                    }
+                    let (token, ask) = (Arc::clone(&token), Arc::clone(&ask));
+                    let (stop, waiting) = (Arc::clone(&stop), Arc::clone(&waiting));
+                    crate::worker::spawn("http-wait", move || {
+                        let until = Instant::now() + Duration::from_secs(seconds);
+                        answer_changed(request, &token, &*ask, rev, until, &stop);
+                        waiting.fetch_sub(1, Ordering::Relaxed);
+                    });
                 }
             })?
     };
     Ok(Running {
+        stop,
         server,
         thread: Some(thread),
         port,
     })
 }
 
+/// Whether a request is to wait for the focus timer to change: from which
+/// `rev`, and for how many seconds. What is wrong with it, [`route`] says.
+fn waits(url: &str) -> Option<(Option<u64>, u64)> {
+    let (path, query) = url.split_once('?')?;
+    if path != "/v1/focus" {
+        return None;
+    }
+    let params = params(query);
+    let number = |name: &str| {
+        let (_, value) = params.iter().find(|(key, _)| key == name)?;
+        value.parse::<u64>().ok()
+    };
+    let seconds = number("wait").filter(|s| (1..=MAX_WAIT).contains(s))?;
+    Some((number("rev"), seconds))
+}
+
+/// Answers once the focus timer's `rev` is another one than `rev` (without
+/// one, than it is now), at `until` at the latest.
+fn answer_changed(
+    request: tiny_http::Request,
+    token: &str,
+    ask: &Ask,
+    rev: Option<u64>,
+    until: Instant,
+    stop: &AtomicBool,
+) {
+    let req = read(&request);
+    let mut known = rev;
+    let answer = wait(
+        &crate::model::data_path(),
+        Some(until),
+        || stop.load(Ordering::Relaxed),
+        || {
+            let (status, body) = route(&req, token, now(), ask);
+            let rev = body["rev"].as_u64();
+            let known = *known.get_or_insert(rev.unwrap_or(0));
+            Look {
+                // a refusal is no reason to wait either
+                enough: status != 200 || rev != Some(known),
+                next: ["until", "ends"]
+                    .into_iter()
+                    .find_map(|k| serde_json::from_value(body[k].clone()).ok()),
+                seen: (status, body),
+            }
+        },
+    );
+    respond(request, answer);
+}
+
+fn now() -> NaiveDateTime {
+    chrono::Local::now().naive_local()
+}
+
 fn answer(request: tiny_http::Request, token: &str, ask: &Ask) {
+    let answer = route(&read(&request), token, now(), ask);
+    respond(request, answer);
+}
+
+/// The parts of a request that [`route`] needs.
+fn read(request: &tiny_http::Request) -> Request {
     let header = |name: &'static str| {
         request
             .headers()
@@ -194,15 +288,16 @@ fn answer(request: tiny_http::Request, token: &str, ask: &Ask) {
             .find(|h| h.field.equiv(name))
             .map(|h| h.value.as_str().to_string())
     };
-    let req = Request {
+    Request {
         method: request.method().as_str().to_string(),
         url: request.url().to_string(),
         authorization: header("Authorization"),
         host: header("Host"),
         origin: header("Origin"),
-    };
-    let today = chrono::Local::now().date_naive();
-    let (status, body) = route(&req, token, today, ask);
+    }
+}
+
+fn respond(request: tiny_http::Request, (status, body): (u16, Value)) {
     let mut response = tiny_http::Response::from_string(body.to_string())
         .with_status_code(status)
         .with_header(header_of("Content-Type", "application/json; charset=utf-8"))
@@ -232,7 +327,7 @@ fn error(status: u16, message: &str) -> (u16, Value) {
 }
 
 /// Answers one request: its status and JSON body.
-pub fn route(req: &Request, token: &str, today: NaiveDate, ask: &Ask) -> (u16, Value) {
+pub fn route(req: &Request, token: &str, now: NaiveDateTime, ask: &Ask) -> (u16, Value) {
     // a page that points its own name at 127.0.0.1 still sends that name
     if !req.host.as_deref().is_none_or(local_host) {
         return error(403, "only local requests are answered");
@@ -271,7 +366,7 @@ pub fn route(req: &Request, token: &str, today: NaiveDate, ask: &Ask) -> (u16, V
                     Ok(d) => d,
                     Err(_) => return error(400, "from is a date like 2026-12-24"),
                 },
-                None => today,
+                None => now.date(),
             };
             let days = match param("days").map(str::parse::<u32>) {
                 None => 1,
@@ -312,6 +407,18 @@ pub fn route(req: &Request, token: &str, today: NaiveDate, ask: &Ask) -> (u16, V
                 minutes,
                 task,
             }
+        }
+        "/v1/focus" => {
+            let bad = |name: &str, most: u64| {
+                param(name).is_some_and(|v| v.parse::<u64>().map_or(true, |n| n > most))
+            };
+            if bad("wait", MAX_WAIT) {
+                return error(400, "wait is a number of seconds up to 300");
+            }
+            if bad("rev", u64::MAX) {
+                return error(400, "rev is the number the last answer had");
+            }
+            Query::FocusTimer { now }
         }
         _ => return error(404, "no such endpoint; see /v1/health"),
     };
@@ -400,8 +507,9 @@ mod tests {
         }
     }
 
-    fn day() -> NaiveDate {
-        NaiveDate::from_ymd_opt(2026, 12, 24).unwrap()
+    fn day() -> NaiveDateTime {
+        let day = NaiveDate::from_ymd_opt(2026, 12, 24).unwrap();
+        day.and_hms_opt(9, 0, 0).unwrap()
     }
 
     /// Answers every query with its own Debug text, so a test sees what
@@ -483,6 +591,9 @@ mod tests {
         assert_eq!(status("/v1/agenda?days=9999"), 400);
         assert_eq!(status("/v1/tasks?open=maybe"), 400);
         assert_eq!(status("/v1/free-time?minutes=30"), 400);
+        assert_eq!(status("/v1/focus?wait=soon"), 400);
+        assert_eq!(status("/v1/focus?wait=301"), 400);
+        assert_eq!(status("/v1/focus?rev=x&wait=5"), 400);
         assert_eq!(status("/v1/nothing"), 404);
         // what the data could not answer is told as unavailable
         assert_eq!(status("/v1/tasks"), 503);
@@ -529,5 +640,71 @@ mod tests {
         assert!(answered.starts_with("HTTP/1.1 200"), "{answered}");
         assert!(answered.contains("\"Main\""));
         drop(running);
+    }
+
+    /// The timer's `rev` as the tests set it.
+    fn timer(rev: u64) -> Result<Answer, String> {
+        let timer = crate::focus::FocusState {
+            rev,
+            ..Default::default()
+        };
+        Ok(Answer::FocusTimer {
+            timer: Box::new(timer),
+        })
+    }
+
+    fn fetch(port: u16, path: &str) -> String {
+        use std::io::{Read, Write};
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {TOKEN}\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut text = String::new();
+        stream.read_to_string(&mut text).unwrap();
+        text
+    }
+
+    /// Requests that wait hold up no other one, however many there are, and
+    /// one too many is refused at once. Stopping the server ends the wait.
+    #[test]
+    fn a_request_that_waits_blocks_no_other() {
+        let ask = |query: Query| match query {
+            Query::FocusTimer { .. } => timer(7),
+            other => echo(other),
+        };
+        let running = start(0, TOKEN.into(), Box::new(ask)).unwrap();
+        let port = running.port();
+        // another rev than the one it has: answered at once
+        let begun = Instant::now();
+        assert!(fetch(port, "/v1/focus?rev=3&wait=60").contains("\"rev\":7"));
+        assert!(fetch(port, "/v1/focus").contains("\"state\":\"off\""));
+        let waiting: Vec<_> = (0..MAX_WAITING)
+            .map(|_| {
+                std::thread::spawn(move || loop {
+                    // the look below may have taken the last place
+                    let text = fetch(port, "/v1/focus?rev=7&wait=60");
+                    if !text.starts_with("HTTP/1.1 503") {
+                        return text;
+                    }
+                })
+            })
+            .collect();
+        // the last of them is taken in when one more is refused
+        while !fetch(port, "/v1/focus?rev=7&wait=1").starts_with("HTTP/1.1 503") {
+            assert!(begun.elapsed() < Duration::from_secs(20));
+        }
+        let asked = Instant::now();
+        for _ in 0..20 {
+            assert!(fetch(port, "/v1/collections").contains("\"Main\""));
+        }
+        assert!(asked.elapsed() < Duration::from_secs(2));
+        assert!(waiting.iter().all(|w| !w.is_finished()));
+        drop(running);
+        for w in waiting {
+            assert!(w.join().unwrap().contains("\"rev\":7"));
+        }
+        assert!(begun.elapsed() < Duration::from_secs(30));
     }
 }
