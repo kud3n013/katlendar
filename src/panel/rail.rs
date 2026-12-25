@@ -46,6 +46,10 @@ impl App {
             });
         self.measure(out.response.rect, right, true);
         self.ui_flyer(ctx, out.response.rect, right, hot, &groups);
+        // over none of its rows, a task carried lands nowhere here
+        if self.drag_task.is_some() && self.drag_next.is_none() {
+            self.drag_next = Some(None);
+        }
     }
 
     /// The rail's tools along its bottom, on `fill` when given.

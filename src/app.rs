@@ -392,6 +392,11 @@ pub struct App {
     pub peek: Option<Peek>,
     pub drag: Option<Drag>,
     pub drag_task: Option<u64>,
+    /// where in the task panel it would land, as every section draws it
+    pub drag_to: Option<crate::panel::DropAt>,
+    /// what the section under the pointer says of that, for the next frame;
+    /// None while it is between two of them, where it stays as it was
+    pub drag_next: Option<Option<crate::panel::DropAt>>,
     /// a task's name, or one of its subtasks, being changed in place in
     /// the task panel
     pub renaming: Option<crate::panel::Renaming>,
@@ -745,6 +750,8 @@ impl App {
             peek: None,
             drag: None,
             drag_task: None,
+            drag_to: None,
+            drag_next: None,
             renaming: None,
             drag_due: None,
             due_plan: None,
@@ -870,6 +877,24 @@ impl App {
             app.open_new_task(0);
             app.new_task_text = t.clone();
         }
+        if let Some((title, file)) = aid.notes.as_deref().and_then(|v| v.rsplit_once('=')) {
+            let text = std::fs::read_to_string(file).unwrap_or_default();
+            if let Some(t) = app.data.tasks.iter_mut().find(|t| t.title == title) {
+                t.notes = text;
+            }
+        }
+        if let Some((title, parent)) = aid.under.as_deref().and_then(|v| v.split_once('=')) {
+            app.data.tasks.iter_mut().for_each(|t| t.due = None);
+            let list = app.data.tasks.iter_mut().find(|t| t.title == parent);
+            let list = list.map(|t| {
+                t.href = Some("parent".into());
+                t.list
+            });
+            let child = app.data.tasks.iter_mut().find(|t| t.title == title);
+            if let (Some(list), Some(t)) = (list, child) {
+                (t.parent_href, t.list) = (Some("parent".into()), list);
+            }
+        }
         if let Some(v) = &aid.rename {
             let (title, sub) = match v.rsplit_once('#') {
                 Some((t, n)) => (t, n.parse::<usize>().ok()),
@@ -877,14 +902,23 @@ impl App {
             };
             if let Some(t) = app.data.tasks.iter().find(|t| t.title == title) {
                 let words = match sub {
-                    Some(i) => crate::notes::subtasks(&t.notes)
+                    Some(i) => crate::checklist::Checklist::read(&t.notes)
+                        .items
                         .get(i)
                         .map(|s| s.text.clone())
                         .unwrap_or_default(),
                     None => t.title.clone(),
                 };
-                let section = format!("list{}", t.list);
-                app.renaming = Some(crate::panel::Renaming::new(t.id, sub, &section, &words));
+                let section = match t.due {
+                    Some(d) if d < Self::now().date() => "overdue".into(),
+                    _ => format!("list{}", t.list),
+                };
+                app.renaming = Some(crate::panel::Renaming::new(
+                    t.id,
+                    sub.map(crate::subtasks::Typed::Item),
+                    &section,
+                    &words,
+                ));
             }
         }
         if let Some(title) = &aid.show_task {

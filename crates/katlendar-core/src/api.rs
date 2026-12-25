@@ -7,6 +7,7 @@
 //! around the call, a command line saves through [`crate::store::Store`].
 //! The enums are serde, so another process can send them as JSON.
 
+use crate::checklist::{Checklist, Spot};
 use crate::model::*;
 use crate::strings::{tr, trf, trn};
 use chrono::{Duration, NaiveDate, NaiveDateTime, Timelike};
@@ -87,13 +88,33 @@ pub enum Command {
         index: usize,
         done: bool,
     },
-    /// Moves the `from`th checklist item of the notes (with the lines
-    /// indented under it) to stand before the item that is `to`th now;
+    /// Moves the `from`th checklist item of the notes (with all that is
+    /// under it) to stand before the item that is `to`th now, on its level;
     /// `to` past the last puts it at the end of the checklist.
     MoveSubtask {
         of: NoteOf,
         from: usize,
         to: usize,
+    },
+    /// Moves the `index`th checklist item of the notes, with all that is
+    /// under it, beside or under another. Into itself changes nothing.
+    PlaceSubtask {
+        of: NoteOf,
+        index: usize,
+        spot: Spot,
+    },
+    /// Adds an unticked checklist item to the notes, beside or under
+    /// another, or at their end without a `spot`. Blank words add nothing.
+    AddSubtask {
+        of: NoteOf,
+        spot: Option<Spot>,
+        text: String,
+    },
+    /// Takes the `index`th checklist item out of the notes, with all that
+    /// is under it.
+    RemoveSubtask {
+        of: NoteOf,
+        index: usize,
     },
     /// Gives a task a new name; its blocks take it too. A blank name, or
     /// the same one, changes nothing.
@@ -254,6 +275,10 @@ pub enum Outcome {
         done: usize,
         total: usize,
     },
+    /// It is the note's `index`th checklist item now.
+    SubtaskAdded {
+        index: usize,
+    },
     TaskDeleted,
     /// `session`: the event was a task's block, so the task lost a session.
     EventDeleted {
@@ -366,6 +391,8 @@ pub enum Query {
     Agenda { from: NaiveDate, days: u32 },
     /// Tasks, of one list or all; `open` leaves out done and archived ones.
     Tasks { list: Option<u64>, open: bool },
+    /// A task's subtasks, in the order of its notes.
+    Subtasks { task: u64 },
     /// Calendars and task lists, with their ids.
     Collections,
     /// Finds the first free planner slot at or after `from`.
@@ -385,6 +412,22 @@ pub struct Collection {
     pub color: [u8; 3],
 }
 
+/// A subtask as a query shows it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SubtaskInfo {
+    /// what commands name it by, counted from 0
+    pub index: usize,
+    /// the index of the subtask it is under
+    pub parent: Option<usize>,
+    /// how many subtasks it is under, one inside the other
+    pub depth: usize,
+    pub done: bool,
+    pub text: String,
+    /// how many of the `under` subtasks under it, at any depth, are done
+    pub done_under: usize,
+    pub under: usize,
+}
+
 /// What a query found.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "answer", rename_all = "snake_case")]
@@ -394,6 +437,10 @@ pub enum Answer {
     },
     Tasks {
         tasks: Vec<Task>,
+    },
+    /// None when there is no such task.
+    Subtasks {
+        subtasks: Option<Vec<SubtaskInfo>>,
     },
     Collections {
         calendars: Vec<Collection>,
@@ -416,6 +463,7 @@ impl Outcome {
             Outcome::TaskAdded { .. }
             | Outcome::TaskToggled { .. }
             | Outcome::SubtaskTicked { .. }
+            | Outcome::SubtaskAdded { .. }
             | Outcome::TaskScheduled { .. }
             | Outcome::SideNotesSaved
             | Outcome::TaskSaved
@@ -533,8 +581,27 @@ impl Data {
             Command::TickSubtask { of, index, done } => self.tick_subtask(of, index, done),
             Command::MoveSubtask { of, from, to } => {
                 let moved =
-                    self.change_notes(of, from, |n| crate::notes::move_subtask(n, from, to))?;
+                    self.change_notes(of, Some(from), |n| crate::notes::move_subtask(n, from, to))?;
                 Ok(moved.map_or(Outcome::Unchanged, |_| Outcome::TaskSaved))
+            }
+            Command::PlaceSubtask { of, index, spot } => {
+                let last = index.max(spot.item());
+                let moved =
+                    self.change_notes(of, Some(last), |n| Checklist::read(n).place(index, spot))?;
+                Ok(moved.map_or(Outcome::Unchanged, |_| Outcome::TaskSaved))
+            }
+            Command::AddSubtask { of, spot, text } => {
+                let mut index = 0;
+                let added = self.change_notes(of, spot.map(Spot::item), |n| {
+                    let (notes, at) = crate::notes::add_subtask_at(n, spot, &text)?;
+                    index = at;
+                    Some(notes)
+                })?;
+                Ok(added.map_or(Outcome::Unchanged, |_| Outcome::SubtaskAdded { index }))
+            }
+            Command::RemoveSubtask { of, index } => {
+                self.change_notes(of, Some(index), |n| Checklist::read(n).remove(index))?;
+                Ok(Outcome::TaskSaved)
             }
             Command::MoveTask {
                 id,
@@ -553,8 +620,9 @@ impl Data {
                 Ok(Outcome::TaskSaved)
             }
             Command::RenameSubtask { of, index, text } => {
-                let renamed = self
-                    .change_notes(of, index, |n| crate::notes::rename_subtask(n, index, &text))?;
+                let renamed = self.change_notes(of, Some(index), |n| {
+                    crate::notes::rename_subtask(n, index, &text)
+                })?;
                 Ok(renamed.map_or(Outcome::Unchanged, |_| Outcome::TaskSaved))
             }
             Command::DeleteTask { id } => {
@@ -741,6 +809,21 @@ impl Data {
                     .cloned()
                     .collect(),
             },
+            Query::Subtasks { task } => Answer::Subtasks {
+                subtasks: self.task(task).map(|t| {
+                    let all = Checklist::read(&t.notes).items;
+                    let shown = all.into_iter().enumerate().map(|(index, i)| SubtaskInfo {
+                        index,
+                        parent: i.parent,
+                        depth: i.depth,
+                        done: i.done,
+                        done_under: i.done_under,
+                        under: i.total_under(index),
+                        text: i.text,
+                    });
+                    shown.collect()
+                }),
+            },
             Query::Collections => Answer::Collections {
                 calendars: self
                     .calendars
@@ -883,13 +966,13 @@ impl Data {
     /// Changes the notes `of` names with `change`, which gives None when it
     /// leaves them as they are. A session's notes are its task's, and a
     /// task's blocks take its notes along; an event on a calendar that can't
-    /// be changed here is refused. `index` must name one of their checklist
+    /// be changed here is refused. An `index` must name one of their checklist
     /// items, or nothing is found. Gives how many items are done of how
     /// many, or None when nothing changed.
     fn change_notes(
         &mut self,
         of: NoteOf,
-        index: usize,
+        index: Option<usize>,
         change: impl FnOnce(&str) -> Option<String>,
     ) -> Result<Option<(usize, usize)>, Refusal> {
         let task = match of {
@@ -910,7 +993,7 @@ impl Data {
             (None, NoteOf::Event(id)) => &mut self.event_mut(id).ok_or(Refusal::NotFound)?.notes,
             (None, NoteOf::Task(_)) => return Err(Refusal::NotFound),
         };
-        if crate::notes::subtasks(notes).len() <= index {
+        if index.is_some_and(|i| i >= Checklist::read(notes).items.len()) {
             return Err(Refusal::NotFound);
         }
         let Some(changed) = change(notes) else {
@@ -927,7 +1010,7 @@ impl Data {
     /// Ticks a checklist item of a task's or an event's notes.
     fn tick_subtask(&mut self, of: NoteOf, index: usize, done: bool) -> Result<Outcome, Refusal> {
         Ok(
-            match self.change_notes(of, index, |n| crate::notes::tick(n, index, done))? {
+            match self.change_notes(of, Some(index), |n| crate::notes::tick(n, index, done))? {
                 None => Outcome::Unchanged,
                 Some((done, total)) => Outcome::SubtaskTicked { done, total },
             },

@@ -812,6 +812,7 @@ impl Data {
             if let Some(x) = f.extra {
                 t.tags = x.tags;
                 t.duration_min = x.duration_min;
+                t.parent_href = x.parent;
             }
             let id = t.id;
             self.sync_blocks(id);

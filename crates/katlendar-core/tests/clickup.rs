@@ -532,6 +532,67 @@ fn a_subtask_comes_in_once_as_its_own_task() {
     in_step(&app, &fake.lock().unwrap());
 }
 
+/// Subtasks come in as tasks of their own and are shown under their parent;
+/// nothing about that is sent, and one moved in ClickUp moves here.
+#[test]
+fn subtasks_are_shown_under_their_parent() {
+    let fake = Arc::new(Mutex::new(Fake::default()));
+    let (launch, room) = {
+        let mut f = fake.lock().unwrap();
+        let launch = f.add("Launch", None);
+        let room = f.add("Book the room", Some(&launch));
+        f.add("Ask for the key", Some(&room));
+        f.add("Dinner", None);
+        (launch, room)
+    };
+    let mut app = App::new(&fake);
+    app.sync();
+    let shown = |app: &App| {
+        // whatever order they came in
+        let mut ids: Vec<u64> = app.tasks().iter().map(|t| t.id).collect();
+        ids.sort_by_key(|id| app.d.task(*id).unwrap().title.clone());
+        app.d
+            .nested(&ids)
+            .into_iter()
+            .map(|(id, depth)| (app.d.task(id).unwrap().title.clone(), depth))
+            .collect::<Vec<_>>()
+    };
+    let tree = |t: &[(&str, usize)]| -> Vec<(String, usize)> {
+        t.iter().map(|(n, d)| (n.to_string(), *d)).collect()
+    };
+    assert_eq!(
+        shown(&app),
+        tree(&[
+            ("Dinner", 0),
+            ("Launch", 0),
+            ("Book the room", 1),
+            ("Ask for the key", 2)
+        ])
+    );
+    // changed here, both keep their parent there
+    let id = app.named("Book the room")[0].id;
+    app.d.task_mut(id).unwrap().title = "Book the hall".into();
+    app.sync();
+    assert_eq!(fake.lock().unwrap().tasks[&room]["parent"], json!(launch));
+    // under another one in ClickUp: here too, and no copies
+    let dinner = app.named("Dinner")[0].href.clone().unwrap();
+    fake.lock()
+        .unwrap()
+        .edit(&room, |t| t["parent"] = json!(dinner));
+    app.sync();
+    app.sync_next_day();
+    assert_eq!(
+        shown(&app),
+        tree(&[
+            ("Dinner", 0),
+            ("Book the hall", 1),
+            ("Ask for the key", 2),
+            ("Launch", 0)
+        ])
+    );
+    in_step(&app, &fake.lock().unwrap());
+}
+
 #[test]
 fn ticking_off_here_closes_the_task_in_clickup_and_unticking_opens_it() {
     let fake = Arc::new(Mutex::new(Fake::default()));
