@@ -58,5 +58,13 @@ impl App {
             let lens = lengths(&BREAK_MIN, p.focus_break_min);
             combo(ui, "focus-break", &mut p.focus_break_min, &lens);
         });
+        row(
+            ui,
+            tr("Focus timer notifications"),
+            tr("When work and breaks begin, and when the time planned for a task is over. They make no sound."),
+            |ui| {
+                switch(ui, &mut p.focus_notify, accent);
+            },
+        );
     }
 }
