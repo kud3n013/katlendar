@@ -15,6 +15,7 @@ pub mod ipc;
 pub mod model;
 pub mod notes;
 pub mod platform;
+pub mod reminders;
 pub mod secrets;
 pub mod store;
 pub mod strings;

@@ -598,3 +598,95 @@ fn a_refused_reply_leaves_lists_and_tasks_alone() {
         .error
         .is_some());
 }
+
+/// A calendar synced by a copy of the app that didn't read reminders yet
+/// is read whole once, so the events kept from then get theirs. An edit
+/// waiting here and what the person set on an event stay.
+#[test]
+fn reminders_of_events_kept_from_before_come_in_once() {
+    use std::sync::{Arc, Mutex};
+    struct Server(Arc<Mutex<Vec<Option<String>>>>);
+    impl sync::Provider for Server {
+        fn list_calendars(&mut self) -> Result<Vec<sync::RemoteCalendar>, sync::SyncError> {
+            Ok(vec![sync::RemoteCalendar {
+                id: "work".into(),
+                name: "Work".into(),
+                ctag: Some("7".into()),
+                events: true,
+                ..Default::default()
+            }])
+        }
+        fn pull(
+            &mut self,
+            cal: &sync::RemoteCalendar,
+            state: Option<&str>,
+            now: NaiveDateTime,
+        ) -> Result<sync::Delta, sync::SyncError> {
+            self.0.lock().unwrap().push(state.map(str::to_string));
+            assert_eq!(cal.ctag.is_some(), state.is_some());
+            let start = now + Duration::days(1);
+            let event = katlendar_core::ics::FeedEvent {
+                title: "Review".into(),
+                start,
+                end: start + Duration::hours(1),
+                all_day: false,
+                notes: String::new(),
+                place: None,
+                uid: "r1".into(),
+                recurrence_id: None,
+                href: Some("/work/r1".into()),
+                etag: Some("1".into()),
+                alarms: vec![30],
+            };
+            Ok(sync::Delta {
+                full: state.is_none(),
+                upserts: state.is_none().then_some(event).into_iter().collect(),
+                state: Some("s8".into()),
+                ctag: Some("7".into()),
+                ..Default::default()
+            })
+        }
+    }
+    let mut d = data();
+    d.events.clear();
+    let (account, cal, event) = (d.new_id(), d.new_id(), d.new_id());
+    d.accounts.push(Account {
+        id: account,
+        ..Default::default()
+    });
+    d.calendars.push(Calendar {
+        id: cal,
+        name: "Work".into(),
+        visible: true,
+        account: Some(account),
+        remote_id: Some("work".into()),
+        sync_state: Some("s7".into()),
+        ctag: Some("7".into()),
+        ..Default::default()
+    });
+    d.events.push(Event {
+        id: event,
+        title: "Review".into(),
+        start: now() + Duration::days(1),
+        end: now() + Duration::days(1) + Duration::hours(1),
+        calendar: cal,
+        remote: true,
+        uid: Some("r1".into()),
+        side_notes: "my own".into(),
+        ..Default::default()
+    });
+    let asked = Arc::new(Mutex::new(vec![]));
+    let log = asked.clone();
+    let mut engine = SyncEngine {
+        connect: Some(Arc::new(move |_| Ok(Box::new(Server(log.clone()))))),
+        ..Default::default()
+    };
+    engine.sync_now(&mut d, now());
+    engine.sync_now(&mut d, now());
+    assert_eq!(*asked.lock().unwrap(), [None, Some("s8".to_string())]);
+    let e = d.event(event).expect("the same event, with its id");
+    assert_eq!(
+        (&e.alarms[..], e.side_notes.as_str()),
+        (&[30][..], "my own")
+    );
+}

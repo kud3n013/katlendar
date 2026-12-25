@@ -392,6 +392,7 @@ fn push_results_are_taken_in() {
         href: Some("https://x.example/dav/c/u1.ics".into()),
         etag: Some("\"2\"".into()),
         place: None,
+        alarms: vec![],
     };
     app.data.apply_delta(901, vec![f.clone()], &[]);
     assert_eq!(app.data.event(500).unwrap().title, "Server's");
