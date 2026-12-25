@@ -392,6 +392,11 @@ pub struct App {
     pub peek: Option<Peek>,
     pub drag: Option<Drag>,
     pub drag_task: Option<u64>,
+    /// where in the task panel it would land, as every section draws it
+    pub drag_to: Option<crate::panel::DropAt>,
+    /// what the section under the pointer says of that, for the next frame;
+    /// None while it is between two of them, where it stays as it was
+    pub drag_next: Option<Option<crate::panel::DropAt>>,
     /// a task's name, or one of its subtasks, being changed in place in
     /// the task panel
     pub renaming: Option<crate::panel::Renaming>,
@@ -749,6 +754,8 @@ impl App {
             peek: None,
             drag: None,
             drag_task: None,
+            drag_to: None,
+            drag_next: None,
             renaming: None,
             drag_due: None,
             due_plan: None,

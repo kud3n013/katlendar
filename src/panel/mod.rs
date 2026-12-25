@@ -66,20 +66,6 @@ fn rename_field(ui: &mut egui::Ui, r: &mut Renaming, size: f32) -> Option<bool> 
     Some(ended != subtasks::Field::Dropped)
 }
 
-/// 0..1 towards `on`, easing out over `motion::NORMAL`; at rest at once
-/// while animations are off.
-fn eased(ctx: &egui::Context, id: egui::Id, on: bool) -> f32 {
-    ctx.animate_bool_with_time_and_easing(
-        id,
-        on,
-        motion::NORMAL.secs(),
-        egui::emath::easing::cubic_out,
-    )
-}
-
-/// How long a task let go at its new place glows, in seconds.
-const SETTLE_S: f64 = 0.7;
-
 /// A task's subtasks unfolded under its row, from where its name starts,
 /// with one's words changed in place in `typing`. Gives back what was done.
 fn subtask_rows(
@@ -113,6 +99,29 @@ fn subtask_rows(
     })
     .inner
 }
+
+/// Where a task carried over the panel would land.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DropAt {
+    /// the section, by its key
+    key: String,
+    /// the list it would go to, when that is what the section is
+    list: Option<u64>,
+    /// the row it would go to; None in a list that is folded or sorted
+    slot: Option<Slot>,
+}
+
+/// A place among a section's rows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Slot {
+    Before(u64),
+    End,
+    /// in another list
+    Away,
+}
+
+/// A task carried over a section, and its rows making room.
+type Carried = (u64, motion::Room<Slot>);
 
 /// Which of `rows` (tasks, and how many each is under) a task `held` goes
 /// beside when it is let go at `near`: `near`, or the one over it on the
@@ -343,6 +352,13 @@ impl App {
         let open = self.data.prefs.sidebar_open;
         let right = self.data.prefs.sidebar_side == PanelSide::Right;
         self.ui_new_list(ctx);
+        // one place for the whole panel, so the list left closes just as
+        // the other opens
+        if self.drag_task.is_none() {
+            (self.drag_to, self.drag_next) = (None, None);
+        } else if let Some(next) = self.drag_next.take() {
+            self.drag_to = next;
+        }
         // closed, it folds to a strip of list icons; in between, the panel
         // grows out of the strip or shrinks back into it
         let mut t = motion::ease_in_out(ctx.animate_bool_with_time(
@@ -1091,6 +1107,11 @@ impl App {
             self.morph.scroll = out.state.clamped_offset().y;
         }
         self.morph.view = Some(out.inner_rect.y_range());
+        // carried out of the panel
+        let inside = ui.rect_contains_pointer(out.inner_rect);
+        if self.drag_task.is_some() && !inside && self.drag_next.is_none() {
+            self.drag_next = Some(None);
+        }
     }
 
     /// One collapsible group of tasks with its heading.
@@ -1311,10 +1332,9 @@ impl App {
             ctx.animate_bool_with_time(ids::section_open(key), !collapsed, motion::NORMAL.secs());
         // A task held over the rows goes where it is let go, in the panel's
         // own order: one of this section's, or one from another list, which
-        // moves to this one there. The row held lifts out of its place and a
+        // moves to this one there. The row held folds out of its place and a
         // landing slot opens where it would go, the rows under it sliding
-        // down to make room. `target` is the row the slot is before (None:
-        // after the last), as worked out last frame.
+        // down to make room.
         let place = self.drag_task.filter(|t| {
             self.sort_by == 0
                 && !collapsed
@@ -1325,7 +1345,39 @@ impl App {
         let gen_id = ids::drop_gap((key, "gen"));
         // a drop starts the rows' motion afresh, so nothing slides back
         let gen: u32 = ctx.data(|d| d.get_temp(gen_id)).unwrap_or(0);
-        let target: Option<Option<u64>> = place.and_then(|_| ctx.data(|d| d.get_temp(slot_id)));
+        // the task carried here, or let go elsewhere a moment ago, and the
+        // rows making room for it
+        let time = ctx.input(|i| i.time);
+        let mut carried: Option<Carried> = ctx.data(|d| d.get_temp(slot_id));
+        if let Some(t) = place.filter(|t| carried.as_ref().is_none_or(|c| c.0 != *t)) {
+            carried = Some((t, Default::default()));
+        }
+        let here = self.drag_to.clone().filter(|to| to.key == key);
+        let own = place.is_some_and(|t| items.contains(&t));
+        if let Some(c) = &mut carried {
+            // it leaves its list for another one; a day's group keeps it
+            let leaves = |to: &DropAt| own && list.is_some() && to.list.is_some();
+            let to = match &self.drag_to {
+                _ if place.is_none() => None,
+                Some(to) if to.key == key => to.slot,
+                Some(to) if leaves(to) => Some(Slot::Away),
+                _ => None,
+            };
+            c.1.aim(time, to);
+            if c.1.moving(time) {
+                ctx.request_repaint();
+            }
+            ctx.data_mut(|d| {
+                if c.1.moving(time) || place.is_some() {
+                    d.insert_temp(slot_id, c.clone());
+                } else {
+                    d.remove_temp::<Carried>(slot_id);
+                }
+            });
+        }
+        let mover = carried.as_ref().map(|c| c.0);
+        let open = |at: Slot| carried.as_ref().map_or(0.0, |c| c.1.open(time, at));
+        let out = carried.as_ref().map_or(0.0, |c| c.1.out(time));
         let row_h: f32 = ctx.data(|d| d.get_temp(ids::drag_row_h())).unwrap_or(40.0);
         // in a list, tasks that are subtasks on their server come under
         // their parent; a day's group shows each where it is due
@@ -1333,26 +1385,59 @@ impl App {
             Some(_) => self.data.nested(items),
             None => items.iter().map(|id| (*id, 0)).collect(),
         };
-        // the rows other than the one held, where they are drawn
+        // those under the one held on its server go along with it, but not
+        // to another list
+        let nested = rows.iter().any(|r| r.1 > 0);
+        let under = |id: Option<u64>| -> Vec<u64> {
+            match rows.iter().position(|r| Some(r.0) == id) {
+                Some(at) => rows[at + 1..]
+                    .iter()
+                    .take_while(|r| r.1 > rows[at].1)
+                    .map(|r| r.0)
+                    .collect(),
+                None => vec![],
+            }
+        };
+        let along = under(mover);
+        let stays = own && here.is_some();
+        let tall = |id: u64| ids::drop_gap(("tall", id));
+        let tall_of = |id: u64| ctx.data(|d| d.get_temp::<f32>(tall(id))).unwrap_or(row_h);
+        let space = ui.spacing().item_spacing.y;
+        // and unfold again under the one let go a moment ago
+        let just = ctx.data(|d| d.get_temp::<(u64, f64)>(ids::just_moved()));
+        let (back, unfolds) = match just {
+            Some((t, at)) => (under(Some(t)), motion::unfolding(time - at)),
+            None => (vec![], 0.0),
+        };
+        // the rows other than those carried, where they are drawn
         let mut others: Vec<(u64, Rect)> = vec![];
-        let mut drawn: Vec<Rect> = vec![];
         if a > 0.0 {
             ui.scope(|ui| {
                 ui.set_opacity(a);
                 for &(id, depth) in &rows {
-                    let open = target == Some(Some(id));
-                    if let Some(r) = self.landing(ui, ids::drop_gap((key, gen, id)), open, row_h) {
-                        drawn.push(r);
-                    }
+                    self.landing(ui, open(Slot::Before(id)), row_h);
                     let held = place == Some(id);
-                    // out of the list while it is carried over it; a faint
-                    // placeholder while it is carried elsewhere
-                    let lift = eased(
-                        ctx,
-                        ids::drop_gap((key, gen, "lift", id)),
-                        held && target.is_some(),
-                    );
-                    let dim = eased(ctx, ids::drop_gap((key, gen, "dim", id)), held);
+                    let goes = along.contains(&id);
+                    let goes_id = ids::drop_gap((key, gen, "along", id));
+                    let gone = match depth {
+                        0 => 0.0,
+                        _ => motion::eased(ctx, goes_id, goes && stays),
+                    };
+                    let h = if mover == Some(id) {
+                        row_h
+                    } else {
+                        tall_of(id)
+                    };
+                    // out of the list while it is carried over the lists; a
+                    // faint placeholder while it is carried elsewhere
+                    let lift = if mover == Some(id) {
+                        out
+                    } else if back.contains(&id) {
+                        unfolds.max(gone)
+                    } else {
+                        gone
+                    };
+                    let dim = motion::eased(ctx, ids::drop_gap((key, gen, "dim", id)), held);
                     // a subtask on its server is further in than its parent
                     let x = crate::subtasks::inset(depth, ui.available_width());
                     let room = Rect::from_min_max(
@@ -1361,17 +1446,33 @@ impl App {
                     );
                     let r = ui
                         .scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
-                            self.carried_row(ui, ctx, id, key, tint, lift, dim)
+                            self.carried_row(ui, ctx, id, key, tint, (lift, dim, h))
                         })
                         .inner;
-                    drawn.push(r);
-                    if !held {
+                    // what is folded away takes its space along
+                    ui.add_space(-space * lift);
+                    if nested && lift <= 0.0 {
+                        ctx.data_mut(|d| d.insert_temp(tall(id), r.height()));
+                    }
+                    if mover != Some(id) && !(goes && stays) {
                         others.push((id, r));
                     }
                 }
                 // a list always says something under its heading
-                if items.is_empty() && list.is_some() {
-                    ui.horizontal(|ui| {
+                // while it has none: not once one is carried in, and already
+                // when its only one is carried off
+                let bare = match items {
+                    [] => 1.0 - open(Slot::End),
+                    [one] if mover == Some(*one) => open(Slot::Away),
+                    _ => 0.0,
+                };
+                if bare > 0.0 && list.is_some() {
+                    let top = ui.cursor().min;
+                    let mut line = ui.new_child(
+                        egui::UiBuilder::new().max_rect(ui.max_rect().with_min_y(top.y)),
+                    );
+                    line.multiply_opacity(bare);
+                    line.horizontal(|ui| {
                         // under the heading's icon
                         ui.add_space(ROW_PAD);
                         ui.label(
@@ -1380,68 +1481,46 @@ impl App {
                                 .color(muted),
                         );
                     });
-                    ui.add_space(theme::space::TIGHT);
+                    let tall = line.min_rect().bottom() - top.y + space;
+                    ui.add_space((tall + theme::space::TIGHT) * bare);
                 }
-                let open = target == Some(None);
-                if let Some(r) = self.landing(ui, ids::drop_gap((key, gen, "end")), open, row_h) {
-                    drawn.push(r);
-                }
+                self.landing(ui, open(Slot::End), row_h);
             });
             ui.add_space(theme::space::SNUG * a);
         }
-        // where the slot goes next: before the first row whose middle is
-        // under the pointer, as the rows are drawn now
-        let mut now: Option<Option<u64>> = None;
-        if let (Some(_), Some(pos)) = (place, ctx.input(|i| i.pointer.latest_pos())) {
-            let span = drawn
-                .iter()
-                .fold(Rect::NOTHING, |u, r| u.union(*r))
-                .expand2(vec2(ROW_WASH, theme::space::SNUG));
-            if !others.is_empty() && ui.rect_contains_pointer(span) {
+        // Under the pointer, this section says where the slot goes next: before
+        // the first row whose middle is under the pointer, as the rows are
+        // drawn now. Over one where the task can't go there is none.
+        let area = Rect::from_min_max(r.min, pos2(r.max.x, ui.cursor().min.y.max(r.max.y)))
+            .expand2(vec2(ROW_WASH, theme::space::HAIR));
+        let pos = ctx.input(|i| i.pointer.latest_pos());
+        if let Some(pos) =
+            pos.filter(|_| self.drag_task.is_some() && ui.rect_contains_pointer(area))
+        {
+            let slot = place.map(|_| {
                 let rects: Vec<Rect> = others.iter().map(|o| o.1).collect();
-                let slot = crate::controls::drop_slot(&rects, pos.y);
-                now = Some(others.get(slot).map(|o| o.0));
-                // the card under the pointer shows it has found a place
-                ctx.data_mut(|d| d.insert_temp(ids::drag_over_slot(), true));
+                let next = others.get(crate::controls::drop_slot(&rects, pos.y));
+                next.map_or(Slot::End, |o| Slot::Before(o.0))
+            });
+            let at = (slot.is_some() || drop_task.is_some()).then(|| DropAt {
+                key: key.into(),
+                list,
+                slot,
+            });
+            if at != self.drag_to {
+                ctx.request_repaint();
             }
+            self.drag_next = Some(at);
         }
-        match now {
-            Some(t) => {
-                ctx.data_mut(|d| d.insert_temp(slot_id, t));
-            }
-            None => {
-                ctx.data_mut(|d| d.remove_temp::<Option<u64>>(slot_id));
-            }
-        }
-        let placed: Option<(u64, bool)> = now.zip(place).map(|(t, held)| {
-            let (near, after) = match t {
-                Some(next) => (next, false),
-                None => (others[others.len() - 1].0, true),
-            };
-            // under a parent it goes after the whole of what it is not under
-            let beside = beside(&rows, held, near);
-            (beside, after || beside != near)
-        });
-        let released = ctx.input(|i| i.pointer.any_released());
-        if let (Some(tid), Some((next_to, after)), true) = (place, placed, released) {
-            if items.contains(&tid) {
-                let _ = self.act(Command::MoveTask {
-                    id: tid,
-                    next_to,
-                    after,
-                    list: None,
-                });
-                self.landed(ctx, key, tid);
-                return;
-            }
+        if here.is_some() {
+            // the card under the pointer shows it has found a place
+            ctx.data_mut(|d| d.insert_temp(ids::drag_over_slot(), true));
         }
         // a list is flat on the panel like every section; while a task from
         // another list is held, it shows as a card to drop it on, lit up
         // while the task is over it
-        if let Some(lid) = list {
-            let area = Rect::from_min_max(r.min, pos2(r.max.x, ui.cursor().min.y.max(r.max.y)))
-                .expand2(vec2(ROW_WASH, theme::space::HAIR));
-            let over = drop_task.is_some() && ui.rect_contains_pointer(area);
+        if list.is_some() {
+            let over = drop_task.is_some() && here.is_some();
             let held = ctx.animate_bool_with_time(
                 ids::section_drop((key, "held")),
                 drop_task.is_some(),
@@ -1465,64 +1544,55 @@ impl App {
                     ),
                 );
             }
-            let Some(tid) = drop_task.filter(|_| over) else {
-                return;
-            };
-            if released {
-                match placed {
-                    // among its tasks: there, in this list
-                    Some((next_to, after)) => {
-                        let _ = self.act(Command::MoveTask {
-                            id: tid,
-                            next_to,
-                            after,
-                            list: Some(lid),
-                        });
-                        self.landed(ctx, key, tid);
-                    }
-                    None => {
-                        self.move_to_list(tid, lid);
-                        self.drag_task = None;
-                    }
-                }
-                self.say(ctx, trf("Moved to {}", &[&name]), true);
-            }
+        }
+        // let go in the panel, it goes where the slot is
+        let released = ctx.input(|i| i.pointer.any_released());
+        let inside = pos.is_some_and(|p| ui.clip_rect().contains(p));
+        let (Some(tid), Some(to)) = (place.or(drop_task), here.filter(|_| released && inside))
+        else {
+            return;
+        };
+        let beside = match to.slot {
+            Some(Slot::Before(next)) => Some((next, false)),
+            Some(_) => others.last().map(|o| (o.0, true)),
+            None => None,
+        };
+        let into = list.filter(|_| drop_task.is_some());
+        if let Some((near, after)) = beside {
+            // under a parent it goes after the whole of what it is not under
+            let next_to = self::beside(&rows, tid, near);
+            let _ = self.act(Command::MoveTask {
+                id: tid,
+                next_to,
+                after: after || next_to != near,
+                list: into,
+            });
+        } else if let Some(lid) = into {
+            self.move_to_list(tid, lid);
+        }
+        self.landed(ctx, key, tid);
+        if into.is_some() {
+            self.say(ctx, trf("Moved to {}", &[&name]), true);
         }
     }
 
-    /// The gap a carried task would land in, opening (eased) where `open`
-    /// says, `h` tall when open: a squircle washed in the accent. Gives
-    /// where it is while it takes room.
-    fn landing(&self, ui: &mut egui::Ui, id: egui::Id, open: bool, h: f32) -> Option<Rect> {
-        let t = eased(ui.ctx(), id, open);
+    /// The gap a carried task would land in, `t` (0..1) of the way to its
+    /// height `h`: a squircle washed in the accent.
+    fn landing(&self, ui: &mut egui::Ui, t: f32, h: f32) {
         if t <= 0.0 {
-            return None;
+            return;
         }
         let w = ui.available_width();
         let (r, _) = ui.allocate_exact_size(vec2(w, h * t), Sense::hover());
+        // the space after it opens along with it
+        ui.add_space(-ui.spacing().item_spacing.y * (1.0 - t));
         let slot = r.shrink2(vec2(0.0, 1.0)).expand2(vec2(ROW_WASH, 0.0));
-        if slot.height() > 2.0 {
-            let accent = self.pal.accent;
-            fill_squircle(
-                ui.painter(),
-                slot,
-                theme::radius::BLOCK,
-                accent.gamma_multiply(0.10 * t),
-            );
-            crate::stroke_squircle(
-                ui.painter(),
-                slot.shrink(0.5),
-                theme::radius::BLOCK,
-                Stroke::new(theme::stroke::HAIR, accent.gamma_multiply(0.6 * t)),
-            );
-        }
-        Some(r)
+        crate::controls::paint_slot(ui.painter(), slot, self.pal.accent, t);
     }
 
     /// A task's row while it may be carried: as usual at rest, faded to a
     /// placeholder by `dim`, and folded away by `lift` (both 0..1), its
-    /// height closing from the bottom. Gives where it is drawn.
-    #[allow(clippy::too_many_arguments)]
+    /// height `h` closing from the bottom. Gives where it is drawn.
     fn carried_row(
         &mut self,
         ui: &mut egui::Ui,
@@ -1530,8 +1600,7 @@ impl App {
         id: u64,
         key: &str,
         tint: Color32,
-        lift: f32,
-        dim: f32,
+        (lift, dim, h): (f32, f32, f32),
     ) -> Rect {
         if lift <= 0.0 {
             return ui
@@ -1541,7 +1610,6 @@ impl App {
                 })
                 .inner;
         }
-        let h: f32 = ctx.data(|d| d.get_temp(ids::drag_row_h())).unwrap_or(40.0);
         let shown = (h * (1.0 - lift)).max(0.0);
         let top = ui.cursor().min;
         let w = ui.available_width();
@@ -1567,7 +1635,7 @@ impl App {
         ctx.data_mut(|d| {
             let gen = d.get_temp_mut_or_default::<u32>(gen_id);
             *gen = gen.wrapping_add(1);
-            d.remove_temp::<Option<u64>>(ids::drop_gap((key, "slot")));
+            d.remove_temp::<Carried>(ids::drop_gap((key, "slot")));
             d.insert_temp(ids::just_moved(), (task, now));
         });
         self.drag_task = None;
@@ -2092,25 +2160,12 @@ impl App {
                 ctx.data_mut(|d| d.insert_temp(ids::drag_row_h(), h));
             }
             let just = ctx.data(|d| d.get_temp::<(u64, f64)>(ids::just_moved()));
-            if let Some((_, at)) = just.filter(|j| j.0 == id && motion::on()) {
-                let age = ctx.input(|i| i.time) - at;
-                if age < SETTLE_S {
-                    let k = 1.0 - (age / SETTLE_S) as f32;
-                    let k = k * k;
-                    let accent = self.pal.accent;
-                    ui.painter().set(
-                        settle,
-                        egui::Shape::convex_polygon(
-                            crate::squircle_points(
-                                inner.response.rect.expand2(vec2(ROW_WASH, 0.0)),
-                                theme::radius::BLOCK,
-                            ),
-                            accent.gamma_multiply(0.16 * k),
-                            Stroke::new(theme::stroke::HAIR, accent.gamma_multiply(0.7 * k)),
-                        ),
-                    );
-                    ctx.request_repaint();
-                }
+            let age = just.map(|(j, at)| (j == id, ctx.input(|i| i.time) - at));
+            if let Some(k) = age.filter(|a| a.0).and_then(|a| motion::settling(a.1)) {
+                let r = inner.response.rect.expand2(vec2(ROW_WASH, 0.0));
+                let glow = crate::controls::settle_glow(r, self.pal.accent, k);
+                ui.painter().set(settle, glow);
+                ctx.request_repaint();
             }
             let hovered = ui.rect_contains_pointer(inner.response.rect);
             let glow = ctx.animate_bool_with_time(
