@@ -8,12 +8,12 @@
 //! the text's ([`crate::checklist`]).
 
 use crate::checklist::{Checklist, Item, Spot};
-use crate::controls::{paint_drop_line, Reorder};
+use crate::controls::{self, Reorder};
 use crate::markdown::{self, Look, BOX};
 use crate::notes::Span;
 use crate::theme::{self, Palette};
 use crate::views::{context_menu, Menu};
-use crate::{icons, ids, tr};
+use crate::{icons, ids, motion, tr};
 use eframe::egui::{self, pos2, vec2, Align2, FontId, Id, Margin, Rect, Sense, Stroke};
 use std::collections::{HashMap, HashSet};
 
@@ -190,12 +190,36 @@ pub fn inset(depth: usize, width: f32) -> f32 {
 #[derive(Clone, Debug, Default)]
 struct Kept {
     folded: HashSet<u64>,
-    /// where the row carried would go
-    carried: Option<Spot>,
+    /// the item carried, with all under it
+    held: Option<usize>,
+    /// where it would go
+    to: Option<Landing>,
+    /// the rows making room for it
+    room: motion::Room<Gap>,
+    /// one more after each drop, so the slot starts afresh at its level
+    gen: u32,
+    /// the item let go last, and when
+    settled: Option<(usize, f64)>,
     /// how tall the rows were in a list `wide`, so those out of sight are
     /// not drawn
     tall: HashMap<u64, f32>,
     wide: f32,
+}
+
+/// Where rows make room for the one carried: over an item's row or under it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Gap {
+    Before(usize),
+    After(usize),
+}
+
+/// Where the item carried would land.
+#[derive(Clone, Copy, Debug)]
+struct Landing {
+    spot: Spot,
+    gap: Gap,
+    /// how far in
+    x: f32,
 }
 
 /// What an item is known by while its text stands: its words, and which
@@ -231,6 +255,12 @@ pub struct Rows<'a> {
     act: Option<NoteAct>,
     /// a new item's field was drawn
     asked: bool,
+    /// how far what is carried is folded out of the list (0..1)
+    lift: f32,
+    /// how tall that is, with the space after each row
+    block: f32,
+    /// under the rows, for the glow of the one let go
+    glow: egui::layers::ShapeIdx,
 }
 
 /// How rows are set.
@@ -292,6 +322,9 @@ impl<'a> Rows<'a> {
             kept.folded.remove(&keys[i]);
         }
         let nested = list.items.iter().any(|i| i.parent.is_some());
+        kept.held = kept.held.filter(|i| *i < list.items.len());
+        let now = ui.input(|i| i.time);
+        let lift = kept.held.map_or(0.0, |_| kept.room.out(now));
         Rows {
             list,
             pal,
@@ -309,7 +342,60 @@ impl<'a> Rows<'a> {
             shown: vec![],
             act: None,
             asked: false,
+            lift,
+            block: 0.0,
+            glow: ui.painter().add(egui::Shape::Noop),
         }
+    }
+
+    /// Whether item `i` is the one carried, or under it.
+    fn carried(&self, i: usize) -> bool {
+        let held = self.kept.held;
+        held.is_some_and(|h| (h..self.list.items[h].next).contains(&i))
+    }
+
+    /// How tall what is carried was, with the space after each row.
+    fn block(&self, space: f32) -> f32 {
+        let mut tall = 0.0;
+        let Some(held) = self.kept.held else {
+            return tall;
+        };
+        let mut i = held;
+        while i < self.list.items[held].next {
+            tall += self.kept.tall.get(&self.keys[i]).map_or(0.0, |t| t + space);
+            // what is folded away takes no room
+            i = if self.folded(i) {
+                self.list.items[i].next
+            } else {
+                i + 1
+            };
+        }
+        tall
+    }
+
+    /// The room made at `at` for the item carried, opening or closing.
+    fn gap(&mut self, ui: &mut egui::Ui, at: Gap) {
+        let t = self.kept.room.open(ui.input(|i| i.time), at);
+        if t <= 0.0 {
+            return;
+        }
+        let space = std::mem::take(&mut ui.spacing_mut().item_spacing.y);
+        if self.block == 0.0 {
+            self.block = self.block(space);
+        }
+        let (_, r) = ui.allocate_space(vec2(self.width, self.block * t));
+        ui.spacing_mut().item_spacing.y = space;
+        // carried to the side, it slides over to its new level
+        let x = self.kept.to.map_or(0.0, |to| to.x);
+        let side = self.id.with(("side", self.kept.gen));
+        let x = ui
+            .ctx()
+            .animate_value_with_time(side, x, motion::HOVER.secs());
+        let slot = Rect::from_min_max(
+            pos2(self.left + x + self.arrows - theme::space::TIGHT, r.top()),
+            pos2(r.right(), r.bottom() - space),
+        );
+        controls::paint_slot(ui.painter(), slot, self.pal.accent, t);
     }
 
     fn folded(&self, i: usize) -> bool {
@@ -438,14 +524,22 @@ impl<'a> Rows<'a> {
 
     /// Draws item `index`, `depth` list lines in, with its words `s`.
     pub fn row(&mut self, ui: &mut egui::Ui, index: usize, depth: usize, s: &[Span]) {
+        self.up_to(ui, self.list.items[index].line);
+        self.gap(ui, Gap::Before(index));
+        self.row_of(ui, index, depth, s);
+        self.gap(ui, Gap::After(index));
+    }
+
+    fn row_of(&mut self, ui: &mut egui::Ui, index: usize, depth: usize, s: &[Span]) {
         let item: &Item = &self.list.items[index];
-        self.up_to(ui, item.line);
         let x = self.inset(depth);
         let typed = self.typing.as_ref().map(|t| t.of) == Some(Typed::Item(index));
         let key = self.keys[index];
-        if let Some(tall) = self.kept.tall.get(&key).filter(|_| self.live && !typed) {
+        let lift = if self.carried(index) { self.lift } else { 0.0 };
+        let tall = self.kept.tall.get(&key).copied();
+        if let Some(tall) = tall.filter(|_| self.live && !typed && lift <= 0.0) {
             // out of sight it only takes its room
-            let r = Rect::from_min_size(ui.cursor().min, vec2(self.width, *tall));
+            let r = Rect::from_min_size(ui.cursor().min, vec2(self.width, tall));
             if !ui.is_rect_visible(r.expand(tall + 100.0)) {
                 ui.allocate_space(r.size());
                 self.order.unseen(r);
@@ -486,6 +580,33 @@ impl<'a> Rows<'a> {
                 });
             });
         };
+        if let Some(tall) = tall.filter(|_| lift > 0.0) {
+            // carried: it fades and folds out of the list, from the bottom
+            let space = std::mem::take(&mut ui.spacing_mut().item_spacing.y);
+            let room = vec2(self.width, (tall + space) * (1.0 - lift));
+            let mut fold_up = |me: &mut Self, ui: &mut egui::Ui| {
+                let (_, r) = ui.allocate_space(room);
+                if room.y > 0.0 && ui.is_rect_visible(r) {
+                    let full = Rect::from_min_size(r.min, vec2(me.width, tall));
+                    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(full));
+                    ui.set_clip_rect(r.intersect(ui.clip_rect()));
+                    ui.multiply_opacity(1.0 - lift);
+                    draw(me, &mut ui);
+                }
+                r
+            };
+            if self.kept.held == Some(index) {
+                let mut order = std::mem::replace(&mut self.order, Reorder::new(ui, self.id));
+                order.row(ui, |ui| _ = fold_up(self, ui));
+                self.order = order;
+            } else {
+                let r = fold_up(self, ui);
+                self.order.unseen(r);
+            }
+            ui.spacing_mut().item_spacing.y = space;
+            self.shown.push((index, x));
+            return;
+        }
         if self.live {
             let mut order = std::mem::replace(&mut self.order, Reorder::new(ui, self.id));
             let resp = order.row(ui, |ui| draw(self, ui));
@@ -536,15 +657,19 @@ impl<'a> Rows<'a> {
 
     /// Where the row carried goes, dropped before the `slot`th row: its
     /// level is the one it had, and one more for each step to the side, as
-    /// far as its new neighbours allow. With how far in that is.
-    fn landing(&self, from: usize, slot: usize, aside: f32) -> Option<(Spot, f32)> {
+    /// far as its new neighbours allow.
+    fn landing(&self, from: usize, slot: usize, aside: f32) -> Option<Landing> {
         let items = &self.list.items;
         let own = from..items[from].next;
         let rest = |r: &&(usize, f32)| !own.contains(&r.0);
         let above = self.shown[..slot].iter().rev().find(rest).map(|r| r.0);
         let below = self.shown[slot..].iter().find(rest).map(|r| r.0);
         let Some(above) = above else {
-            return below.map(|b| (Spot::Before(b), 0.0));
+            return below.map(|b| Landing {
+                spot: Spot::Before(b),
+                gap: Gap::Before(b),
+                x: 0.0,
+            });
         };
         let least = below.map_or(0, |b| items[b].depth);
         let most = items[above].depth + 1;
@@ -560,7 +685,12 @@ impl<'a> Rows<'a> {
                 .find(|i| items[*i].depth == depth)?;
             Spot::After(beside)
         };
-        Some((spot, self.inset(depth)))
+        let gap = match spot {
+            Spot::Before(b) => Gap::Before(b),
+            _ => Gap::After(above),
+        };
+        let x = self.inset(depth);
+        Some(Landing { spot, gap, x })
     }
 
     /// Draws what comes after the last item, and gives back what was done.
@@ -583,29 +713,123 @@ impl<'a> Rows<'a> {
         } else if self.order.clicked && self.act.is_none() {
             self.act = Some(NoteAct::Clicked);
         }
+        if let Some((words, _)) = &crate::testaid::get().drag {
+            let row = self.shown.iter().position(|r| {
+                let item = &self.list.items[r.0];
+                self.live && item.text == *words
+            });
+            row.into_iter().for_each(|row| self.order.hold(row));
+        }
         if let Some(row) = self.order.held() {
             let from = self.shown.get(row).map(|r| r.0);
-            match self.order.carried(ui) {
-                Some((slot, aside)) => {
-                    let to = from.and_then(|f| self.landing(f, slot, aside));
-                    self.kept.carried = to.map(|t| t.0);
-                    if let Some((_, x)) =
-                        to.filter(|t| self.list.place(from.unwrap_or(0), t.0).is_some())
-                    {
-                        let accent = self.pal.accent;
-                        let left = self.left + x + self.arrows;
-                        paint_drop_line(ui.painter(), self.order.rows(), slot, left, accent);
-                    }
-                }
-                None => {
-                    if let (Some(f), Some(s)) = (from, self.kept.carried.take()) {
-                        self.act = Some(NoteAct::Place(f, s));
-                    }
-                }
+            match (from, self.order.carried(ui)) {
+                (Some(from), Some((slot, aside))) => self.carry(ui, from, slot, aside),
+                (Some(from), None) => self.let_go(ui, from),
+                (None, _) => self.rest(),
             }
+        } else if self.kept.held.is_some() {
+            self.rest();
         }
+        self.settle(ui);
         ui.data_mut(|d| d.insert_temp(self.id, self.kept));
         self.act
+    }
+
+    /// Item `from` is held: where it goes, and the card under the pointer.
+    fn carry(&mut self, ui: &egui::Ui, from: usize, slot: usize, aside: f32) {
+        let ctx = ui.ctx();
+        if self.kept.held != Some(from) {
+            self.rest();
+            self.kept.held = Some(from);
+        }
+        let to = self.landing(from, slot, aside);
+        let now = ctx.input(|i| i.time);
+        self.kept.room.aim(now, to.map(|to| to.gap));
+        if self.kept.room.moving(now) {
+            ctx.request_repaint();
+        }
+        self.kept.to = to;
+        let Some(pos) = ctx.input(|i| i.pointer.latest_pos()) else {
+            return;
+        };
+        let item = &self.list.items[from];
+        let words = crate::notes::plain(&crate::notes::inline(&item.text));
+        let under = item.total_under(from);
+        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, ids::ghost()));
+        let r = Rect::from_min_size(pos + vec2(10.0, 8.0), vec2(230.0, 34.0));
+        // an editor's window is narrow, and the card stays inside it
+        let over = r.right() + theme::space::SNUG - ctx.content_rect().right();
+        let r = r.translate(vec2(-over.clamp(0.0, 230.0), 0.0));
+        controls::paint_card(&p, r, self.pal, self.pal.accent, 1.0);
+        let font = FontId::proportional(theme::size::LABEL);
+        let mut right = r.right() - 10.0;
+        if under > 0 {
+            let count = format!("{}/{under}", item.done_under);
+            let (at, end) = (pos2(right, r.center().y), Align2::RIGHT_CENTER);
+            let drawn = p.text(at, end, count, font.clone(), self.pal.muted);
+            right = drawn.left() - theme::space::SNUG;
+        }
+        p.with_clip_rect(Rect::from_min_max(r.min, pos2(right, r.bottom())))
+            .text(
+                pos2(r.left() + 10.0, r.center().y),
+                Align2::LEFT_CENTER,
+                words,
+                font,
+                self.pal.text,
+            );
+    }
+
+    /// Item `from` was let go: it goes where the gap is, and glows there.
+    fn let_go(&mut self, ui: &egui::Ui, from: usize) {
+        if let Some(to) = self.kept.to {
+            self.act = Some(NoteAct::Place(from, to.spot));
+            let items = &self.list.items;
+            let at = match to.spot {
+                Spot::Before(i) => i,
+                Spot::After(i) | Spot::Under(i) => items[i].next,
+            };
+            let own = items[from].next - from;
+            let at = if at > from { at - own } else { at };
+            self.kept.settled = Some((at, ui.input(|i| i.time)));
+            // put into one that is folded, it is not lost from sight
+            if let Spot::Under(i) = to.spot {
+                self.kept.folded.remove(&self.keys[i]);
+            }
+            ui.ctx().request_repaint();
+        }
+        self.rest();
+    }
+
+    /// Nothing is carried any more, and the next motion starts afresh.
+    fn rest(&mut self) {
+        self.kept.held = None;
+        self.kept.to = None;
+        self.kept.room = Default::default();
+        self.kept.gen = self.kept.gen.wrapping_add(1);
+    }
+
+    /// The item let go last glows for a moment at its new place.
+    fn settle(&mut self, ui: &egui::Ui) {
+        let Some((item, at)) = self.kept.settled else {
+            return;
+        };
+        let Some(k) = motion::settling(ui.input(|i| i.time) - at) else {
+            self.kept.settled = None;
+            return;
+        };
+        // in the frame it is let go the rows are still the old ones
+        let row = self.shown.iter().position(|r| r.0 == item);
+        if let Some(row) = row.filter(|_| self.act.is_none()) {
+            let r = self.order.rows()[row];
+            let left = self.left + self.shown[row].1 + self.arrows - theme::space::TIGHT;
+            let r = Rect::from_min_max(
+                pos2(left, r.top()),
+                pos2(self.left + self.width, r.bottom()),
+            );
+            ui.painter()
+                .set(self.glow, controls::settle_glow(r, self.pal.accent, k));
+        }
+        ui.ctx().request_repaint();
     }
 
     /// A thin line down from each item's arrow along all that is under it,
@@ -616,11 +840,12 @@ impl<'a> Rows<'a> {
         let mut over: Vec<(usize, usize)> = vec![];
         let line = |(i, row): (usize, usize), last: usize| {
             let x = self.shown[row].1;
-            if last > row && x <= self.width * 0.3 {
-                let _ = i;
+            let (top, end) = (rows[row].top() + self.line(ui), rows[last].bottom());
+            // none along what is carried away
+            if last > row && x <= self.width * 0.3 && end > top && !self.carried(i) {
                 ui.painter().vline(
                     self.left + x + ARROW / 2.0,
-                    rows[row].top() + self.line(ui)..=rows[last].bottom() - theme::space::HAIR,
+                    top..=end - theme::space::HAIR,
                     Stroke::new(theme::stroke::HAIR, self.pal.border),
                 );
             }

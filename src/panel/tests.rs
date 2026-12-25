@@ -156,26 +156,21 @@ fn carry(h: &mut Harness<'static, App>, from: egui::Pos2, to: egui::Pos2) {
     }
 }
 
+fn let_go(h: &mut Harness<'static, App>, at: egui::Pos2) {
+    h.input_mut().events.push(egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Default::default(),
+    });
+    h.run_steps(3);
+}
+
 /// Holds the left button at `from` and lets go at `to`, moving there in
 /// steps as a hand does.
 fn drag(h: &mut Harness<'static, App>, from: egui::Pos2, to: egui::Pos2) {
-    let button = |pos, pressed| egui::Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: Default::default(),
-    };
-    h.input_mut().events.push(egui::Event::PointerMoved(from));
-    h.run();
-    h.input_mut().events.push(button(from, true));
-    h.run();
-    for i in 1..=8 {
-        let at = from + (to - from) * (i as f32 / 8.0);
-        h.input_mut().events.push(egui::Event::PointerMoved(at));
-        h.run();
-    }
-    h.input_mut().events.push(button(to, false));
-    h.run_steps(3);
+    carry(h, from, to);
+    let_go(h, to);
 }
 
 /// Where a task is in the panel's own order.
@@ -266,6 +261,173 @@ fn subtasks_tick_and_drag_into_another_order() {
     );
 }
 
+/// A subtask that is carried folds out of the list with those under it, and
+/// the others make room where it would land. Let go, it takes that room and
+/// nothing else moves.
+#[test]
+fn a_carried_subtask_makes_room_where_it_lands() {
+    let mut h = panel(vec2(500.0, 1800.0), true);
+    let title = "Send the invoice";
+    let id = h.state().data.tasks[place(&h, title)].id;
+    // out of the pinned groups, so it shows once
+    h.state_mut().data.task_mut(id).unwrap().due = None;
+    h.state_mut().data.task_mut(id).unwrap().notes =
+        "- [ ] a one\n  - [ ] b one\n- [ ] a two\n- [ ] a three".into();
+    h.ctx.data_mut(|d| d.insert_temp(ids::subtasks(id), true));
+    h.run_steps(3);
+    let top = |h: &Harness<'static, App>, words: &str| label(h, words).top();
+    let near = |a: f32, b: f32| assert!((a - b).abs() < 1.0, "{a} {b}");
+    let was = ["a one", "b one", "a two", "a three"].map(|w| top(&h, w));
+    let (from, to) = (
+        label(&h, "a one").center(),
+        label(&h, "a two").center() + vec2(0.0, 4.0),
+    );
+    carry(&mut h, from, to);
+    assert!(labels(&h, "a one").is_empty() && labels(&h, "b one").is_empty());
+    near(top(&h, "a two"), was[0]);
+    near(top(&h, "a three"), was[3]);
+    let_go(&mut h, to);
+    assert_eq!(
+        h.state().data.task(id).unwrap().notes,
+        "- [ ] a two\n- [ ] a one\n  - [ ] b one\n- [ ] a three"
+    );
+    let now = ["a two", "a one", "b one", "a three"].map(|w| top(&h, w));
+    near(now[0], was[0]);
+    near(now[1], was[1]);
+    near(now[3], was[3]);
+    // carried to its own place it stays, and the text is as it was
+    let notes = h.state().data.task(id).unwrap().notes.clone();
+    let from = label(&h, "a one").center();
+    carry(&mut h, from, from + vec2(0.0, 5.0));
+    let_go(&mut h, from + vec2(0.0, 5.0));
+    assert_eq!(h.state().data.task(id).unwrap().notes, notes);
+    near(top(&h, "a one"), now[1]);
+}
+
+/// Carries `held` past `next`, frame by frame at 60 a second: the rows slide
+/// aside a little at a time, `last` stays where it is, and nothing jumps at
+/// the drop. `down` is from the words of `next` to past its row's middle.
+fn slides_aside(app: App, [held, next, last]: [&str; 3], down: f32) {
+    let id = app.data.tasks[0].id;
+    let mut h = Harness::builder()
+        .with_size(vec2(500.0, 1800.0))
+        .with_step_dt(1.0 / 60.0)
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut App| app.ui_sidebar(ui), app);
+    h.ctx.data_mut(|d| d.insert_temp(ids::subtasks(id), true));
+    h.run_steps(60);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let tops = |h: &Harness<'static, App>| (label(h, next).top(), label(h, last).top());
+    let rest = tops(&h);
+    let from = label(&h, held).center();
+    let to = pos2(from.x, label(&h, next).center().y + down);
+    let mut seen = vec![];
+    // on past `next` before the first slot is open
+    for n in 0..40 {
+        let event = match n {
+            0 => egui::Event::PointerMoved(from),
+            1 => button(from, true),
+            2..=4 => egui::Event::PointerMoved(from + vec2(0.0, 4.0 * n as f32)),
+            _ => egui::Event::PointerMoved(to),
+        };
+        h.input_mut().events.push(event);
+        h.step();
+        let (x, y) = tops(&h);
+        assert!((y - rest.1).abs() < 1.5, "{n}: {y} {rest:?}");
+        seen.push(x);
+    }
+    assert!(seen[39] < rest.0 - 10.0, "{seen:?} {rest:?}");
+    seen.dedup();
+    assert!(seen.len() > 4, "it moves over many frames: {seen:?}");
+    let jump = seen.windows(2).map(|w| (w[0] - w[1]).abs());
+    let far = rest.0 - seen[seen.len() - 1];
+    assert!(jump.fold(0.0, f32::max) < far * 0.4, "{seen:?}");
+    let end = tops(&h);
+    h.input_mut().events.push(button(to, false));
+    for _ in 0..30 {
+        h.step();
+        let now = tops(&h);
+        assert!((now.0 - end.0).abs() < 1.0 && (now.1 - end.1).abs() < 1.0);
+    }
+}
+
+#[test]
+fn rows_slide_aside_for_what_is_carried() {
+    let app = || {
+        let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
+        app.data.prefs.sidebar_open = true;
+        // out of the pinned groups, so each shows once
+        app.data.tasks.iter_mut().for_each(|t| t.due = None);
+        app
+    };
+    let mut with = app();
+    with.data.tasks[0].notes = "- [ ] a one\n  - [ ] b one\n- [ ] a two\n- [ ] a three".into();
+    slides_aside(with, ["a one", "a two", "a three"], 4.0);
+    let mut plain = app();
+    plain.data.tasks[0].notes = String::new();
+    let titles = [
+        "Send the invoice",
+        "Write the monthly report",
+        "Reply to open emails",
+    ];
+    slides_aside(plain, titles, 26.0);
+    // and with one under it on its server
+    let mut nested = app();
+    nested.data.tasks[0].notes = String::new();
+    nested.data.tasks[0].href = Some("A".into());
+    let slides = nested
+        .data
+        .tasks
+        .iter_mut()
+        .find(|t| t.title == "Prepare slides");
+    slides.unwrap().parent_href = Some("A".into());
+    slides_aside(nested, titles, 26.0);
+}
+
+/// Let go under a subtask that is folded, it unfolds, so what was carried
+/// stays in sight.
+#[test]
+fn a_subtask_put_into_a_folded_one_stays_in_sight() {
+    let mut h = panel(vec2(500.0, 1800.0), true);
+    let id = h.state().data.tasks[place(&h, "Send the invoice")].id;
+    // out of the pinned groups, so it shows once
+    h.state_mut().data.task_mut(id).unwrap().due = None;
+    h.state_mut().data.task_mut(id).unwrap().notes =
+        "- [ ] a one\n  - [ ] b one\n- [ ] a two".into();
+    h.ctx.data_mut(|d| d.insert_temp(ids::subtasks(id), true));
+    h.run_steps(3);
+    let one = label(&h, "a one");
+    let arrow = pos2(one.left() - 26.0, one.center().y);
+    h.input_mut().events.push(egui::Event::PointerMoved(arrow));
+    h.run();
+    for pressed in [true, false] {
+        h.input_mut().events.push(egui::Event::PointerButton {
+            pos: arrow,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        });
+        h.step();
+    }
+    h.run_steps(3);
+    assert!(labels(&h, "b one").is_empty(), "it is folded");
+    let from = label(&h, "a two").center();
+    let to = from + vec2(25.0, 0.0);
+    carry(&mut h, from, to);
+    let_go(&mut h, to);
+    assert_eq!(
+        h.state().data.task(id).unwrap().notes,
+        "- [ ] a one\n  - [ ] b one\n  - [ ] a two"
+    );
+    assert!(label(&h, "b one").top() < label(&h, "a two").top());
+}
+
 /// Tasks that are subtasks on their server are drawn under their parent in
 /// their list, and a task dragged among them goes beside the parent.
 #[test]
@@ -295,6 +457,27 @@ fn a_servers_subtasks_are_under_their_parent() {
     let moved = label(&h, "Review the budget");
     let next = label(&h, "Write the monthly report");
     assert!(a.top() < b.top() && b.top() < moved.top() && moved.top() < next.top());
+    // carried itself, it takes those under it along, and all of them land
+    // in the room that was made
+    let from = a.center();
+    // past the middle of the row, its chips included
+    let to = next.center() + vec2(0.0, 26.0);
+    carry(&mut h, from, to);
+    let folded = [label(&h, "Send the invoice"), label(&h, "Prepare slides")];
+    assert!(
+        (folded[0].top() - folded[1].top()).abs() < 1.0,
+        "{folded:?}"
+    );
+    let above = label(&h, "Write the monthly report");
+    let after = labels(&h, "Reply to open emails")[0];
+    let_go(&mut h, to);
+    let (a, b) = (label(&h, "Send the invoice"), label(&h, "Prepare slides"));
+    let now = label(&h, "Write the monthly report");
+    assert!((now.top() - above.top()).abs() < 1.0);
+    assert!(now.top() < a.top() && a.top() < b.top());
+    let last = labels(&h, "Reply to open emails")[0];
+    assert!((last.top() - after.top()).abs() < 1.0, "{last:?} {after:?}");
+    assert!(b.top() < last.top());
 }
 
 /// In the panel subtasks nest to any depth: the menu adds one under

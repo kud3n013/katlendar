@@ -195,12 +195,15 @@ all over `motion::NORMAL`, easing out:
 - **Settle.** Let go, the task takes the slot's place with nothing sliding back, and its row
   glows `accent` (16 % wash, 70 % edge) fading out over 0.7 s.
 
-With Animations off it all happens at once and nothing glows. `panel::section` does this.
+With Animations off it all happens at once and nothing glows. `panel::section` does this. A task
+with subtasks of its server under it takes them along, and the slot is as tall as all of them.
 
-Subtasks (in the panel, the editor and the card) show a 2 px `accent` line in the gap where the
-row would land; the row held stays lit with a faint wash. `controls::Reorder` does this for a
-list of rows. The line starts at the level the row would get, and dragging sideways changes that
-level.
+A subtask carried in the panel, the editor or the card moves its list the same way: it folds out
+with all that is under it, a slot as tall opens where it would land, the card is under the pointer
+(with how much under it is done), and it glows where it is let go. The slot starts at the level
+the row would get; dragging sideways slides it to another level (`motion::HOVER`).
+`subtasks::Rows` does this. The looks of slot, card and glow are `paint_slot`, `paint_card` and
+`settle_glow` in `controls`, for tasks and subtasks alike.
 
 A subtask under another is a step further in, with a 1 px line down from the one it is under; the
 step gets smaller when the levels would not fit. A chevron before the box folds what is under it,

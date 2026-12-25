@@ -4,7 +4,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use eframe::egui::epaint::ClippedShape;
+use eframe::egui::{self, epaint::ClippedShape};
 
 /// Whether things move at all; follows the setting under Appearance.
 pub static ANIMATE: AtomicBool = AtomicBool::new(true);
@@ -46,6 +46,95 @@ pub const ZOOM_RATE: f32 = 14.0;
 /// Whether anything moves at all.
 pub fn on() -> bool {
     ANIMATE.load(Ordering::Relaxed)
+}
+
+/// 0..1 towards `on`, easing out over [`NORMAL`]; at rest at once while
+/// animations are off.
+pub fn eased(ctx: &egui::Context, id: egui::Id, on: bool) -> f32 {
+    let out = egui::emath::easing::cubic_out;
+    ctx.animate_bool_with_time_and_easing(id, on, NORMAL.secs(), out)
+}
+
+/// Rows making room for one that is carried over them: it folds out of the
+/// list while a gap opens where it would land, a place `K`. Aimed at another
+/// place half way, everything goes on from where it is, so the gaps together
+/// are always as tall as what has folded away and the rows after them stay.
+#[derive(Clone, Debug)]
+pub struct Room<K> {
+    since: f64,
+    /// where it all was when it was last aimed: how far what is carried had
+    /// folded away, and the gaps
+    out: f32,
+    gaps: Vec<(K, f32)>,
+    to: Option<K>,
+}
+
+impl<K> Default for Room<K> {
+    fn default() -> Self {
+        Room {
+            since: f64::NEG_INFINITY,
+            out: 0.0,
+            gaps: vec![],
+            to: None,
+        }
+    }
+}
+
+impl<K: Copy + PartialEq> Room<K> {
+    /// From `from` towards 1 where `on`, else 0, as far as it is by `now`.
+    fn at(&self, now: f64, from: f32, on: bool) -> f32 {
+        let secs = NORMAL.secs();
+        let t = if secs <= 0.0 {
+            1.0
+        } else {
+            (((now - self.since) as f32) / secs).clamp(0.0, 1.0)
+        };
+        let goal = if on { 1.0 } else { 0.0 };
+        from + (goal - from) * egui::emath::easing::cubic_out(t)
+    }
+
+    /// Where it would land now; None while it is over no place here.
+    pub fn aim(&mut self, now: f64, to: Option<K>) {
+        if self.to == to {
+            return;
+        }
+        let mut gaps: Vec<(K, f32)> = self
+            .gaps
+            .iter()
+            .map(|(k, _)| (*k, self.open(now, *k)))
+            .filter(|g| g.1 > 0.0)
+            .collect();
+        if let Some(k) = to.filter(|k| gaps.iter().all(|g| g.0 != *k)) {
+            gaps.push((k, 0.0));
+        }
+        self.out = self.out(now);
+        (self.gaps, self.to, self.since) = (gaps, to, now);
+    }
+
+    /// How far what is carried is folded away (0..1).
+    pub fn out(&self, now: f64) -> f32 {
+        self.at(now, self.out, self.to.is_some())
+    }
+
+    /// How far the gap at `k` is open (0..1).
+    pub fn open(&self, now: f64, k: K) -> f32 {
+        let from = self.gaps.iter().find(|g| g.0 == k);
+        from.map_or(0.0, |g| self.at(now, g.1, self.to == Some(k)))
+    }
+
+    pub fn moving(&self, now: f64) -> bool {
+        now - self.since < NORMAL.secs() as f64
+    }
+}
+
+/// How long a row let go at its new place glows, in seconds.
+const SETTLE_S: f64 = 0.7;
+
+/// How strong that glow is (1..0), `age` seconds after it was let go. None
+/// once it is over, or while animations are off.
+pub fn settling(age: f64) -> Option<f32> {
+    let k = 1.0 - (age / SETTLE_S) as f32;
+    (on() && k > 0.0).then_some(k * k)
 }
 
 /// Gentle at both ends (cubic in-out), for `t` from 0 to 1.
@@ -185,6 +274,26 @@ mod tests {
         assert!((s.offset(half) + arriving - here).abs() < 1e-3);
         assert!(s.offset(half) < 0.0);
         assert!(!s.moving(half + SLIDE.0 as f64 + 0.01));
+    }
+
+    #[test]
+    fn room_is_as_tall_as_what_folded_away_however_it_is_aimed() {
+        let mut r = Room::default();
+        let mut last = 0.0;
+        // aimed elsewhere every 50 ms, back and forth, then out of the list
+        let aims = [Some(1), Some(2), Some(1), Some(3), None, Some(2), None];
+        for n in 0..600 {
+            let now = n as f64 / 1000.0;
+            if n % 50 == 0 {
+                r.aim(now, aims.get(n / 50).copied().flatten());
+            }
+            let gaps: f32 = (1..=3).map(|k| r.open(now, k)).sum();
+            assert!((gaps - r.out(now)).abs() < 1e-4, "{n}: {gaps}");
+            assert!((r.out(now) - last).abs() < 0.03, "{n}: it jumps");
+            last = r.out(now);
+        }
+        assert_eq!(last, 0.0);
+        assert!(!r.moving(0.6));
     }
 
     #[test]
