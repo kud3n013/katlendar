@@ -962,7 +962,7 @@ fn the_editors_checklist_ticks_drags_and_opens() {
     let (one, three) = (h.get_by_label("one").rect(), h.get_by_label("three").rect());
     let (from, to) = (
         one.center(),
-        pos2(one.center().x + 30.0, three.bottom() + 2.0),
+        pos2(one.center().x + 10.0, three.bottom() + 2.0),
     );
     h.input_mut().events.push(egui::Event::PointerMoved(from));
     h.run();
@@ -984,6 +984,66 @@ fn the_editors_checklist_ticks_drags_and_opens() {
         "the text field took its place"
     );
     assert_eq!(notes(&h), NOTES);
+}
+
+/// Presses a key, with the modifiers held.
+fn key(h: &mut egui_kittest::Harness<'static, App>, key: egui::Key, modifiers: egui::Modifiers) {
+    for pressed in [true, false] {
+        h.input_mut().events.push(egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        });
+    }
+    h.step();
+    h.run_steps(2);
+}
+
+/// Subtasks of subtasks in the editor: a drag to the side sets the level,
+/// an arrow folds one, and Tab sets the level of a line being typed.
+#[test]
+fn the_editors_checklist_nests() {
+    use egui_kittest::kittest::Queryable;
+    let notes = |h: &egui_kittest::Harness<'static, App>| {
+        h.state().task_editor.as_ref().unwrap().task.notes.clone()
+    };
+    let mut h = task_form_with("- [ ] one\n- [ ] two\n- [ ] three");
+    let (from, two) = (
+        h.get_by_label("three").rect().center(),
+        h.get_by_label("two").rect(),
+    );
+    let to = pos2(from.x + 25.0, two.bottom() + 1.0);
+    h.input_mut().events.push(egui::Event::PointerMoved(from));
+    h.run();
+    press_at(&mut h, from, true);
+    for i in 1..=8 {
+        let at = from + (to - from) * (i as f32 / 8.0);
+        h.input_mut().events.push(egui::Event::PointerMoved(at));
+        h.run();
+    }
+    press_at(&mut h, to, false);
+    h.run_steps(2);
+    assert_eq!(notes(&h), "- [ ] one\n- [ ] two\n  - [ ] three");
+    // the one over it shows how much of it is done, and folds it away
+    let count = h.get_by_label("0/1").rect();
+    let two = h.get_by_label("two").rect();
+    assert!((count.center().y - two.center().y).abs() < 4.0);
+    click_at(&mut h, pos2(two.left() - 26.0, two.center().y));
+    assert!(h.query_by_label("three").is_none());
+    assert!(h.query_by_label("0/1").is_some());
+
+    // typed as text: the cursor is at the end, on the last item
+    let mut h = task_form_with("- [ ] one\n- [ ] two");
+    let two = h.get_by_label("two").rect().center();
+    click_at(&mut h, two);
+    key(&mut h, egui::Key::Tab, Default::default());
+    assert_eq!(notes(&h), "- [ ] one\n  - [ ] two");
+    h.input_mut().events.push(egui::Event::Text("!".into()));
+    h.run_steps(2);
+    key(&mut h, egui::Key::Tab, egui::Modifiers::SHIFT);
+    assert_eq!(notes(&h), "- [ ] one\n- [ ] two!");
 }
 
 /// The foot of an editor window, asking about unsaved changes or `scope`.

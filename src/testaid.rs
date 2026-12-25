@@ -89,6 +89,14 @@ pub struct Aids {
     /// `KATLENDAR_SUBTASKS=<title>`: the task of that name has its subtasks
     /// unfolded in the panel
     pub subtasks: Option<String>,
+    /// `KATLENDAR_NOTES=<title>=<file>`: the task of that name has the text
+    /// of that file as its notes, for long and deep checklists
+    pub notes: Option<String>,
+    /// `KATLENDAR_UNDER=<title>=<parent>`: that task is a subtask of the
+    /// other on its server, in its list, and nothing is due *(picture)*
+    pub under: Option<String>,
+    /// `KATLENDAR_FOLD=<words>`: the subtasks with those words are folded
+    pub fold: Option<String>,
     /// `KATLENDAR_RENAME=<title>[#<n>]`: the task of that name is being
     /// renamed in its list, or its nth subtask (from 0) with `#n`
     pub rename: Option<String>,
@@ -99,7 +107,8 @@ pub struct Aids {
     /// `KATLENDAR_NEW_LIST`: the new-list window open, as the + button opens it *(picture)*
     pub new_list: bool,
     /// `KATLENDAR_DRAG="title@x,y"`: that task, or that row of the colour
-    /// priority ("Tags"), held as if dragged, pointer at x,y *(picture)*
+    /// priority ("Tags"), or that subtask, held as if dragged, pointer at x,y
+    /// *(picture)*
     pub drag: Option<(String, egui::Pos2)>,
     /// `KATLENDAR_MORPH=<0..1>`: the task panel held that far between the rail and open *(picture)*
     pub morph: Option<f32>,
@@ -191,6 +200,9 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         show_newtask: set("SHOW_NEWTASK"),
         show_task: set("SHOW_TASK"),
         subtasks: set("SUBTASKS"),
+        notes: set("NOTES"),
+        under: set("UNDER"),
+        fold: set("FOLD"),
         rename: set("RENAME"),
         quick: set("QUICK"),
         list_edit: set("LIST_EDIT"),

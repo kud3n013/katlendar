@@ -1171,6 +1171,8 @@ pub struct FeedTask {
 pub struct TaskExtra {
     pub tags: Vec<String>,
     pub duration_min: Option<i64>,
+    /// the service's id of the task it is a subtask of
+    pub parent: Option<String>,
 }
 
 /// The tasks (VTODO) in a calendar text. Repeating tasks are left out:

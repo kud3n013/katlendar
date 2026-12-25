@@ -2,6 +2,7 @@
 
 use chrono::{NaiveDate, NaiveDateTime};
 use katlendar_core::api::*;
+use katlendar_core::checklist::Spot;
 use katlendar_core::model::*;
 use katlendar_core::store::{OpenError, Store};
 
@@ -661,6 +662,75 @@ fn tasks_and_subtasks_take_the_order_they_are_dragged_into() {
     );
     assert_eq!(d.run(sub(0, 1), at(9, 0)), Ok(Outcome::Unchanged));
     assert_eq!(d.run(sub(3, 0), at(9, 0)), Err(Refusal::NotFound));
+}
+
+/// Subtasks of subtasks: added, moved and taken away at any level, and
+/// read as a tree.
+#[test]
+fn subtasks_nest() {
+    let mut d = Data::sample(day());
+    let task = open_task(&d);
+    d.task_mut(task).unwrap().notes = "Steps:\n- [ ] a\n- [ ] b".into();
+    let of = NoteOf::Task(task);
+    let add = |spot, text: &str| Command::AddSubtask {
+        of,
+        spot,
+        text: text.into(),
+    };
+    let mut run = |cmd| d.run(cmd, at(9, 0));
+    assert_eq!(
+        run(add(Some(Spot::Under(0)), "a1")),
+        Ok(Outcome::SubtaskAdded { index: 1 })
+    );
+    assert_eq!(
+        run(add(Some(Spot::Under(1)), "a2")),
+        Ok(Outcome::SubtaskAdded { index: 2 })
+    );
+    assert_eq!(run(add(None, "c")), Ok(Outcome::SubtaskAdded { index: 4 }));
+    assert_eq!(run(add(None, "  ")), Ok(Outcome::Unchanged));
+    assert_eq!(run(add(Some(Spot::After(9)), "x")), Err(Refusal::NotFound));
+    let place = |index, spot| Command::PlaceSubtask { of, index, spot };
+    assert_eq!(run(place(3, Spot::Under(2))), Ok(Outcome::TaskSaved));
+    // into itself, and beside one that isn't there
+    assert_eq!(run(place(0, Spot::Under(2))), Ok(Outcome::Unchanged));
+    assert_eq!(run(place(0, Spot::Under(5))), Err(Refusal::NotFound));
+    // ticking one leaves those over and under it alone
+    let tick = Command::TickSubtask {
+        of,
+        index: 2,
+        done: true,
+    };
+    assert_eq!(run(tick), Ok(Outcome::SubtaskTicked { done: 1, total: 5 }));
+    assert_eq!(
+        d.task(task).unwrap().notes,
+        "Steps:\n- [ ] a\n  - [ ] a1\n    - [x] a2\n      - [ ] b\n- [ ] c"
+    );
+    let Answer::Subtasks { subtasks: Some(s) } = d.ask(Query::Subtasks { task }) else {
+        panic!()
+    };
+    let got: Vec<_> = s
+        .iter()
+        .map(|s| (s.index, s.parent, s.depth, s.done_under, s.under))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (0, None, 0, 1, 3),
+            (1, Some(0), 1, 1, 2),
+            (2, Some(1), 2, 0, 1),
+            (3, Some(2), 3, 0, 0),
+            (4, None, 0, 0, 0)
+        ]
+    );
+    assert_eq!(
+        d.run(Command::RemoveSubtask { of, index: 1 }, at(9, 0)),
+        Ok(Outcome::TaskSaved)
+    );
+    assert_eq!(d.task(task).unwrap().notes, "Steps:\n- [ ] a\n- [ ] c");
+    assert!(matches!(
+        d.ask(Query::Subtasks { task: 999_999 }),
+        Answer::Subtasks { subtasks: None }
+    ));
 }
 
 /// A task is renamed in place, its blocks with it; a subtask's words are

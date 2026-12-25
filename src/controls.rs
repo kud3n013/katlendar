@@ -430,14 +430,15 @@ fn paint_tick(p: &egui::Painter, r: egui::Rect, color: Color32) {
 
 /// Rows a person can drag into another order. Each row is drawn through
 /// [`Reorder::row`], and dragging anywhere on it picks it up; what is on it
-/// (a box, a link) keeps its clicks. While one is held a line shows where
-/// it would land, and [`Reorder::finish`] gives back `(from, to)` once it
-/// is let go: `to` is the row it goes before, counted as the rows are now
-/// (the number of rows for after the last).
+/// (a box, a link) keeps its clicks. While one is held [`Reorder::carried`]
+/// says where it would land, and then that it was let go. `crate::subtasks`
+/// is the one that uses it, and draws the rows making room.
 pub struct Reorder {
     id: Id,
     rows: Vec<egui::Rect>,
     held: Option<usize>,
+    /// held for a picture
+    posed: bool,
     /// a row clicked, not dragged
     pub clicked: bool,
     /// the row double-clicked
@@ -450,6 +451,7 @@ impl Reorder {
             id,
             rows: vec![],
             held: ui.data(|d| d.get_temp::<usize>(id)),
+            posed: false,
             clicked: false,
             double_clicked: None,
         }
@@ -457,7 +459,7 @@ impl Reorder {
 
     /// Draws the next row with `add`. Its drag is sensed under what `add`
     /// puts on it, so those keep their clicks.
-    pub fn row<R>(&mut self, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    pub fn row(&mut self, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) -> egui::Response {
         let i = self.rows.len();
         let out = ui.scope_builder(
             egui::UiBuilder::new()
@@ -474,36 +476,49 @@ impl Reorder {
         if resp.double_clicked() {
             self.double_clicked = Some(i);
         }
-        if self.held == Some(i) {
-            // the row held stays lit where it was
-            theme::fill_squircle(
-                ui.painter(),
-                r.expand(2.0),
-                theme::radius::CHIP,
-                ui.visuals().text_color().gamma_multiply(0.08),
-            );
-        } else if self.held.is_none() && resp.hovered() {
+        if self.held.is_none() && resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
         self.rows.push(r);
-        out.inner
+        resp
     }
 
-    /// Shows where the row held would land and, once let go, where it went.
-    pub fn finish(self, ui: &egui::Ui, accent: Color32) -> Option<(usize, usize)> {
-        let from = self.held?;
-        let (down, pos) = ui.input(|i| (i.pointer.any_down(), i.pointer.latest_pos()));
-        let to = pos.map(|p| drop_slot(&self.rows, p.y));
-        if down {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-            if let Some(to) = to.filter(|t| *t != from && *t != from + 1) {
-                paint_slot(ui.painter(), &self.rows, to, accent);
-            }
+    /// The next row, out of sight at `r` and not drawn.
+    pub fn unseen(&mut self, r: egui::Rect) {
+        self.rows.push(r);
+    }
+
+    /// Takes up a row with no pointer on it, for a picture.
+    pub fn hold(&mut self, row: usize) {
+        self.held = Some(row);
+        self.posed = true;
+    }
+
+    /// Where the rows were drawn.
+    pub fn rows(&self) -> &[egui::Rect] {
+        &self.rows
+    }
+
+    /// The row being dragged.
+    pub fn held(&self) -> Option<usize> {
+        self.held
+    }
+
+    /// While a row is held: the gap between rows it is over, and how far to
+    /// the side it was carried. None once it is let go.
+    pub fn carried(&self, ui: &egui::Ui) -> Option<(usize, f32)> {
+        let (down, pos, from) = ui.input(|i| {
+            let p = &i.pointer;
+            (p.any_down(), p.latest_pos(), p.press_origin())
+        });
+        if !down && !self.posed {
+            ui.data_mut(|d| d.remove_temp::<usize>(self.id));
             return None;
         }
-        ui.data_mut(|d| d.remove_temp::<usize>(self.id));
-        to.filter(|t| *t != from && *t != from + 1)
-            .map(|t| (from, t))
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        let pos = pos.or(from).unwrap_or_default();
+        let aside = pos.x - from.unwrap_or(pos).x;
+        Some((drop_slot(&self.rows, pos.y), aside))
     }
 }
 
@@ -515,26 +530,50 @@ pub fn drop_slot(rows: &[egui::Rect], y: f32) -> usize {
         .unwrap_or(rows.len())
 }
 
-/// The line that shows where a dragged row would land: in the gap before
-/// row `slot` of `rows`, as wide as they are.
-pub fn paint_slot(p: &egui::Painter, rows: &[egui::Rect], slot: usize, accent: Color32) {
-    let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
+/// The slot something carried would land in, `t` (0..1) of the way open.
+pub fn paint_slot(p: &egui::Painter, r: egui::Rect, accent: Color32, t: f32) {
+    if r.height() <= 2.0 {
         return;
-    };
-    let y = if slot == 0 {
-        first.top()
-    } else if slot >= rows.len() {
-        last.bottom()
-    } else {
-        (rows[slot - 1].bottom() + rows[slot].top()) / 2.0
-    };
-    let (l, r) = rows
-        .iter()
-        .fold((f32::INFINITY, f32::NEG_INFINITY), |(l, r), x| {
-            (l.min(x.left()), r.max(x.right()))
-        });
-    let bar = egui::Rect::from_min_max(egui::pos2(l, y - 1.0), egui::pos2(r, y + 1.0));
-    p.rect_filled(bar, 1.0, accent);
+    }
+    let radius = theme::radius::BLOCK.min(r.height() / 2.0);
+    theme::fill_squircle(p, r, radius, accent.gamma_multiply(0.10 * t));
+    let line = Stroke::new(theme::stroke::HAIR, accent.gamma_multiply(0.6 * t));
+    theme::stroke_squircle(p, r.shrink(0.5), radius, line);
+}
+
+/// The card carried under the pointer, lifted off the page by a soft
+/// shadow. Its `edge` grows as it has `found` (0..1) a place.
+pub fn paint_card(
+    p: &egui::Painter,
+    r: egui::Rect,
+    pal: &theme::Palette,
+    edge: Color32,
+    found: f32,
+) {
+    p.add(
+        egui::epaint::Shadow {
+            offset: [0, 6],
+            blur: 18,
+            spread: 0,
+            color: Color32::from_black_alpha(if pal.dark { 110 } else { 50 }),
+        }
+        .as_shape(r, theme::radius::BLOCK as u8),
+    );
+    let fill = theme::mix(pal.side, pal.text, 0.12);
+    theme::fill_squircle(p, r, theme::radius::BLOCK, fill);
+    let line = Stroke::new(theme::stroke::HAIR + found, edge);
+    theme::stroke_squircle(p, r.shrink(0.5), theme::radius::BLOCK, line);
+}
+
+/// The glow of a row that was just let go at its new place, `k` (1..0) as
+/// [`crate::motion::settling`] says.
+pub fn settle_glow(r: egui::Rect, accent: Color32, k: f32) -> egui::Shape {
+    let radius = theme::radius::BLOCK.min(r.height() / 2.0);
+    egui::Shape::convex_polygon(
+        theme::squircle_points(r, radius),
+        accent.gamma_multiply(0.16 * k),
+        Stroke::new(theme::stroke::HAIR, accent.gamma_multiply(0.7 * k)),
+    )
 }
 
 #[cfg(test)]

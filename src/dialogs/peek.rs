@@ -14,6 +14,8 @@ const PEEK_W: f32 = 320.0;
 const ICON_COL: f32 = 28.0;
 /// How many lines of notes the card shows before it stops with "…".
 const NOTE_LINES: usize = 6;
+/// How tall notes get before they scroll.
+const NOTES_H: f32 = 280.0;
 
 /// One line of the card: an icon and what it says.
 #[derive(Clone, Debug, PartialEq)]
@@ -114,12 +116,16 @@ pub(crate) fn when_text(e: &Event, p: &Prefs, today: NaiveDate) -> String {
     }
 }
 
-/// The first lines of a note, with "…" where it goes on.
+/// The first lines of a note, with "…" where it goes on. One with a
+/// checklist is whole: its items are counted and changed on the card.
 fn note_text(notes: &str) -> Option<String> {
-    let notes = notes.trim();
-    if notes.is_empty() {
+    if notes.trim().is_empty() {
         return None;
     }
+    if crate::notes::progress(notes).is_some() {
+        return Some(notes.trim_end().to_string());
+    }
+    let notes = notes.trim();
     let lines: Vec<&str> = notes.lines().collect();
     let mut out = lines
         .iter()
@@ -371,6 +377,8 @@ impl App {
         let mut act: Option<Act> = None;
         let mut tick: Option<(NoteOf, crate::markdown::NoteAct)> = None;
         let mut close = false;
+        // a click in the menu of one of its rows is not a click elsewhere
+        let menu = egui::Popup::is_any_open(ctx);
         let out = egui::Window::new("peek")
             .id(ids::peek())
             .title_bar(false)
@@ -381,7 +389,7 @@ impl App {
                 act = peek_card_ui(ui, pal, &card, &mut close, &mut tick);
             });
         let elsewhere = out.is_some_and(|o| o.response.clicked_elsewhere());
-        if !peek.fresh && elsewhere {
+        if !peek.fresh && elsewhere && !menu {
             close = true;
         }
         peek.fresh = false;
@@ -527,13 +535,19 @@ fn peek_card_ui(
                 pal.text
             };
             if row.markdown {
-                let t = crate::markdown::show(
-                    ui,
-                    pal,
-                    &row.text,
-                    theme::size::BODY,
-                    row.ticks.is_some(),
-                );
+                let t = egui::ScrollArea::vertical()
+                    .id_salt(row.tip)
+                    .max_height(NOTES_H)
+                    .show(ui, |ui| {
+                        crate::markdown::show(
+                            ui,
+                            pal,
+                            &row.text,
+                            theme::size::BODY,
+                            row.ticks.is_some(),
+                        )
+                    })
+                    .inner;
                 if let (Some(on), Some(act)) = (row.ticks, t) {
                     *tick = Some((on, act));
                 }
