@@ -16,7 +16,7 @@ use std::time::Duration;
 /// The room the bar asks for in the header; with less it gets a row of its
 /// own under it.
 const RUN_W: f32 = 300.0;
-const OVER_W: f32 = 430.0;
+const OVER_W: f32 = 360.0;
 /// The widest a task's name gets in it.
 const NAME_W: f32 = 200.0;
 /// A change older than this (Katlendar was closed, or the computer slept)
@@ -204,6 +204,8 @@ impl App {
             .show(ui, |ui| {
                 ui.set_height(controls::HEIGHT);
                 ui.spacing_mut().item_spacing.x = theme::space::TIGHT;
+                // a button is lower than the bar it is in
+                ui.spacing_mut().button_padding.y = 0.0;
                 if s.state == Phase::Off {
                     self.focus_over_row(ui, &ctx, c);
                 } else {
@@ -246,6 +248,7 @@ impl App {
         ui.label(RichText::new(left).size(theme::size::BODY).color(muted))
             .on_hover_text(&tip);
         self.focus_ring(ui, s);
+        ui.add_space(theme::space::TIGHT);
         self.focus_name(ui, ctx, task, s.block, &tip);
         // the minutes shown change on the minute, the last one by the second
         if !s.paused {
@@ -272,7 +275,8 @@ impl App {
         }
         // a block that is gone since can't be followed by another
         if let Some(block) = over.block.filter(|b| self.data.event(*b).is_some()) {
-            let b = controls::compact(ui, Btn::Secondary, tr("Book more time"));
+            // on the bar's own fill a button stands out in the page's colour
+            let b = controls::compact(ui, Btn::Secondary, tr("Book more time")).fill(self.pal.bg);
             if ui
                 .add(b)
                 .on_hover_text(tr("Plans another session of this task in free time"))
@@ -283,11 +287,12 @@ impl App {
             }
         }
         ui.label(
-            RichText::new(tr("Planned time is over"))
+            RichText::new(tr("Time’s up"))
                 .size(theme::size::BODY)
                 .color(c.1),
         );
-        let tip = tr("Tick it off, or book more time for it");
+        ui.add_space(theme::space::TIGHT);
+        let tip = tr("The planned time is over. Tick the task off, or book more time for it.");
         self.focus_name(ui, ctx, over.task, over.block, tip);
     }
 
@@ -391,7 +396,7 @@ impl App {
     }
 
     /// The bar's menu.
-    fn focus_menu(&mut self, ui: &mut egui::Ui, s: &FocusState) {
+    pub fn focus_menu(&mut self, ui: &mut egui::Ui, s: &FocusState) {
         let Some(task) = s.task else { return };
         let mut m = Menu::start(ui);
         self.focus_items(ui, &m, task);

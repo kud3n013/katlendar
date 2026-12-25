@@ -33,7 +33,9 @@ pub struct IdArgs {
     /// The task or event id.
     pub id: u64,
 }
+// the task may be left out, so a misspelt name would start another one
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct StartFocusTimerArgs {
     /// The task id, or null for the task whose block is on the calendar now.
     pub task: Option<u64>,

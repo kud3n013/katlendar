@@ -398,6 +398,13 @@ impl eframe::App for App {
                 .show(ctx, |ui| {
                     self.help_menu(ui);
                 });
+        } else if self.demo_menu.as_deref() == Some("focus") {
+            egui::Window::new("menu")
+                .id(ids::demo_menu())
+                .title_bar(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| self.focus_menu(ui, &self.focus_now()));
         } else if let Some(kind) = self.demo_menu.clone() {
             let want_task = kind == "task";
             if let Some(id) = self

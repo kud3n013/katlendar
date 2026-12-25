@@ -59,7 +59,8 @@ pub struct Aids {
     /// `KATLENDAR_SHOW_MENU=<name>`: a menu, shown in a window: a block's
     /// right-click menu (event, task), the task panel's options (options),
     /// the task panel's right-click menu (panel, or rail as folded) or the
-    /// help button's (help)
+    /// help button's (help), or the focus timer's (focus, with
+    /// `KATLENDAR_FOCUS`)
     pub show_menu: Option<String>,
     /// `KATLENDAR_SHOW_SETTINGS=<page>`: the settings fill the window (general, appearance, active, lists, tags, colours, planner, focus, frames, notifications, quick, calendars, maps, mcp, shortcuts, info)
     pub show_settings: Option<String>,
