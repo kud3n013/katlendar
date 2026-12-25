@@ -152,7 +152,8 @@ fn carry(h: &mut Harness<'static, App>, from: egui::Pos2, to: egui::Pos2) {
     for i in 1..=8 {
         let at = from + (to - from) * (i as f32 / 8.0);
         h.input_mut().events.push(egui::Event::PointerMoved(at));
-        h.run();
+        // a row that moved can move the slot once more
+        h.run_steps(8);
     }
 }
 
@@ -629,6 +630,100 @@ fn a_task_let_go_in_another_list_lands_where_it_was_let_go() {
         place(&h, "Tidy up the notes") + 1,
         place(&h, "Renew library card")
     );
+}
+
+/// Carried to another list, frame by frame at 60 a second: the row folds out
+/// of its own list just as the slot opens in the other, so what is after
+/// both stays. The slot stays open over a heading and between two lists, is
+/// there in a list without tasks, and nothing jumps at the drop.
+#[test]
+fn a_task_moves_from_list_to_list_as_within_one() {
+    let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
+    app.data.prefs.sidebar_open = true;
+    // out of the pinned groups, so each shows once
+    app.data.tasks.iter_mut().for_each(|t| t.due = None);
+    let mut h = Harness::builder()
+        .with_size(vec2(500.0, 1800.0))
+        .with_step_dt(1.0 / 60.0)
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut App| app.ui_sidebar(ui), app);
+    h.run_steps(60);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let task = |h: &Harness<'static, App>, t: &str| h.state().data.tasks[place(h, t)].clone();
+    let (held, other, last) = ("Review the budget", "Renew library card", "Read chapter 4");
+    let personal = task(&h, other).list;
+    let top = |h: &Harness<'static, App>, t: &str| label(h, t).top();
+    let rest = top(&h, last);
+    let from = label(&h, held).center();
+    // down over the end of its list, the gap and the heading, to the rows
+    let to = label(&h, other).center() + vec2(0.0, 6.0);
+    for event in [egui::Event::PointerMoved(from), button(from, true)] {
+        h.input_mut().events.push(event);
+        h.step();
+    }
+    for n in 0..=90 {
+        let at = from + (to - from) * (n as f32 / 60.0).min(1.0);
+        h.input_mut().events.push(egui::Event::PointerMoved(at));
+        h.step();
+        assert!((top(&h, last) - rest).abs() < 1.5, "{n}: it stays");
+        if n > 10 {
+            let slot = h.state().drag_to.as_ref().and_then(|to| to.slot);
+            assert!(slot.is_some(), "{n}: a slot is always open");
+        }
+    }
+    assert_eq!(h.state().drag_to.as_ref().unwrap().list, Some(personal));
+    h.input_mut().events.push(button(to, false));
+    for n in 0..30 {
+        h.step();
+        assert!((top(&h, last) - rest).abs() < 1.5, "{n}: it stays");
+    }
+    assert_eq!(task(&h, held).list, personal);
+
+    // the only task of a list, carried off and let go in an empty one
+    let study = task(&h, last).list;
+    let rest = |h: &Harness<'static, App>| {
+        h.state()
+            .data
+            .tasks
+            .iter()
+            .filter(|t| t.list == study)
+            .count()
+    };
+    assert_eq!(rest(&h), 1);
+    let inbox = task(&h, "Tidy up the notes").list;
+    let id = task(&h, "Tidy up the notes").id;
+    h.state_mut().data.task_mut(id).unwrap().list = personal;
+    h.run_steps(30);
+    let empty = label(&h, "No open tasks");
+    let from = label(&h, last).center();
+    let to = empty.center();
+    for event in [egui::Event::PointerMoved(from), button(from, true)] {
+        h.input_mut().events.push(event);
+        h.step();
+    }
+    for n in 0..=60 {
+        let at = from + (to - from) * (n as f32 / 30.0).min(1.0);
+        h.input_mut().events.push(egui::Event::PointerMoved(at));
+        h.step();
+    }
+    let says = labels(&h, "No open tasks");
+    assert_eq!(
+        says.len(),
+        1,
+        "of the list it left, not where it would land"
+    );
+    assert!(says[0].top() > empty.top() + 50.0, "{says:?}");
+    let was = says[0].top();
+    h.input_mut().events.push(button(to, false));
+    h.run_steps(30);
+    assert_eq!((task(&h, last).list, rest(&h)), (inbox, 0));
+    assert!((label(&h, "No open tasks").top() - was).abs() < 1.5);
 }
 
 fn double_click(h: &mut Harness<'static, App>, at: egui::Pos2) {

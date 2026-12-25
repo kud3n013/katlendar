@@ -186,10 +186,14 @@ A task carried in the panel (the drag that also reaches the calendar) moves the 
 all over `motion::NORMAL`, easing out:
 
 - **Lift.** Its row fades to a placeholder (35 %) where it was. Once it is over a list's rows it
-  folds out of the list, its height closing from the bottom.
+  folds out of the list, its height closing from the bottom. It does so over another list too: its
+  own closes just as the other opens, so what is after both stays. A day's group (Overdue, Due
+  today) keeps the placeholder, as the task stays in it.
 - **Landing slot.** Where it would land, a gap as tall as its row opens and the rows under it
   slide down: a `BLOCK` squircle washed in `accent` at 10 % with a hairline `accent` edge at
   60 %. The slot follows the middle of the rows as they are drawn, so it does not flicker.
+  The panel has one slot: over a heading it is at the top of the list, between two lists it stays
+  where it was, and a list without tasks opens one too. A folded list only lights up.
 - **Ghost.** The card under the pointer has a soft shadow (6 px down, 18 px blur), lifted off the
   page. Over a landing slot its edge turns `accent` and grows to 2 px (`motion::HOVER`).
 - **Settle.** Let go, the task takes the slot's place with nothing sliding back, and its row
