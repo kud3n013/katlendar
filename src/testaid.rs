@@ -61,7 +61,7 @@ pub struct Aids {
     /// the task panel's right-click menu (panel, or rail as folded) or the
     /// help button's (help)
     pub show_menu: Option<String>,
-    /// `KATLENDAR_SHOW_SETTINGS=<page>`: the settings fill the window (general, appearance, active, lists, tags, colours, planner, frames, notifications, quick, calendars, maps, mcp, shortcuts, info)
+    /// `KATLENDAR_SHOW_SETTINGS=<page>`: the settings fill the window (general, appearance, active, lists, tags, colours, planner, focus, frames, notifications, quick, calendars, maps, mcp, shortcuts, info)
     pub show_settings: Option<String>,
     /// `KATLENDAR_SETTINGS_QUERY=<text>`: typed into the settings search
     pub settings_query: Option<String>,
@@ -120,6 +120,9 @@ pub struct Aids {
     pub show_feedback: bool,
     /// `KATLENDAR_GO_TO`: the small month of the header's date title open *(picture)*
     pub go_to: bool,
+    /// `KATLENDAR_FOCUS=work|break|paused|over`: the first planned task is on
+    /// now, with the focus timer in that state *(picture)*
+    pub focus: Option<String>,
     /// `KATLENDAR_UPDATE=<version>`: the notice that that version is out *(picture)*
     pub update: Option<String>,
     /// `KATLENDAR_GEO=<lat>,<lon>`: every sample place with a text is at that spot *(picture)*
@@ -209,6 +212,7 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         new_list: on("NEW_LIST"),
         show_feedback: on("SHOW_FEEDBACK"),
         go_to: on("GO_TO"),
+        focus: set("FOCUS"),
         update: set("UPDATE"),
         repeat: set("REPEAT"),
         own_colour: on("OWN_COLOUR"),

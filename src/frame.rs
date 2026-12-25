@@ -101,6 +101,10 @@ impl eframe::App for App {
     /// Nothing here may draw.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.tray_frame(ctx);
+        // a picture shows the timer only when asked to (KATLENDAR_FOCUS)
+        if self.shot.is_none() {
+            self.focus_tick(ctx);
+        }
         self.poll_ipc(ctx);
         self.sync_local_api();
         self.poll_sync(ctx);
@@ -189,6 +193,7 @@ impl eframe::App for App {
                 "active" => Page::ActiveCalendars,
                 "shortcuts" => Page::Shortcuts,
                 "planner" => Page::Planner,
+                "focus" => Page::Focus,
                 "frames" => Page::Frames,
                 "notifications" => Page::Notifications,
                 "lists" => Page::Lists,
@@ -244,6 +249,7 @@ impl eframe::App for App {
         }
         self.ui_sidebar(ui);
         self.ui_toolbar(ui);
+        self.ui_focus_row(ui);
         // moving in time slides the old page out and the new one in, the way
         // the days run; another view fades in
         let time = ctx.input(|i| i.time);

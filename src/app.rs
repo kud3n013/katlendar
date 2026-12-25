@@ -542,6 +542,8 @@ pub struct App {
     pub remind: Option<crate::reminding::Reminding>,
     /// when the app started, for `sync_time`
     pub started: std::time::Instant,
+    /// what the window shows of the focus timer beside its data
+    pub focus: crate::focus::Shown,
 }
 
 /// The local HTTP API as the window runs it.
@@ -817,6 +819,7 @@ impl App {
             remind: None,
             waker: Default::default(),
             started: std::time::Instant::now(),
+            focus: Default::default(),
         };
         if app.shot.is_none() {
             app.remind = Some(crate::reminding::Reminding::start(app.waker.clone()));
@@ -948,6 +951,9 @@ impl App {
                     after_min: 30,
                 });
             }
+        }
+        if let Some(what) = aid.focus.as_ref().filter(|_| app.shot.is_some()) {
+            app.focus_demo(what);
         }
         app.click_new_list = app.shot.is_some() && aid.new_list;
         app.quick_nav = app.shot.is_some() && aid.go_to;
@@ -1112,7 +1118,10 @@ impl App {
         if let Some(d) = self.undo.pop() {
             // undo puts back the calendar and tasks, not the panel
             let open = self.data.prefs.sidebar_open;
+            // the focus timer goes on: time that passed can't be undone
+            let focus = std::mem::take(&mut self.data.focus);
             self.data = d;
+            self.data.focus = focus;
             self.data.prefs.sidebar_open = open;
             self.selected = None;
             self.commit();
@@ -1610,6 +1619,12 @@ impl App {
     /// Runs a command through the same undo and save path as a GUI action,
     /// using the caller's time (the IPC request carries one).
     pub fn act_at(&mut self, cmd: Command, now: NaiveDateTime) -> Result<Outcome, Refusal> {
+        if matches!(cmd, Command::Focus { .. }) {
+            // the focus timer is no part of what an undo puts back
+            let r = self.data.run(cmd, now);
+            self.save();
+            return r;
+        }
         self.snapshot();
         let r = self.data.run(cmd, now);
         match r {

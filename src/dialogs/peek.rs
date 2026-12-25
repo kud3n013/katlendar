@@ -198,6 +198,9 @@ impl App {
                 rows.push(Row::new(icons::CALENDAR_CHECK, tr("Scheduled"), text));
             }
         }
+        if let Some(worked) = self.worked_text(t.id) {
+            rows.push(Row::new(icons::TIMER, tr("Time worked"), worked));
+        }
         if t.priority != 0 {
             let mut prio = Row::new(
                 icons::GAUGE,
