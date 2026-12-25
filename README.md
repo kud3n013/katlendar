@@ -54,6 +54,9 @@ Each package also holds two agent binaries beside `katlendar`:
 - **Quick entry**: press `Ctrl+T` and type
   `Write report #deep-work !high >Work 90m .tomorrow` to set tags, priority,
   list, duration, and due date in one line.
+- **Notifications**: reminders before events and planned tasks, and of due and
+  overdue ones, also while closed to the tray; open, snooze or tick off right
+  there. Reminders already set on events in your calendars are used.
 - **Calendar subscriptions**: subscribe to read-only `.ics` feeds
   (`https://` or `webcal://`), refreshed automatically.
 - **Accounts**: two-way sync of calendars with Google, Microsoft 365 /

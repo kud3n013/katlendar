@@ -184,7 +184,7 @@ impl App {
         row(
             ui,
             tr("Serve the local HTTP API"),
-            tr("While Katlendar runs, answer GET requests on 127.0.0.1 with your events, tasks, calendars and lists. Nothing can be changed through it."),
+            tr("While Katlendar runs, answer GET requests on 127.0.0.1 with your events, tasks, calendars, lists and focus timer. Nothing can be changed through it."),
             |ui| {
                 switch(ui, &mut p.local_api, accent);
             },

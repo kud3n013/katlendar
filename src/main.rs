@@ -18,10 +18,13 @@ mod tray;
 pub use theme::{mix, rgb, Palette};
 mod dialogs;
 mod feedback;
+mod focus;
 mod fonts;
 mod guide;
 mod motion;
+mod notify;
 mod panel;
+mod reminding;
 mod repeat_ui;
 mod settings;
 mod subtasks;
@@ -310,15 +313,20 @@ fn main() {
         if !tray::CLOSES_TO_HIDE || !a.hidden || a.quitting {
             return;
         }
-        // with no window there is no `logic` to answer CLI and MCP requests,
-        // so the listener wakes this wait through the tray's channel instead
+        // with no window there is no `logic` to answer CLI and MCP requests
+        // or to show reminders, so the listener, the clock and the
+        // notifications wake this wait through the tray's channel instead
         let ctx = egui::Context::default();
         if let Some(t) = &a.tray {
             a.wake_ipc_with(t.ipc_waker());
         }
         let (msg, token) = loop {
             // what came in (first: while the window was closing)
+            a.focus_tick(&ctx);
             a.poll_ipc(&ctx);
+            // a request may have made room for a timer
+            a.focus_tick(&ctx);
+            a.poll_unseen(&ctx);
             // Katlendar was opened again: it made way, saved, for the new copy
             if a.quitting {
                 return;
@@ -327,10 +335,14 @@ fn main() {
             if let Some(token) = a.come_forward.take() {
                 break (tray::Msg::Open, token);
             }
+            // a notification was clicked: the window opens for it
+            if let Some(token) = a.wants_window() {
+                break (tray::Msg::Open, token);
+            }
             let Some((msg, token)) = a.tray.as_ref().and_then(|t| t.recv()) else {
                 return;
             };
-            if msg != tray::Msg::Ipc {
+            if msg != tray::Msg::Ipc && !a.focus_from_tray(&ctx, msg) {
                 break (msg, token);
             }
         };
@@ -338,7 +350,7 @@ fn main() {
             tray::Msg::Quit => return,
             tray::Msg::NewEvent => a.after_open = Some(Cmd::NewEvent),
             tray::Msg::NewTask => a.after_open = Some(Cmd::NewTask),
-            tray::Msg::Toggle | tray::Msg::Open | tray::Msg::Lost | tray::Msg::Ipc => {}
+            _ => {}
         }
         // Wayland lets the new window come to the front with the click's token
         if let Some(t) = token {

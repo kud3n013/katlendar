@@ -304,6 +304,12 @@ fields drop down: today has today's marker, the picked day a 2 px `accent` ring,
 view a dot. The calendars menu
 (show, hide, subscribe, refresh) has the layers icon, so no two header icons look alike.
 
+- **The focus timer** stands before the layers icon on a `fill` ground, only while it runs or
+  has just run out: the task's tick box and name, a ring that fills, the time left in whole
+  minutes (seconds only in the last one), pause, and its menu, which can also turn it off. Where
+  the header has no room it gets a row of its own below. Nothing jumps to the front for it and it
+  makes no sound.
+
 ### The task panel's tools
 
 The bottom row (a column on the rail) holds one icon per job, each with a tooltip: plan my tasks,

@@ -8,6 +8,7 @@
 //! The enums are serde, so another process can send them as JSON.
 
 use crate::checklist::{Checklist, Spot};
+use crate::focus::{FocusAction, FocusState};
 use crate::model::*;
 use crate::strings::{tr, trf, trn};
 use chrono::{Duration, NaiveDate, NaiveDateTime, Timelike};
@@ -255,6 +256,10 @@ pub enum Command {
     RemoveTags {
         from: Vec<String>,
     },
+    /// Controls the focus timer.
+    Focus {
+        focus: FocusAction,
+    },
 }
 
 /// What a command did.
@@ -355,6 +360,10 @@ pub enum Outcome {
         to: Option<String>,
         tasks: usize,
     },
+    /// The focus timer as it is now, whether or not it had to change.
+    Focus {
+        timer: Box<FocusState>,
+    },
     /// The command found nothing to change.
     Unchanged,
 }
@@ -381,6 +390,16 @@ pub enum Refusal {
     InvalidTag,
     /// A frame needs at least one weekday.
     NoDays,
+    /// The focus timer is switched off in the settings.
+    FocusOff,
+    /// No task is planned now, so there is none to start the timer for.
+    NothingPlannedNow,
+    /// The focus timer doesn't run for a task that is done.
+    TaskDone,
+    /// The focus timer is not on.
+    NoTimer,
+    /// Only a break can be skipped, and work is on.
+    NoBreak,
 }
 
 /// A read.
@@ -401,6 +420,8 @@ pub enum Query {
         minutes: i64,
         task: Option<u64>,
     },
+    /// The focus timer at the local time `now`.
+    FocusTimer { now: NaiveDateTime },
 }
 
 /// A calendar or task list as a query shows it: what a command needs to
@@ -451,6 +472,10 @@ pub enum Answer {
         minutes: i64,
         start: Option<NaiveDateTime>,
     },
+    FocusTimer {
+        #[serde(flatten)]
+        timer: Box<FocusState>,
+    },
 }
 
 /// How a time is written in the messages below.
@@ -472,6 +497,7 @@ impl Outcome {
             | Outcome::CalendarAdded { .. }
             | Outcome::ListAdded { .. }
             | Outcome::DefaultSet
+            | Outcome::Focus { .. }
             | Outcome::Unchanged
             | Outcome::EventsAdded { count: 0..=1, .. }
             | Outcome::EventSaved { copies: 0, .. } => return None,
@@ -543,9 +569,13 @@ impl Outcome {
         })
     }
 
-    /// Whether the data changed, so an undo is worth offering.
+    /// Whether the data changed, so an undo is worth offering. The focus
+    /// timer is not undone.
     pub fn changed(&self) -> bool {
-        !matches!(self, Outcome::Planned { made: 0, .. } | Outcome::Unchanged)
+        !matches!(
+            self,
+            Outcome::Planned { made: 0, .. } | Outcome::Focus { .. } | Outcome::Unchanged
+        )
     }
 }
 
@@ -566,6 +596,13 @@ impl Refusal {
             Refusal::InvalidPriority => Some(tr("Priority must be between 0 and 9").into()),
             Refusal::InvalidTag => Some(tr("Tags must be non-empty words without spaces").into()),
             Refusal::NoDays => Some(tr("Pick at least one day").into()),
+            Refusal::FocusOff => {
+                Some(tr("The focus timer is off. Turn it on in Settings › Focus timer").into())
+            }
+            Refusal::NothingPlannedNow => Some(tr("No task is planned now").into()),
+            Refusal::TaskDone => Some(tr("The task is already done").into()),
+            Refusal::NoTimer => Some(tr("The focus timer is not running").into()),
+            Refusal::NoBreak => Some(tr("There is no break to skip").into()),
         }
     }
 }
@@ -769,6 +806,10 @@ impl Data {
                     tasks,
                 })
             }
+            Command::Focus { focus } => {
+                let timer = Box::new(self.focus_act(focus, crate::focus::instant(now))?);
+                Ok(Outcome::Focus { timer })
+            }
             Command::RemoveTags { from } => {
                 let tasks = self.remove_tags(&from);
                 Ok(Outcome::TagsChanged {
@@ -850,6 +891,9 @@ impl Data {
                 minutes,
                 start: self.next_free_slot(from, minutes, task.and_then(|id| self.task(id))),
             },
+            Query::FocusTimer { now } => Answer::FocusTimer {
+                timer: Box::new(self.focus_state(crate::focus::instant(now))),
+            },
         }
     }
 
@@ -896,11 +940,15 @@ impl Data {
                 t.repeat_end = Ends::Never;
             }
         }
+        let done_id = id;
         let next = next.map(|mut n| {
             // the next time starts with its checklist unticked
             n.notes = crate::notes::untick_all(&n.notes);
             n.id = self.new_id();
             let id = n.id;
+            if self.focus.off.contains(&done_id) {
+                self.focus.off.insert(id);
+            }
             self.tasks.insert(0, n);
             id
         });

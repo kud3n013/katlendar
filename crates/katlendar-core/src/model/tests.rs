@@ -570,6 +570,7 @@ fn feed_event(uid: &str, rid: Option<&str>, title: &str, h: u32) -> crate::ics::
         href: None,
         etag: None,
         place: None,
+        alarms: vec![],
     }
 }
 

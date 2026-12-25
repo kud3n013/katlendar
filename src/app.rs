@@ -536,6 +536,14 @@ pub struct App {
     pub ipc: Option<crate::ipc::Server>,
     /// The local HTTP API, while Settings › MCP has it on.
     pub local_api: LocalApi,
+    /// wakes the app, whether it has a window or waits in the tray
+    pub waker: crate::notify::Waker,
+    /// reminders as notifications; None for a picture
+    pub remind: Option<crate::reminding::Reminding>,
+    /// when the app started, for `sync_time`
+    pub started: std::time::Instant,
+    /// what the window shows of the focus timer beside its data
+    pub focus: crate::focus::Shown,
 }
 
 /// The local HTTP API as the window runs it.
@@ -808,7 +816,14 @@ impl App {
             window_size: None,
             ipc,
             local_api: LocalApi::default(),
+            remind: None,
+            waker: Default::default(),
+            started: std::time::Instant::now(),
+            focus: Default::default(),
         };
+        if app.shot.is_none() {
+            app.remind = Some(crate::reminding::Reminding::start(app.waker.clone()));
+        }
         // test aids for pictures of the new windows and layouts
         let aid = testaid::get();
         if aid.panel_right {
@@ -937,6 +952,9 @@ impl App {
                 });
             }
         }
+        if let Some(what) = aid.focus.as_ref().filter(|_| app.shot.is_some()) {
+            app.focus_demo(what);
+        }
         app.click_new_list = app.shot.is_some() && aid.new_list;
         app.quick_nav = app.shot.is_some() && aid.go_to;
         if let Some((v, name)) = aid.flyer.as_ref().filter(|_| app.shot.is_some()) {
@@ -1064,6 +1082,9 @@ impl App {
         }
         self.data.save();
         self.data.prefs.sidebar_open = now;
+        if let Some(r) = &mut self.remind {
+            r.changed();
+        }
     }
 
     pub fn say(&mut self, _ctx: &egui::Context, text: impl Into<String>, undo: bool) {
@@ -1097,7 +1118,10 @@ impl App {
         if let Some(d) = self.undo.pop() {
             // undo puts back the calendar and tasks, not the panel
             let open = self.data.prefs.sidebar_open;
+            // the focus timer goes on: time that passed can't be undone
+            let focus = std::mem::take(&mut self.data.focus);
             self.data = d;
+            self.data.focus = focus;
             self.data.prefs.sidebar_open = open;
             self.selected = None;
             self.commit();
@@ -1595,6 +1619,12 @@ impl App {
     /// Runs a command through the same undo and save path as a GUI action,
     /// using the caller's time (the IPC request carries one).
     pub fn act_at(&mut self, cmd: Command, now: NaiveDateTime) -> Result<Outcome, Refusal> {
+        if matches!(cmd, Command::Focus { .. }) {
+            // the focus timer is no part of what an undo puts back
+            let r = self.data.run(cmd, now);
+            self.save();
+            return r;
+        }
         self.snapshot();
         let r = self.data.run(cmd, now);
         match r {
@@ -1640,11 +1670,14 @@ impl App {
         self.wake_ipc_with(move || ctx.request_repaint());
     }
 
-    /// Calls `wake` when a CLI or MCP request comes in: the tray's channel
-    /// while the window is closed to the tray and main waits on it.
+    /// Calls `wake` when a CLI or MCP request comes in, a reminder is due
+    /// or a notification was answered: the tray's channel while the window
+    /// is closed to the tray and main waits on it.
     pub fn wake_ipc_with(&self, wake: impl Fn() + Send + Sync + 'static) {
+        self.waker.set(wake);
         if let Some(server) = &self.ipc {
-            server.set_wake(wake);
+            let waker = self.waker.clone();
+            server.set_wake(move || waker.wake());
         }
     }
 

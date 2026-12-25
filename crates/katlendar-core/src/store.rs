@@ -73,6 +73,8 @@ impl Store {
     /// Carries out a command and saves what it changed.
     pub fn run(&mut self, cmd: Command, now: NaiveDateTime) -> Result<Outcome, StoreError> {
         let out = self.data.run(cmd, now)?;
+        // the focus timer notices what became of its task and block
+        self.data.focus_settle(crate::focus::instant(now), false);
         self.save().map_err(StoreError::Storage)?;
         Ok(out)
     }

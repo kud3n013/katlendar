@@ -3,6 +3,7 @@ use katlendar_core::{
     agent::{Client as AgentClient, Error as AgentError},
     api::{Command, EventRequest, NoteOf, Outcome, Query, Refusal, TaskRequest},
     checklist::Spot,
+    focus::FocusAction,
     ipc::{self, Request as IpcRequest, Response as IpcResponse},
     store::{OpenError, Store},
 };
@@ -31,6 +32,20 @@ pub struct TasksArgs {
 pub struct IdArgs {
     /// The task or event id.
     pub id: u64,
+}
+// the task may be left out, so a misspelt name would start another one
+#[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StartFocusTimerArgs {
+    /// The task id, or null for the task whose block is on the calendar now.
+    pub task: Option<u64>,
+}
+#[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+pub struct TaskFocusTimerArgs {
+    /// The task id.
+    pub task: u64,
+    /// True to have the timer start by itself in this task's blocks, false to keep it off there.
+    pub on: bool,
 }
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct ScheduleArgs {
@@ -298,6 +313,10 @@ impl KatlendarMcp {
             Ok(answer) => Self::result(&answer),
             Err(error) => Err(Self::agent_error(error)),
         }
+    }
+
+    fn focus(focus: FocusAction) -> Result<CallToolResult, McpError> {
+        Self::mutation(Command::Focus { focus }, Local::now().naive_local(), false)
     }
 
     fn agent_error(error: AgentError) -> McpError {
@@ -803,6 +822,66 @@ impl KatlendarMcp {
         )
     }
     #[tool(
+        name = "focus_timer",
+        description = "Read the focus timer: state (off, work or break), paused, task id and title, block (the event id it lasts as long as), round, until (UTC, when this part ends), left_s and length_s (seconds left of this part, and its length), ends (UTC, when the block ends), worked_s (seconds worked on the task in all) and planned_min. enabled is false when the timer is turned off in the settings. rev goes up with every change. Read-only."
+    )]
+    pub async fn focus_timer(&self) -> Result<CallToolResult, McpError> {
+        Self::query(Query::FocusTimer {
+            now: Local::now().naive_local(),
+        })
+    }
+    #[tool(
+        name = "start_focus_timer",
+        description = "Start the focus timer for a task, or for the task planned now when task is null; a paused timer of that task continues, and another task's timer ends. It starts by itself when a task's block begins, so this is for other times. Mutating; returns the timer, or a nothing_planned_now, not_found, task_done or focus_off refusal."
+    )]
+    pub async fn start_focus_timer(
+        &self,
+        Parameters(args): Parameters<StartFocusTimerArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::focus(FocusAction::Start { task: args.task })
+    }
+    #[tool(
+        name = "pause_focus_timer",
+        description = "Pause the focus timer. Mutating; pausing a paused one changes nothing. Returns the timer, or a no_timer refusal when none is on. A paused timer still ends when its block does."
+    )]
+    pub async fn pause_focus_timer(&self) -> Result<CallToolResult, McpError> {
+        Self::focus(FocusAction::Pause)
+    }
+    #[tool(
+        name = "continue_focus_timer",
+        description = "Continue the paused focus timer with the time it had left. Mutating; a running one is left as it is. Returns the timer, or a no_timer refusal when none is on."
+    )]
+    pub async fn continue_focus_timer(&self) -> Result<CallToolResult, McpError> {
+        Self::focus(FocusAction::Continue)
+    }
+    #[tool(
+        name = "skip_break",
+        description = "End the focus timer's break and start the next round of work. Mutating; returns the timer, or a no_break refusal while work is on."
+    )]
+    pub async fn skip_break(&self) -> Result<CallToolResult, McpError> {
+        Self::focus(FocusAction::SkipBreak)
+    }
+    #[tool(
+        name = "stop_focus_timer",
+        description = "Stop the focus timer. It does not start by itself again in the blocks that are on now. Mutating; the task stays open (tick it off with toggle_task, which ends its timer too). Returns the timer."
+    )]
+    pub async fn stop_focus_timer(&self) -> Result<CallToolResult, McpError> {
+        Self::focus(FocusAction::Stop)
+    }
+    #[tool(
+        name = "set_task_focus_timer",
+        description = "Turn the focus timer on or off for one task: whether it starts by itself in the task's blocks. Turning it off ends a timer that runs for the task. Mutating; returns the timer, or not_found."
+    )]
+    pub async fn set_task_focus_timer(
+        &self,
+        Parameters(args): Parameters<TaskFocusTimerArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        Self::focus(FocusAction::SetTask {
+            task: args.task,
+            on: args.on,
+        })
+    }
+    #[tool(
         name = "add_calendar",
         description = "Add a local calendar. Mutating; returns its new id."
     )]
@@ -875,6 +954,13 @@ mod tests {
             "rename_task",
             "create_task",
             "create_event",
+            "focus_timer",
+            "start_focus_timer",
+            "pause_focus_timer",
+            "continue_focus_timer",
+            "skip_break",
+            "stop_focus_timer",
+            "set_task_focus_timer",
         ] {
             assert!(
                 names.iter().any(|name| name == expected),

@@ -19,6 +19,8 @@ pub mod page {
     pub const BLOCKS: &str = "blocks";
     pub const FRAMES: &str = "frames";
     pub const PLANNER: &str = "planner";
+    pub const NOTIFICATIONS: &str = "notifications";
+    pub const FOCUS: &str = "focus-timer";
     pub const QUICK_ADD: &str = "quick-add";
     pub const TASKS: &str = "tasks";
     pub const TAGS: &str = "tags";
@@ -68,7 +70,9 @@ pub fn of_settings(p: Page) -> &'static str {
         Page::Lists => page::TASKS,
         Page::Tags | Page::Colors => page::TAGS,
         Page::Planner => page::PLANNER,
+        Page::Focus => page::FOCUS,
         Page::Frames => page::FRAMES,
+        Page::Notifications => page::NOTIFICATIONS,
         Page::QuickAdd => page::QUICK_ADD,
         Page::Calendars => page::ACCOUNTS,
         Page::Maps => page::PLACES,

@@ -240,6 +240,7 @@ impl App {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         self.view_menu(ui);
                         self.calendars_menu(ui, c);
+                        self.focus_in_header(ui);
                     });
                 });
             });

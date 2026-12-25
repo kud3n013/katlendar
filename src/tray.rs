@@ -12,6 +12,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 use crate::strings::tr;
+use katlendar_core::focus::FocusAction;
 
 /// What the person asked of the tray icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,12 +22,23 @@ pub enum Msg {
     Open,
     NewEvent,
     NewTask,
+    /// what the focus timer's rows of the menu ask for
+    Focus(FocusAction),
     Quit,
     /// the tray went away: a hidden window comes back, or it could not be found
     Lost,
     /// a CLI or MCP request waits while the window is closed to the tray;
     /// sent by the IPC listener, not by the icon (see [`Tray::ipc_waker`])
     Ipc,
+}
+
+/// The focus timer as the tray shows it, while it is on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrayFocus {
+    /// what it is doing, for the tooltip and the head of its part of the menu
+    pub line: String,
+    pub paused: bool,
+    pub on_break: bool,
 }
 
 /// What the tray's own thread or callbacks share with the window.
@@ -36,6 +48,10 @@ struct Shared {
     ctx: Mutex<Option<egui::Context>>,
     /// whether a tray is showing the icon now
     alive: AtomicBool,
+    focus: Mutex<Option<TrayFocus>>,
+    /// the menu's rows by their ids, as it was last made
+    #[cfg(any(windows, target_os = "macos"))]
+    rows: Mutex<Vec<(tray_icon::menu::MenuId, Msg)>>,
 }
 
 impl Shared {
@@ -53,9 +69,9 @@ pub struct Tray {
     shared: Arc<Shared>,
     rx: Receiver<(Msg, Option<String>)>,
     #[cfg(not(any(windows, target_os = "macos")))]
-    _handle: ksni::blocking::Handle<Sni>,
+    handle: ksni::blocking::Handle<Sni>,
     #[cfg(any(windows, target_os = "macos"))]
-    _icon: tray_icon::TrayIcon,
+    icon: tray_icon::TrayIcon,
 }
 
 impl Tray {
@@ -68,15 +84,18 @@ impl Tray {
             tx: Mutex::new(tx),
             ctx: Mutex::new(None),
             alive: AtomicBool::new(true),
+            focus: Mutex::new(None),
+            #[cfg(any(windows, target_os = "macos"))]
+            rows: Mutex::new(vec![]),
         });
         match platform_start(shared.clone()) {
             Ok(inner) => Some(Tray {
                 shared,
                 rx,
                 #[cfg(not(any(windows, target_os = "macos")))]
-                _handle: inner,
+                handle: inner,
                 #[cfg(any(windows, target_os = "macos"))]
-                _icon: inner,
+                icon: inner,
             }),
             Err(e) => {
                 eprintln!("no tray icon: {e}");
@@ -89,6 +108,28 @@ impl Tray {
     pub fn wake(&self, ctx: &egui::Context) {
         if let Ok(mut c) = self.shared.ctx.lock() {
             *c = Some(ctx.clone());
+        }
+    }
+
+    /// Shows the focus timer in the menu and the tooltip, or takes it away.
+    pub fn show_focus(&self, focus: Option<TrayFocus>) {
+        {
+            let mut kept = self.shared.focus.lock().unwrap_or_else(|e| e.into_inner());
+            if *kept == focus {
+                return;
+            }
+            *kept = focus;
+        }
+        // the panel is told that the menu and the tooltip changed
+        #[cfg(not(any(windows, target_os = "macos")))]
+        self.handle.update(|_| {});
+        #[cfg(any(windows, target_os = "macos"))]
+        {
+            let _ = self.icon.set_tooltip(Some(self.shared.tooltip()));
+            match build_menu(&self.shared) {
+                Ok(menu) => self.icon.set_menu(Some(Box::new(menu))),
+                Err(e) => eprintln!("the tray menu could not be changed: {e}"),
+            }
         }
     }
 
@@ -134,15 +175,51 @@ fn icon_rgba(size: u32) -> Option<image::RgbaImage> {
     ))
 }
 
-/// The menu's entries, in order; `None` is a separator.
-fn menu_items() -> [Option<(Msg, &'static str)>; 5] {
-    [
-        Some((Msg::Open, tr("Open Katlendar"))),
-        Some((Msg::NewEvent, tr("New event"))),
-        Some((Msg::NewTask, tr("New task"))),
-        None,
-        Some((Msg::Quit, tr("Quit"))),
-    ]
+/// One entry of the menu.
+#[derive(Debug, PartialEq)]
+enum Entry {
+    Line,
+    /// words that can't be clicked
+    Words(String),
+    Item(Msg, &'static str),
+}
+
+/// The menu's entries, in order: the focus timer's while it is on, then the
+/// rest.
+fn menu_items(focus: Option<&TrayFocus>) -> Vec<Entry> {
+    let mut out = vec![];
+    if let Some(f) = focus {
+        out.push(Entry::Words(f.line.clone()));
+        let mut item = |action, label| out.push(Entry::Item(Msg::Focus(action), label));
+        if f.paused {
+            item(FocusAction::Continue, tr("Continue"));
+        } else {
+            item(FocusAction::Pause, tr("Pause"));
+        }
+        if f.on_break {
+            item(FocusAction::SkipBreak, tr("Skip the break"));
+        }
+        item(FocusAction::Stop, tr("Stop the timer"));
+        out.push(Entry::Line);
+    }
+    out.extend([
+        Entry::Item(Msg::Open, tr("Open Katlendar")),
+        Entry::Item(Msg::NewEvent, tr("New event")),
+        Entry::Item(Msg::NewTask, tr("New task")),
+        Entry::Line,
+        Entry::Item(Msg::Quit, tr("Quit")),
+    ]);
+    out
+}
+
+impl Shared {
+    fn focus(&self) -> Option<TrayFocus> {
+        self.focus.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn tooltip(&self) -> String {
+        self.focus().map_or("Katlendar".into(), |f| f.line)
+    }
 }
 
 // ---- Linux and the BSDs: StatusNotifierItem ----
@@ -186,7 +263,7 @@ impl ksni::Tray for Sni {
     }
     fn tool_tip(&self) -> ksni::ToolTip {
         ksni::ToolTip {
-            title: "Katlendar".into(),
+            title: self.shared.tooltip(),
             ..Default::default()
         }
     }
@@ -194,13 +271,20 @@ impl ksni::Tray for Sni {
         self.send(Msg::Toggle);
     }
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
-        menu_items()
+        // an underscore would be read as an access key
+        let plain = |label: &str| label.replace('_', "__");
+        menu_items(self.shared.focus().as_ref())
             .into_iter()
             .map(|item| match item {
-                None => ksni::MenuItem::Separator,
-                Some((msg, label)) => ksni::menu::StandardItem {
-                    // an underscore would be read as an access key
-                    label: label.replace('_', "__"),
+                Entry::Line => ksni::MenuItem::Separator,
+                Entry::Words(words) => ksni::menu::StandardItem {
+                    label: plain(&words),
+                    enabled: false,
+                    ..Default::default()
+                }
+                .into(),
+                Entry::Item(msg, label) => ksni::menu::StandardItem {
+                    label: plain(label),
                     activate: Box::new(move |me: &mut Self| me.send(msg)),
                     ..Default::default()
                 }
@@ -244,25 +328,37 @@ fn platform_start(shared: Arc<Shared>) -> Result<ksni::blocking::Handle<Sni>, St
 
 // ---- Windows and macOS: tray-icon ----
 
+/// The menu as it is now; its rows' ids are kept for the clicks.
 #[cfg(any(windows, target_os = "macos"))]
-fn platform_start(shared: Arc<Shared>) -> Result<tray_icon::TrayIcon, String> {
-    use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-    use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+fn build_menu(shared: &Shared) -> Result<tray_icon::menu::Menu, String> {
+    use tray_icon::menu::{Menu, MenuItem, PredefinedMenuItem};
 
     let menu = Menu::new();
-    let mut ids = vec![];
-    for item in menu_items() {
+    let mut rows = vec![];
+    for item in menu_items(shared.focus().as_ref()) {
+        // an ampersand would be read as an access key
+        let plain = |label: &str| label.replace('&', "&&");
         match item {
-            None => menu
-                .append(&PredefinedMenuItem::separator())
-                .map_err(|e| e.to_string())?,
-            Some((msg, label)) => {
-                let it = MenuItem::new(label, true, None);
-                ids.push((it.id().clone(), msg));
-                menu.append(&it).map_err(|e| e.to_string())?;
+            Entry::Line => menu.append(&PredefinedMenuItem::separator()),
+            Entry::Words(words) => menu.append(&MenuItem::new(plain(&words), false, None)),
+            Entry::Item(msg, label) => {
+                let it = MenuItem::new(plain(label), true, None);
+                rows.push((it.id().clone(), msg));
+                menu.append(&it)
             }
         }
+        .map_err(|e| e.to_string())?;
     }
+    *shared.rows.lock().unwrap_or_else(|e| e.into_inner()) = rows;
+    Ok(menu)
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn platform_start(shared: Arc<Shared>) -> Result<tray_icon::TrayIcon, String> {
+    use tray_icon::menu::MenuEvent;
+    use tray_icon::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+    let menu = build_menu(&shared)?;
     let img = icon_rgba(64).ok_or("the icon could not be read")?;
     let icon = tray_icon::Icon::from_rgba(img.into_raw(), 64, 64).map_err(|e| e.to_string())?;
     let tray = TrayIconBuilder::new()
@@ -285,8 +381,11 @@ fn platform_start(shared: Arc<Shared>) -> Result<tray_icon::TrayIcon, String> {
         }
     }));
     MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
-        if let Some((_, msg)) = ids.iter().find(|(id, _)| *id == e.id) {
-            shared.send(*msg, None);
+        let rows = shared.rows.lock().unwrap_or_else(|e| e.into_inner());
+        let msg = rows.iter().find(|(id, _)| *id == e.id).map(|r| r.1);
+        drop(rows);
+        if let Some(msg) = msg {
+            shared.send(msg, None);
         }
     })));
     Ok(tray)
@@ -351,6 +450,7 @@ impl crate::App {
                 Msg::Quit => self.quit(ctx),
                 Msg::Lost if self.hidden => self.show_window(ctx),
                 Msg::Lost => {}
+                Msg::Focus(action) => self.focus_do(ctx, action),
                 // the window's own `logic` answers requests while it exists
                 Msg::Ipc => {}
             }
@@ -369,6 +469,17 @@ impl crate::App {
         {
             self.hide_window(ctx);
         }
+    }
+
+    /// Does what the menu asked of the focus timer while no window is open;
+    /// false when `msg` is something else.
+    #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
+    pub fn focus_from_tray(&mut self, ctx: &egui::Context, msg: Msg) -> bool {
+        let Msg::Focus(action) = msg else {
+            return false;
+        };
+        self.focus_do(ctx, action);
+        true
     }
 
     /// Whether there is a tray to hide the window into.

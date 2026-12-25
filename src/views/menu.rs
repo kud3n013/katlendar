@@ -118,6 +118,7 @@ impl App {
                 self.run(&ctx, Cmd::Copy);
                 ui.close();
             }
+            self.focus_sub(ui, &m, tid);
             m.line(ui);
             m.heading(ui, tr("Planner"));
             m.sub(ui, icons::REFRESH, tr("Replan session"), |ui| {
