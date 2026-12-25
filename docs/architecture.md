@@ -13,8 +13,8 @@ measured along the way are in
 Katlendar keeps one person's events, tasks, task lists, calendars and frames
 in one JSON file and the settings in another. It shows them in an egui
 window, plans tasks into free time, and syncs with Google, Microsoft 365,
-CalDAV servers such as Nextcloud, Proton, Todoist and ClickUp on background
-threads. A command line and an MCP server work on the same data, and a local
+CalDAV servers such as Nextcloud, Proton, Todoist and ClickUp, and with the
+notes of an Obsidian vault on the same computer, on background threads. A command line and an MCP server work on the same data, and a local
 HTTP API reads it. They all stand on one core that knows nothing about egui.
 
 ## The four packages

@@ -79,6 +79,8 @@ pub const SYNC_EVERY_S: f64 = 900.0; // subscribed and synced calendars refresh 
 pub const PUSH_AFTER_S: f64 = 2.0; // a change made here is sent to its server this much later
 pub const NEXTCLOUD_WAIT_S: u64 = 300; // how long a browser sign-in is waited for
 pub const SYNC_ON_FOCUS_S: f64 = 60.0; // coming back to the window refreshes, at most this often
+pub const VAULT_LOOK_S: f64 = 60.0; // an Obsidian vault is looked through this often for changes
+pub const VAULT_LOOK_ON_FOCUS_S: f64 = 3.0; // the same on coming back to the window
 pub const NEW_EVENT_MIN: i64 = 60; // new events are one hour long
 pub const NEW_EVENT_NOON_H: i64 = 12; // on a later day they start at 12:00
 

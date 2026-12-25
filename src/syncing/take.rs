@@ -17,7 +17,8 @@ impl App {
                     }
                 }
                 SyncDone::Engine(report) => {
-                    if !self.take_report(ctx, report, time) {
+                    let quiet = self.found_nothing(&report);
+                    if !self.take_report(ctx, report, time) || quiet {
                         continue;
                     }
                 }
@@ -183,10 +184,17 @@ impl App {
         // a change made here goes out a moment later, so a burst of edits
         // travels together
         if let Some(at) = self.outbox_changed {
+            // asked for on every frame until then: the next frame forgets what
+            // this one asked for
+            let wake = |s: f64| {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(s.max(0.0) + 0.1))
+            };
             if at.is_nan() {
                 self.outbox_changed = Some(time + PUSH_AFTER_S);
-                ctx.request_repaint_after(std::time::Duration::from_secs_f64(PUSH_AFTER_S + 0.1));
-            } else if time >= at {
+                wake(PUSH_AFTER_S);
+            } else if time < at {
+                wake(at - time);
+            } else {
                 self.outbox_changed = None;
                 let accounts: Vec<u64> = self.data.accounts.iter().map(|a| a.id).collect();
                 for a in accounts {
@@ -200,6 +208,13 @@ impl App {
             ctx.input(|i| (i.focused, i.viewport().minimized.unwrap_or(false)));
         let came_back =
             focused && !self.was_focused && time - self.last_auto_sync > SYNC_ON_FOCUS_S;
+        // a vault is on this computer: it is looked at far more often, and
+        // whenever the window is come back to, as from Obsidian
+        let vault_wait = if focused && !self.was_focused {
+            VAULT_LOOK_ON_FOCUS_S
+        } else {
+            VAULT_LOOK_S
+        };
         self.was_focused = focused;
         if !self.synced_on_start {
             self.reshadow();
@@ -210,8 +225,31 @@ impl App {
         {
             self.synced_on_start = true;
             self.last_auto_sync = time;
+            self.last_vault_look = time;
             self.sync_due(ctx, time);
+        } else if time - self.last_vault_look > vault_wait && !minimized {
+            self.last_vault_look = time;
+            let vaults: Vec<u64> = (self.data.accounts.iter())
+                .filter(|a| a.vault.is_some())
+                .map(|a| a.id)
+                .collect();
+            for a in vaults {
+                self.pull_account(ctx, a);
+            }
         }
+    }
+
+    /// Whether a report is a look at a vault that found nothing new, so
+    /// there is nothing to save. There is one every minute.
+    fn found_nothing(&self, report: &sync::Report) -> bool {
+        let sync::Report::PulledTasks { list, res: Ok(d) } = report else {
+            return false;
+        };
+        !d.full
+            && d.tasks.is_empty()
+            && d.deletes.is_empty()
+            && self.data.is_vault_list(*list)
+            && (self.data.lists.iter()).any(|l| l.id == *list && l.error.is_none())
     }
 
     /// Takes in what a sync job reported, says what came of it, and starts
@@ -226,6 +264,7 @@ impl App {
             sync::Taken::Listed { account, first, .. } => {
                 if first {
                     self.sub_kind = 0;
+                    self.vault_form = VaultOptions::default();
                     self.acct_server.clear();
                     self.acct_user.clear();
                 }

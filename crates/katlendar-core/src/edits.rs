@@ -124,6 +124,12 @@ impl Shadow {
         if lists.is_empty() && self.tasks.is_empty() {
             return false;
         }
+        // only a vault keeps the day a task is not to be planned before
+        let vaults: HashSet<u64> = lists
+            .iter()
+            .copied()
+            .filter(|l| data.is_vault_list(*l))
+            .collect();
         let mut touched = false;
         let mut here = HashSet::new();
         for t in &mut data.tasks {
@@ -148,7 +154,11 @@ impl Shadow {
             if !lists.contains(&t.list) {
                 continue;
             }
-            let same = old.is_some_and(|o| o.list == t.list && o.same_content(t));
+            let same = old.is_some_and(|o| {
+                o.list == t.list
+                    && o.same_content(t)
+                    && (o.earliest == t.earliest || !vaults.contains(&t.list))
+            });
             if !same {
                 t.dirty = true;
                 touched = true;

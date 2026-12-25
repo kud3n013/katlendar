@@ -70,6 +70,8 @@ pub(crate) enum Act {
     /// take a task session off the calendar, keeping the task
     Unschedule,
     DeleteTask,
+    /// open the note a task is written in
+    OpenNote,
 }
 
 /// What a card shows.
@@ -237,6 +239,20 @@ impl App {
         }
     }
 
+    /// The way to the note of a task that is written in one.
+    fn note_act(&self, t: &Task) -> Vec<Act> {
+        let link = crate::sync::vault::note_link(&self.data, t);
+        link.map(|_| Act::OpenNote).into_iter().collect()
+    }
+
+    /// Opens the note a task is written in, in Obsidian.
+    pub fn open_note(&mut self, id: u64) {
+        let link = (self.data.task(id)).and_then(|t| crate::sync::vault::note_link(&self.data, t));
+        if let Some(link) = link.filter(|_| self.shot.is_none()) {
+            crate::platform::open_url(&link);
+        }
+    }
+
     /// What the card of `of` shows; None once it is gone.
     pub(crate) fn peek_card(&self, of: PeekOf) -> Option<Card> {
         let today = Self::now().date();
@@ -291,8 +307,10 @@ impl App {
                     let ticks = (task.is_some() || locked.is_none()).then_some(NoteOf::Event(id));
                     rows.push(Row::notes(icons::ALIGN_LEFT, tr("Notes"), n, ticks));
                 }
-                let acts = if task.is_some() {
-                    vec![Act::Edit, Act::Unschedule, Act::DeleteTask]
+                let acts = if let Some(t) = task {
+                    let mut acts = self.note_act(t);
+                    acts.extend([Act::Edit, Act::Unschedule, Act::DeleteTask]);
+                    acts
                 } else if locked.is_some() {
                     vec![Act::Edit, Act::Duplicate]
                 } else {
@@ -338,13 +356,15 @@ impl App {
                 } else {
                     t.title.clone()
                 };
+                let mut acts = self.note_act(t);
+                acts.extend([Act::Edit, Act::DeleteTask]);
                 Some(Card {
                     title,
                     when,
                     when_warn,
                     color: rgb(self.data.block_color(Some(t), self.data.task_calendar())),
                     rows,
-                    acts: vec![Act::Edit, Act::DeleteTask],
+                    acts,
                     edit_tip: tr("Edit…"),
                 })
             }
@@ -416,6 +436,12 @@ impl App {
                     self.delete_task(ctx, t);
                 }
             }
+            (PeekOf::Event(id), Act::OpenNote) => {
+                if let Some(t) = self.data.event(id).and_then(|e| e.task_id) {
+                    self.open_note(t);
+                }
+            }
+            (PeekOf::Task(id), Act::OpenNote) => self.open_note(id),
             (PeekOf::Task(id), Act::Edit) => self.edit_task(id),
             (PeekOf::Task(id), Act::DeleteTask) => self.delete_task(ctx, id),
             (PeekOf::Task(_), _) => {}
@@ -459,6 +485,7 @@ fn peek_card_ui(
                     Act::Delete => (icons::TRASH, tr("Delete event")),
                     Act::Unschedule => (icons::CALENDAR_X, tr("Unschedule session")),
                     Act::DeleteTask => (icons::TRASH, tr("Delete task")),
+                    Act::OpenNote => (icons::OBSIDIAN, tr("Open in Obsidian")),
                 };
                 if crate::panel::icon_btn(ui, glyph, 16.0, tip, c).clicked() {
                     act = Some(*a);

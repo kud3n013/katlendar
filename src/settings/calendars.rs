@@ -47,6 +47,10 @@ impl App {
                     "todoist",
                     "clickup",
                     "api token",
+                    "obsidian",
+                    "vault",
+                    "notes",
+                    "markdown",
                     "tasks",
                     "to-do",
                 ][..],
@@ -74,7 +78,7 @@ impl App {
             tr("Bring calendars in from a link or from an account. Pick a kind to set it up."),
         );
         // one button per kind; the chosen one shows its form below
-        const KINDS: [(u8, &str); 8] = [
+        const KINDS: [(u8, &str); 9] = [
             (1, later("Calendar feed")),
             (2, "CalDAV"),
             (3, "Nextcloud"),
@@ -83,6 +87,7 @@ impl App {
             (6, "Proton"),
             (7, "Todoist"),
             (8, "ClickUp"),
+            (9, "Obsidian"),
         ];
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(theme::space::ITEM, theme::space::ITEM);
@@ -299,6 +304,7 @@ impl App {
                         ui.add_space(theme::space::TIGHT);
                         ui.label(RichText::new(tr("Katlendar is not created by, affiliated with, or supported by ClickUp.")).size(theme::size::LABEL).color(muted));
                     }
+                    9 => self.vault_form_ui(ui, ctx),
                     _ => {
                         let builtin = !crate::sync::graph::CLIENT_ID.is_empty();
                         let guide = crate::guide::url(crate::guide::page::MICROSOFT, if builtin { "Use your own app registration" } else { "" });
@@ -474,6 +480,7 @@ impl App {
         let mut sync_now: Option<u64> = None;
         let mut remove: Option<u64> = None;
         let mut changed = false;
+        let mut vault_opts: Option<(u64, VaultOptions)> = None;
         // a calendar whose tasks are to be brought in, or no longer
         let mut tasks_toggle: Option<(u64, bool)> = None;
         let with_tasks: std::collections::HashSet<u64> = self
@@ -510,9 +517,13 @@ impl App {
                                     ui.close();
                                 }
                                 m.line(ui);
-                                if m.item(ui, icons::TRASH, tr("Sign out and remove"), true)
-                                    .clicked()
-                                {
+                                // there is no signing out of a folder
+                                let out = if a.vault.is_some() {
+                                    tr("Disconnect and remove")
+                                } else {
+                                    tr("Sign out and remove")
+                                };
+                                if m.item(ui, icons::TRASH, out, true).clicked() {
                                     remove = Some(a.id);
                                     ui.close();
                                 }
@@ -555,7 +566,9 @@ impl App {
                                 .as_ref()
                                 .map(|t| format!("  ·  {}", trf("synced {}", &[t])))
                                 .unwrap_or_default();
-                            let kind = if a.todoist {
+                            let kind = if a.vault.is_some() {
+                                tr("Obsidian vault")
+                            } else if a.todoist {
                                 tr("Todoist account")
                             } else if a.clickup {
                                 tr("ClickUp account")
@@ -680,9 +693,15 @@ impl App {
                     }
                 });
             }
+            if let Some(new) = a.vault.as_ref().and_then(|v| vault::reading(ui, a.id, v)) {
+                vault_opts = Some((a.id, new));
+            }
             ui.add_space(theme::space::SNUG);
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
             ui.painter().rect_filled(r, 0.0, border);
+        }
+        if let Some((id, opts)) = vault_opts {
+            self.set_vault_options(ctx, id, opts);
         }
         if changed {
             self.commit();
@@ -706,7 +725,7 @@ impl App {
 /// A good status: a green tick, then its words in `color`. The green stays
 /// on the tick alone, as it is too light to read as text. Drawn the same in
 /// a left-to-right or a right-to-left row.
-fn ok_status(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) {
+pub(super) fn ok_status(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) {
     let tick =
         |ui: &mut egui::Ui| ui.label(RichText::new(icons::CHECK).size(size).color(theme::SUCCESS));
     let words = |ui: &mut egui::Ui| ui.label(RichText::new(text).size(size).color(color));
@@ -726,6 +745,53 @@ fn ok_status(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) {
 mod tests {
     use super::*;
     use egui_kittest::{kittest::Queryable, Harness};
+
+    #[test]
+    fn a_vaults_row_says_what_is_a_task_and_waits_for_a_typed_tag() {
+        let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
+        app.data.accounts.push(Account {
+            id: 900,
+            username: "Notes".into(),
+            home: Some("/home/sam/Notes".into()),
+            vault: Some(VaultOptions {
+                folder: "/home/sam/Notes".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let mut h = Harness::builder()
+            .with_size(vec2(1100.0, 900.0))
+            .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+            .with_accessibility_check(false)
+            .build_ui_state(
+                |ui, app: &mut App| {
+                    let ctx = ui.ctx().clone();
+                    app.page_calendars(ui, &ctx);
+                },
+                app,
+            );
+        h.run_steps(3);
+        h.get_by_label_contains("Obsidian vault");
+        h.get_by_label("What is a task").click();
+        h.run_steps(5);
+        let tag = |h: &Harness<App>| h.state().data.accounts[0].vault.clone().unwrap().tag;
+        // the first of the two fields, the other names a note
+        let field = egui::accesskit::Role::TextInput;
+        h.get_all_by_role(field).next().unwrap().focus();
+        h.run_steps(2);
+        h.get_all_by_role(field).next().unwrap().type_text("s");
+        h.run_steps(3);
+        assert_eq!(tag(&h), "task", "still typing");
+        h.key_press(egui::Key::Tab);
+        h.run_steps(3);
+        assert_ne!(tag(&h), "task");
+        // there is nothing to sign out of
+        h.get_by_label(icons::ELLIPSIS).click();
+        h.run_steps(3);
+        h.get_by_label_contains("Disconnect and remove").click();
+        h.run_steps(3);
+        assert!(h.state().data.accounts.is_empty());
+    }
 
     #[test]
     fn an_accounts_menu_ends_with_the_removing_row() {

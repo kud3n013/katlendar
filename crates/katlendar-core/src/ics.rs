@@ -1170,7 +1170,10 @@ pub struct FeedTask {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct TaskExtra {
     pub tags: Vec<String>,
-    pub duration_min: Option<i64>,
+    /// None where the service keeps no length: the one here stays
+    pub duration_min: Option<Option<i64>>,
+    /// not to be planned before this day; None as for the length
+    pub earliest: Option<Option<NaiveDate>>,
     /// the service's id of the task it is a subtask of
     pub parent: Option<String>,
 }

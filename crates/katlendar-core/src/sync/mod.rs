@@ -11,6 +11,7 @@ pub mod proton;
 pub mod proton_keys;
 pub mod proton_srp;
 pub mod todoist;
+pub mod vault;
 
 pub use engine::{
     account_error, open_account, Connect, Job, Report, SyncEngine, Taken, TokenCache,
@@ -253,6 +254,12 @@ pub enum PushResult {
     },
     TaskConflict {
         task: u64,
+    },
+    /// this change can't be made there at all: the task here goes back to
+    /// what the server says
+    TaskRefused {
+        task: u64,
+        why: String,
     },
     Deleted {
         href: String,
