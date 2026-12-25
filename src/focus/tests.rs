@@ -211,3 +211,58 @@ fn the_tray_offers_what_the_timer_can_do() {
     assert!(app.focus_from_tray(&ctx, Msg::Focus(FocusAction::Stop)));
     assert_eq!(app.focus_now().state, Phase::Off);
 }
+
+/// The buttons of its notification do what they say, for the task it was
+/// about, and one pressed twice does nothing more.
+#[test]
+fn the_buttons_of_a_notification_act_on_its_task() {
+    let ctx = ctx();
+    let running = || {
+        let mut app = app_with_block(0, 60);
+        app.focus_tick(&ctx);
+        assert_eq!(
+            app.focus.noted.map(|n| (n.task, n.block)),
+            Some((800, Some(700)))
+        );
+        app
+    };
+    let mut app = running();
+    app.focus_pressed(&ctx, STOP);
+    assert_eq!(app.focus_now().state, Phase::Off);
+    assert!(!app.data.task(800).unwrap().done);
+
+    let mut app = running();
+    app.focus_pressed(&ctx, DONE);
+    assert_eq!(app.focus_now().state, Phase::Off);
+    assert!(app.data.task(800).unwrap().done);
+    app.focus_pressed(&ctx, DONE);
+    assert!(app.data.task(800).unwrap().done, "it is not opened again");
+
+    // the block ran out, and more time is wanted
+    let mut app = running();
+    let end = App::now();
+    app.data.event_mut(700).unwrap().end = end;
+    app.focus_tick(&ctx);
+    assert!(app.focus.over.is_some());
+    app.focus_pressed(&ctx, MORE);
+    assert!(app.focus.over.is_none());
+    let blocks = app.data.events.iter().filter(|e| e.task_id == Some(800));
+    assert_eq!(blocks.count(), 2);
+}
+
+/// Pausing it takes its notification back; switched off, none is shown.
+#[test]
+fn a_notification_holds_only_as_long_as_what_it_says() {
+    let ctx = ctx();
+    let mut app = app_with_block(0, 60);
+    app.focus_tick(&ctx);
+    app.focus_do(&ctx, FocusAction::Pause);
+    app.focus_tick(&ctx);
+    assert!(app.focus.noted.is_none());
+
+    let mut app = app_with_block(0, 60);
+    app.data.prefs.focus_notify = false;
+    app.focus_tick(&ctx);
+    assert_eq!(app.focus_now().state, Phase::Work);
+    assert!(app.focus.noted.is_none());
+}

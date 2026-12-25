@@ -51,6 +51,9 @@ src/                    the egui app: window state and drawing
   syncing/              the window's side of sync: threads, sign-in, toasts
   views/                the calendar: time_grid, month, agenda, menu
   panel/                the task panel: toolbar, lists, rail
+  focus.rs              the focus timer in the window, tray and notifications
+  reminding.rs, notify/ reminders as system notifications, and the clock that
+                        wakes the app for them with no window open
   subtasks.rs           a checklist's rows: fold, drag, type in place; the
                         panel, the editor and the card share them
   dialogs/              pop-ups: event_form beside task_form, create,
@@ -70,6 +73,8 @@ crates/
       agent.rs          the client the others use: the window first, then
                         the store
       http.rs           the read-only local HTTP API
+      focus.rs          the focus timer: its rules, from saved moments
+      reminders.rs      which reminder is due when
       edits.rs          what changed since the last sync (the shadow)
       sync/             one Provider per service
         engine.rs       SyncEngine: what is due, backoff, taking in reports
@@ -184,8 +189,29 @@ The top of the file lists the addresses.
 - A browser page cannot use it: a request carrying `Origin` is refused, and
   so is a `Host` other than `127.0.0.1`, `localhost` or `[::1]`, which stops
   DNS rebinding.
+- `/v1/focus?rev=N&wait=SECONDS` holds its answer until the focus timer has
+  changed. Each such request waits on a thread of its own, 16 at most, and
+  looks at the data file's time stamp, so it asks the window only when
+  something was saved.
 - It has no write routes. Writes go through MCP or the command line, where
   each becomes a `Command` with its refusals and undo step.
+
+## The focus timer
+
+`Data::focus` holds moments in UTC (when this part began, how long it lasts,
+when it was paused), never a count that ticks. `focus_settle(now)` brings it
+to `now` through every work and break in between and says what changed, so
+sleep, a restart or a clock change need no code of their own.
+`focus_next(now)` says when to look again.
+
+- Only the window starts it by the plan, in `App::focus_tick`, from `logic`
+  and from the wait on the tray. The command line, MCP and HTTP settle what
+  is there and read it.
+- It is kept beside the data but is not part of what syncs, and an undo step
+  leaves it alone.
+- Its notifications are shown through `notify`, under one key, so the next
+  takes the place of the last. A reminder set for the very start of a block
+  is left out where the timer speaks for it.
 
 ## Speed
 

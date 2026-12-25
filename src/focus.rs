@@ -79,11 +79,6 @@ impl App {
             self.save();
             ctx.request_repaint();
         }
-        // what a notification says holds only while the timer does that
-        if self.data.focus.rev != self.focus.rev {
-            self.focus.rev = self.data.focus.rev;
-            self.focus_withdraw();
-        }
         for c in &changes {
             if let What::Ended(End::Over { block, .. }) = c.what {
                 self.focus.over = Some(Over {
@@ -100,7 +95,13 @@ impl App {
             self.focus.over = None;
         }
         self.focus_tray();
-        self.focus_notify(&changes);
+        // what a notification says holds only while the timer does that; the
+        // next one takes its place
+        let moved = self.data.focus.rev != self.focus.rev;
+        self.focus.rev = self.data.focus.rev;
+        if !self.focus_notify(&changes) && moved {
+            self.focus_withdraw();
+        }
     }
 
     /// Takes the timer's notification back.
@@ -111,16 +112,18 @@ impl App {
         self.focus.noted = None;
     }
 
-    /// Shows a notification for what the timer just did.
-    fn focus_notify(&mut self, changes: &[Change]) {
+    /// Shows a notification for what the timer just did, if it needs one.
+    fn focus_notify(&mut self, changes: &[Change]) -> bool {
         let p = &self.data.prefs;
         if !p.notify.on || !p.focus_notify {
-            return;
+            return false;
         }
         let Some((title, body)) = Self::focus_news(changes, p.notify.titles) else {
-            return;
+            return false;
         };
-        let Some(c) = changes.last() else { return };
+        let Some(c) = changes.last() else {
+            return false;
+        };
         let block = match c.what {
             What::Ended(End::Over { block, .. }) => block,
             _ => self.data.focus.run.as_ref().and_then(|r| r.block),
@@ -156,6 +159,7 @@ impl App {
                 quiet: true,
             });
         }
+        true
     }
 
     /// Does what was pressed on the timer's notification.

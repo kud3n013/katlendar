@@ -22,8 +22,11 @@ fn sec(t: DateTime<Utc>, s: i64) -> DateTime<Utc> {
     t + Duration::seconds(s)
 }
 
+/// Hours and minutes.
+type Clock = (u32, u32);
+
 /// Nothing but these tasks, each with one block (id 100 more) on the day.
-fn data(blocks: &[(u64, (u32, u32), (u32, u32))]) -> Data {
+fn data(blocks: &[(u64, Clock, Clock)]) -> Data {
     let mut d = Data::sample(local(0, 0).date());
     d.events.clear();
     d.tasks.clear();
