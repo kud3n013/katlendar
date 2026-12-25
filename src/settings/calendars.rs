@@ -46,6 +46,9 @@ impl App {
                     "entra",
                     "todoist",
                     "clickup",
+                    "github",
+                    "issues",
+                    "pull requests",
                     "api token",
                     "tasks",
                     "to-do",
@@ -74,7 +77,7 @@ impl App {
             tr("Bring calendars in from a link or from an account. Pick a kind to set it up."),
         );
         // one button per kind; the chosen one shows its form below
-        const KINDS: [(u8, &str); 8] = [
+        const KINDS: [(u8, &str); 9] = [
             (1, later("Calendar feed")),
             (2, "CalDAV"),
             (3, "Nextcloud"),
@@ -83,6 +86,7 @@ impl App {
             (6, "Proton"),
             (7, "Todoist"),
             (8, "ClickUp"),
+            (9, "GitHub"),
         ];
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(theme::space::ITEM, theme::space::ITEM);
@@ -298,6 +302,31 @@ impl App {
                         });
                         ui.add_space(theme::space::TIGHT);
                         ui.label(RichText::new(tr("Katlendar is not created by, affiliated with, or supported by ClickUp.")).size(theme::size::LABEL).color(muted));
+                    }
+                    9 => {
+                        help(ui, tr("The open issues and pull requests assigned to you come in as tasks, in a list called GitHub. A task is done once its issue is closed or its pull request is merged or closed. Nothing you do here changes anything on GitHub."));
+                        help(ui, tr("Paste a personal access token. A fine-grained one with read access to Issues and Pull requests is enough. It covers what one owner has, you or one organisation; the guide says what to do about others. It is kept in your desktop’s keyring, never in Katlendar’s files. Anyone with the token can read those issues, so don’t share it."));
+                        if self.data.accounts.iter().any(|a| a.github && a.home.is_some()) {
+                            help(ui, tr("GitHub is connected. Paste a new token here when the old one runs out: your tasks stay as you planned them."));
+                        }
+                        setup_links(ui, &[
+                            (tr("Make a token on GitHub"), crate::sync::github::TOKEN_PAGE),
+                            (tr("Which token to make"), crate::guide::url(crate::guide::page::GITHUB, "").as_str()),
+                        ]);
+                        let r = field(ui, &mut self.acct_pass, tr("Access token"), true);
+                        let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        let connecting = self.data.accounts.iter().any(|a| a.github && a.home.is_none() && self.sync.syncing.contains(&a.id));
+                        ui.horizontal(|ui| {
+                            if (go(ui, tr("Connect"), !connecting) || enter) && !connecting {
+                                self.connect_github(ctx);
+                            }
+                            if connecting {
+                                ui.spinner();
+                                ui.label(RichText::new(tr("Connecting…")).size(theme::size::UI).color(muted));
+                            }
+                        });
+                        ui.add_space(theme::space::TIGHT);
+                        ui.label(RichText::new(tr("Katlendar is not created by, affiliated with, or supported by GitHub.")).size(theme::size::LABEL).color(muted));
                     }
                     _ => {
                         let builtin = !crate::sync::graph::CLIENT_ID.is_empty();
@@ -559,6 +588,8 @@ impl App {
                                 tr("Todoist account")
                             } else if a.clickup {
                                 tr("ClickUp account")
+                            } else if a.github {
+                                tr("GitHub account")
                             } else if a.proton {
                                 tr("Proton account")
                             } else if a.microsoft {

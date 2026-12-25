@@ -630,6 +630,9 @@ impl Data {
                 if self.task(id).is_none() && !self.task_is_scheduled(id) {
                     return Err(Refusal::NotFound);
                 }
+                if let Some(why) = self.task(id).and_then(|t| self.undeletable(t)) {
+                    return Err(Refusal::Locked { why: why.into() });
+                }
                 self.tasks.retain(|t| t.id != id);
                 self.events.retain(|e| e.task_id != Some(id));
                 Ok(Outcome::TaskDeleted)
@@ -859,10 +862,13 @@ impl Data {
     }
 
     /// A task as an editor left it; in the Inbox when its list went while
-    /// the editor was open.
+    /// the editor was open. One that mirrors a service stays in its list.
     fn in_a_list(&self, mut t: Task) -> Task {
         if !self.has_list(t.list) {
             t.list = 0;
+        }
+        if let Some(here) = self.task(t.id).filter(|h| self.is_mirrored(h)) {
+            t.list = here.list;
         }
         t
     }
@@ -899,6 +905,8 @@ impl Data {
         let next = next.map(|mut n| {
             // the next time starts with its checklist unticked
             n.notes = crate::notes::untick_all(&n.notes);
+            // and is a task of its own, not a second copy of the server's
+            n.detach();
             n.id = self.new_id();
             let id = n.id;
             self.tasks.insert(0, n);
@@ -930,6 +938,11 @@ impl Data {
             return Err(Refusal::NotFound);
         }
         let moves_list = list.is_some_and(|l| self.tasks[from].list != l);
+        if moves_list && self.is_mirrored(&self.tasks[from]) {
+            return Err(Refusal::Locked {
+                why: tr("This task comes from GitHub and stays in its list").into(),
+            });
+        }
         if id == next_to && !moves_list {
             return Ok(Outcome::Unchanged);
         }

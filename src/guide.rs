@@ -26,6 +26,7 @@ pub mod page {
     pub const ACCOUNTS: &str = "accounts";
     pub const GOOGLE: &str = "google-calendar";
     pub const MICROSOFT: &str = "microsoft-365";
+    pub const GITHUB: &str = "github";
     pub const PLACES: &str = "places";
     pub const SHORTCUTS: &str = "shortcuts";
     pub const SETTINGS_GENERAL: &str = "settings-general";

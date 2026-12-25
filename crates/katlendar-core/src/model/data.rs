@@ -491,7 +491,7 @@ impl Data {
     /// The address says what the account is: the mark is put back from it,
     /// for Todoist too.
     pub fn migrate_accounts(&mut self) {
-        use crate::sync::{clickup, todoist};
+        use crate::sync::{clickup, github, todoist};
         for a in &mut self.accounts {
             let kind = a.google || a.microsoft || a.nextcloud || a.proton;
             if kind || a.tasks_only() {
@@ -502,6 +502,8 @@ impl Data {
                 a.clickup = true;
             } else if server == todoist::API {
                 a.todoist = true;
+            } else if server == github::API {
+                a.github = true;
             }
         }
     }
@@ -741,6 +743,11 @@ impl Data {
     /// `settle_dropped`.
     pub fn apply_tasks(&mut self, list: u64, d: crate::sync::Delta) {
         use std::collections::HashSet;
+        if d.mirror {
+            let (state, ctag) = (d.state.clone(), d.ctag.clone());
+            let gone = self.apply_mirrored(list, d);
+            return self.tasks_taken(list, state, ctag, gone);
+        }
         let got: HashSet<&str> = d.tasks.iter().map(|t| t.uid.as_str()).collect();
         let stays = |t: &Task| {
             if t.list != list || t.dirty {
@@ -810,10 +817,20 @@ impl Data {
             let id = t.id;
             self.sync_blocks(id);
         }
+        self.tasks_taken(list, d.state, d.ctag, gone);
+    }
+    /// Ends the taking in of a list's tasks: `gone` are those that went.
+    fn tasks_taken(
+        &mut self,
+        list: u64,
+        state: Option<String>,
+        ctag: Option<String>,
+        gone: Vec<Task>,
+    ) {
         let mut account = None;
         if let Some(l) = self.lists.iter_mut().find(|l| l.id == list) {
-            l.sync_state = d.state;
-            l.ctag = d.ctag;
+            l.sync_state = state;
+            l.ctag = ctag;
             l.error = None;
             account = l.account;
         }

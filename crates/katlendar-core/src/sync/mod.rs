@@ -3,6 +3,7 @@
 pub mod caldav;
 pub mod clickup;
 pub mod engine;
+pub mod github;
 pub mod google;
 pub mod graph;
 pub mod nextcloud;
@@ -95,6 +96,12 @@ pub struct Delta {
     pub ctag: Option<String>,
     /// the calendar's own name, when the server tells it
     pub name: Option<String>,
+    /// The tasks stand for things the service is only read for: what the
+    /// person set on them stays (`model::Seen`), and only `deletes`, by
+    /// uid, takes any away.
+    pub mirror: bool,
+    /// tasks that go by another uid now, as (old, new)
+    pub renamed: Vec<(String, String)>,
     /// its event labels, where the service has them and could tell them
     pub labels: Option<LabelDelta>,
 }

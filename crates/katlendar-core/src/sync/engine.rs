@@ -56,6 +56,9 @@ pub fn open_account(
     if a.todoist {
         return Ok(Box::new(sync::todoist::Todoist::new(secret)));
     }
+    if a.github {
+        return Ok(Box::new(sync::github::GitHub::new(secret)));
+    }
     if a.clickup {
         return Ok(Box::new(sync::clickup::ClickUp::new(secret.to_string())));
     }
@@ -118,6 +121,7 @@ pub fn account_error(a: Option<&Account>, e: &sync::SyncError) -> String {
     match (a, e) {
         (Some(a), sync::SyncError::Auth) if a.todoist => "Todoist refused the API token; it may have been reset. Sign out of this account here, then connect again with the new token.".into(),
         (Some(a), sync::SyncError::Auth) if a.clickup => tr("ClickUp refused the API token; it may have been regenerated. Sign out of this account here, then connect again with the new token.").into(),
+        (Some(a), sync::SyncError::Auth) if a.github => tr("GitHub refused the token; it may have expired. Make a new one and paste it under Settings › Calendars › GitHub. Your tasks keep what you planned.").into(),
         (Some(a), sync::SyncError::Auth) if a.proton => "Proton wants you to sign in again (the session ended or the password changed): sign out of this account here, then sign in once more.".into(),
         (Some(a), sync::SyncError::Auth) if a.microsoft => "Microsoft wants you to sign in again: sign out of this account here, then sign in once more.".into(),
         (Some(a), sync::SyncError::Auth) if a.google => "Google wants you to sign in again: sign out of this account here, then sign in once more. While a Google Cloud project is in Testing, a sign-in lasts 7 days.".into(),
@@ -203,7 +207,7 @@ pub enum Taken {
         account: u64,
         first: bool,
         count: usize,
-        /// a service of tasks alone (Todoist, ClickUp): what came are
+        /// a service of tasks alone (Todoist, ClickUp, GitHub): what came are
         /// task lists, not calendars
         tasks: bool,
         kept: Kept,
@@ -297,7 +301,9 @@ impl SyncEngine {
             return None;
         }
         let allow_file = data.prefs.plaintext_secrets;
-        let first = password.is_some();
+        // a new token for a connected GitHub account replaces the old one:
+        // GitHub's run out, and signing out would take the plans along
+        let first = password.is_some() && !(a.github && a.home.is_some());
         let tokens = self.tokens.clone();
         if let Some(connect) = self.connect.clone() {
             return Some(Job(Box::new(move |send| {
@@ -318,6 +324,7 @@ impl SyncEngine {
         }
         Some(Job(Box::new(move |send| {
             let key = secrets::account_key(account);
+            let given = password.is_some();
             let pass = match password {
                 Some(p) => Ok(p),
                 None => secrets::get(&key, allow_file),
@@ -333,7 +340,7 @@ impl SyncEngine {
                             dav.forget_home();
                             res = dav.list_calendars();
                         }
-                        if first && res.is_ok() {
+                        if given && res.is_ok() {
                             if let Err(e) = secrets::set(&key, &p, allow_file) {
                                 res = Err(sync::SyncError::Other(e));
                             }
@@ -457,7 +464,11 @@ impl SyncEngine {
                     ctag: l.ctag.clone(),
                     ..Default::default()
                 },
-                l.sync_state.clone(),
+                if a.github {
+                    Some(sync::github::state(&data.mirrored_open(l.id)))
+                } else {
+                    l.sync_state.clone()
+                },
                 out,
                 true,
             ));
@@ -616,7 +627,8 @@ impl SyncEngine {
                 let Some(a) = data.account(account) else {
                     return Taken::Gone;
                 };
-                let (tasks, todoist, clickup) = (a.tasks_only(), a.todoist, a.clickup);
+                let (tasks, todoist, clickup, github) =
+                    (a.tasks_only(), a.todoist, a.clickup, a.github);
                 match res {
                     Ok(list) => {
                         let kept = data.take_calendar_list(account, home, &list, now);
@@ -636,6 +648,7 @@ impl SyncEngine {
                         let error = match e {
                             sync::SyncError::Auth if todoist => tr("Todoist refused the API token. Copy it again from Todoist’s settings and paste it here.").into(),
                             sync::SyncError::Auth if clickup => tr("ClickUp refused the API token. Copy your personal token, which starts with pk_, again from ClickUp’s Settings > Apps and paste it here.").into(),
+                            sync::SyncError::Auth if github => tr("GitHub refused the token. It may have expired or been copied in part; make a new one in GitHub’s settings and paste it here.").into(),
                             e => e.text(),
                         };
                         Taken::SignInFailed {

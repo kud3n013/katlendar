@@ -114,6 +114,9 @@ pub struct Account {
     /// a ClickUp account, its Lists task lists; the keyring holds the
     /// personal API token the person pasted
     pub clickup: bool,
+    /// a GitHub account, what is assigned to the person there a task list;
+    /// the keyring holds the token the person pasted
+    pub github: bool,
 }
 
 /// An event deleted here that the server still has.
@@ -131,6 +134,8 @@ impl Account {
             "Todoist"
         } else if self.clickup {
             "ClickUp"
+        } else if self.github {
+            "GitHub"
         } else if self.nextcloud {
             "Nextcloud"
         } else if self.google {
@@ -151,6 +156,8 @@ impl Account {
             icons::TODOIST
         } else if self.clickup {
             icons::CLICKUP
+        } else if self.github {
+            icons::GITHUB
         } else if self.nextcloud {
             icons::NEXTCLOUD
         } else {
@@ -159,9 +166,9 @@ impl Account {
     }
 
     /// A service of tasks alone, signed in to with a pasted token, whose
-    /// collections are all task lists: Todoist or ClickUp.
+    /// collections are all task lists: Todoist, ClickUp or GitHub.
     pub fn tasks_only(&self) -> bool {
-        self.todoist || self.clickup
+        self.todoist || self.clickup || self.github
     }
 
     /// "name @ server" for lists.
