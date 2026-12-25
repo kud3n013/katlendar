@@ -67,13 +67,31 @@ impl App {
         ctx: &egui::Context,
         work: impl FnOnce(&dyn Fn(SyncDone)) + Send + 'static,
     ) {
-        let (tx, ctx) = (self.sync_tx.clone(), ctx.clone());
+        let (tx, ctx, waker) = (self.sync_tx.clone(), ctx.clone(), self.waker.clone());
         crate::worker::spawn("sync", move || {
             work(&|done| {
                 let _ = tx.send(done);
                 ctx.request_repaint();
+                // closed to the tray there is no window to repaint
+                waker.wake();
             });
         });
+    }
+
+    /// Seconds since the app started, which syncing goes by. A window's own
+    /// time starts anew each time it opens from the tray.
+    pub fn sync_time(&self) -> f64 {
+        self.started.elapsed().as_secs_f64()
+    }
+
+    /// What goes on while there is no window, closed to the tray: the
+    /// reminders, and the syncing they need so as not to remind of a
+    /// meeting that was moved.
+    pub fn poll_unseen(&mut self, ctx: &egui::Context) {
+        if self.data.prefs.notify.on {
+            self.poll_sync(ctx);
+        }
+        self.poll_reminders(ctx);
     }
 
     /// Runs a sync job in the background.

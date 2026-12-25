@@ -6,7 +6,7 @@ use crate::strings::{tr, trf};
 impl App {
     /// Takes in whatever the background work has finished.
     pub fn poll_sync(&mut self, ctx: &egui::Context) {
-        let time = ctx.input(|i| i.time);
+        let time = self.sync_time();
         while let Ok(done) = self.sync_rx.try_recv() {
             match done {
                 SyncDone::Update { res } => self.take_update(res),
@@ -195,7 +195,7 @@ impl App {
             }
         }
         // on start, every 15 minutes, and when the window is come back to;
-        // never while it is minimised
+        // while it is minimised only for the reminders
         let (focused, minimized) =
             ctx.input(|i| (i.focused, i.viewport().minimized.unwrap_or(false)));
         let came_back =
@@ -206,7 +206,7 @@ impl App {
             self.keep_private_links(ctx);
         }
         if (!self.synced_on_start || time - self.last_auto_sync > SYNC_EVERY_S || came_back)
-            && !minimized
+            && (!minimized || self.data.prefs.notify.on)
         {
             self.synced_on_start = true;
             self.last_auto_sync = time;

@@ -536,6 +536,12 @@ pub struct App {
     pub ipc: Option<crate::ipc::Server>,
     /// The local HTTP API, while Settings › MCP has it on.
     pub local_api: LocalApi,
+    /// wakes the app, whether it has a window or waits in the tray
+    pub waker: crate::notify::Waker,
+    /// reminders as notifications; None for a picture
+    pub remind: Option<crate::reminding::Reminding>,
+    /// when the app started, for `sync_time`
+    pub started: std::time::Instant,
 }
 
 /// The local HTTP API as the window runs it.
@@ -808,7 +814,13 @@ impl App {
             window_size: None,
             ipc,
             local_api: LocalApi::default(),
+            remind: None,
+            waker: Default::default(),
+            started: std::time::Instant::now(),
         };
+        if app.shot.is_none() {
+            app.remind = Some(crate::reminding::Reminding::start(app.waker.clone()));
+        }
         // test aids for pictures of the new windows and layouts
         let aid = testaid::get();
         if aid.panel_right {
@@ -1064,6 +1076,9 @@ impl App {
         }
         self.data.save();
         self.data.prefs.sidebar_open = now;
+        if let Some(r) = &mut self.remind {
+            r.changed();
+        }
     }
 
     pub fn say(&mut self, _ctx: &egui::Context, text: impl Into<String>, undo: bool) {
@@ -1640,11 +1655,14 @@ impl App {
         self.wake_ipc_with(move || ctx.request_repaint());
     }
 
-    /// Calls `wake` when a CLI or MCP request comes in: the tray's channel
-    /// while the window is closed to the tray and main waits on it.
+    /// Calls `wake` when a CLI or MCP request comes in, a reminder is due
+    /// or a notification was answered: the tray's channel while the window
+    /// is closed to the tray and main waits on it.
     pub fn wake_ipc_with(&self, wake: impl Fn() + Send + Sync + 'static) {
+        self.waker.set(wake);
         if let Some(server) = &self.ipc {
-            server.set_wake(wake);
+            let waker = self.waker.clone();
+            server.set_wake(move || waker.wake());
         }
     }
 

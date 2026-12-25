@@ -104,6 +104,8 @@ impl eframe::App for App {
         self.poll_ipc(ctx);
         self.sync_local_api();
         self.poll_sync(ctx);
+        self.poll_reminders(ctx);
+        self.raise_for_reminder(ctx);
         self.auto_update_check(ctx);
     }
 
@@ -188,6 +190,7 @@ impl eframe::App for App {
                 "shortcuts" => Page::Shortcuts,
                 "planner" => Page::Planner,
                 "frames" => Page::Frames,
+                "notifications" => Page::Notifications,
                 "lists" => Page::Lists,
                 "tags" => Page::Tags,
                 "colours" | "colors" => Page::Colors,
@@ -217,6 +220,7 @@ impl eframe::App for App {
             self.dlg_toast_public(ctx);
             return self.screenshot(ctx);
         }
+        self.show_reminded(ctx);
         self.keys(ctx);
         self.mouse_nav(ctx);
         // a narrow window shows one day and no task panel; widening it

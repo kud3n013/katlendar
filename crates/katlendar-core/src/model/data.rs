@@ -156,7 +156,7 @@ static TEMP_SERIAL: AtomicU64 = AtomicU64::new(0);
 /// Replaces `p` without ever writing a partial JSON document at `p`.
 /// Unix rename is an atomic replacement. Windows uses MoveFileEx with
 /// replacement enabled because std::fs::rename refuses an existing target.
-pub(super) fn write_json_result(p: &Path, s: String) -> Result<(), StorageError> {
+pub(crate) fn write_json_result(p: &Path, s: String) -> Result<(), StorageError> {
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir).map_err(|e| io_error(dir, "create directory", e))?;
     }
@@ -661,6 +661,7 @@ impl Data {
             e.recurrence_id = f.recurrence_id;
             e.href = f.href;
             e.etag = f.etag;
+            e.alarms = f.alarms;
             // a block's name, note and place are its task's
             if let Some(tid) = e.task_id {
                 let (title, notes, place) = (e.title.clone(), e.notes.clone(), e.place.clone());
@@ -686,6 +687,9 @@ impl Data {
             })
         });
         if d.full {
+            if let Some(c) = self.calendar_mut(cal) {
+                c.alarms_read = true;
+            }
             self.apply_full_in(cal, d.upserts, d.window);
         } else {
             if !d.changed.is_empty() {
