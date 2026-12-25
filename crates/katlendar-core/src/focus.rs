@@ -49,6 +49,10 @@ pub struct Focus {
     /// seconds worked on each task, without the part that runs
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub worked: BTreeMap<u64, i64>,
+    /// when the last timer ended: the next one begins no earlier, so no
+    /// moment is counted twice
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended: Option<DateTime<Utc>>,
 }
 
 /// A timer that is on, running or paused.
@@ -327,8 +331,7 @@ impl Data {
         if start {
             // the blocks that came after the one that ended, up to now
             while self.focus.run.is_none() {
-                let freed = out.last().map(|c: &Change| c.at);
-                if !self.focus_begin(now, zone, freed, &mut out) {
+                if !self.focus_begin(now, zone, &mut out) {
                     break;
                 }
                 self.focus_walk(now, zone, &mut out);
@@ -640,13 +643,11 @@ impl Data {
         }
     }
 
-    /// Starts the timer of the block whose turn it is. `freed`: when the
-    /// timer before it ended, if one just did.
+    /// Starts the timer of the block whose turn it is.
     fn focus_begin<Z: TimeZone>(
         &mut self,
         now: DateTime<Utc>,
         zone: &Z,
-        freed: Option<DateTime<Utc>>,
         out: &mut Vec<Change>,
     ) -> bool {
         if !self.focus_auto() {
@@ -659,7 +660,9 @@ impl Data {
         else {
             return false;
         };
-        let due = freed.map_or(b.start, |f| f.max(b.start));
+        // a clock that was set back leaves an end that is still to come
+        let ended = self.focus.ended.filter(|e| *e <= now);
+        let due = ended.map_or(b.start, |e| e.max(b.start));
         let at = if now - due <= ON_TIME { due } else { now };
         self.focus_run(b.task, Some(b.id), at, zone, out);
         true
@@ -698,6 +701,7 @@ impl Data {
     fn focus_end(&mut self, at: DateTime<Utc>, end: End, out: &mut Vec<Change>) {
         self.focus_note_work(at);
         if let Some(r) = self.focus.run.take() {
+            self.focus.ended = Some(at);
             self.focus_changed(at, r.task, What::Ended(end), out);
         }
     }

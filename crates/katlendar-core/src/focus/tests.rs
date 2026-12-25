@@ -493,3 +493,33 @@ fn through_command_and_query() {
     assert!(matches!(back, Answer::FocusTimer { .. }));
     assert!(d.focus_starts(101));
 }
+
+/// Switched off and on again right after its start, the time before is not
+/// counted a second time.
+#[test]
+fn off_and_on_again_counts_no_moment_twice() {
+    let mut d = data(&[(1, (10, 0), (11, 0))]);
+    d.focus_settle_in(at(10, 0), Z, true);
+    let set = |on| FocusAction::SetTask { task: 1, on };
+    d.focus_act_in(set(false), sec(at(10, 0), 30), Z).unwrap();
+    d.focus_act_in(set(true), sec(at(10, 0), 40), Z).unwrap();
+    d.focus_settle_in(sec(at(10, 0), 40), Z, true);
+    let worked = d.focus_worked_s(1, sec(at(10, 0), 70));
+    assert!(worked <= 70, "{worked}");
+
+    // the same with the whole timer
+    let mut d = data(&[(1, (10, 0), (11, 0))]);
+    d.focus_settle_in(at(10, 0), Z, true);
+    d.prefs.focus_timer = false;
+    d.focus_settle_in(sec(at(10, 0), 30), Z, true);
+    d.prefs.focus_timer = true;
+    d.focus_settle_in(sec(at(10, 0), 40), Z, true);
+    let worked = d.focus_worked_s(1, sec(at(10, 0), 70));
+    assert!(worked <= 70, "{worked}");
+
+    // a clock set back meanwhile does not keep the next one waiting
+    let mut d = data(&[(1, (10, 0), (11, 0))]);
+    d.focus.ended = Some(at(12, 0));
+    d.focus_settle_in(at(10, 5), Z, true);
+    assert_eq!(d.focus_state_in(at(10, 5), Z).left_s, 25 * 60);
+}
