@@ -85,12 +85,11 @@ impl App {
     }
 
     /// What goes on while there is no window, closed to the tray: the
-    /// reminders, and the syncing they need so as not to remind of a
-    /// meeting that was moved.
+    /// reminders, the syncing they need so as not to remind of a meeting
+    /// that was moved, and sending what a notification, the command line or
+    /// an MCP client changed.
     pub fn poll_unseen(&mut self, ctx: &egui::Context) {
-        if self.data.prefs.notify.on {
-            self.poll_sync(ctx);
-        }
+        self.poll_sync(ctx);
         self.poll_reminders(ctx);
     }
 

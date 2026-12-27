@@ -572,3 +572,29 @@ fn unsent_work_of_a_vanished_list_and_calendar_is_kept_and_told() {
         "{told}"
     );
 }
+
+#[test]
+fn closed_to_the_tray_a_change_goes_out_without_notifications_too() {
+    if !crate::tray::CLOSES_TO_HIDE {
+        return; // the hidden window goes on as one that shows
+    }
+    let mut app = synced_app();
+    let ctx = egui::Context::default();
+    app.data.prefs.notify.on = false;
+    app.hidden = true;
+    app.synced_on_start = true;
+    app.last_auto_sync = -2.0 * SYNC_EVERY_S;
+    app.poll_unseen(&ctx);
+    assert!(app.last_auto_sync < 0.0, "nothing is fetched for nothing");
+
+    // as from the command line
+    app.data.event_mut(500).unwrap().title = "Renamed".into();
+    app.commit();
+    app.poll_unseen(&ctx);
+    let at = app.outbox_changed.expect("not sent yet");
+    assert!(at <= app.sync_time() + PUSH_AFTER_S);
+    app.outbox_changed = Some(0.0); // that moment has come
+    app.poll_unseen(&ctx);
+    assert!(app.outbox_changed.is_none(), "sent");
+    assert!(app.last_auto_sync < 0.0);
+}

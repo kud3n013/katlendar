@@ -199,24 +199,25 @@ impl App {
         }
     }
 
-    /// Seconds until a sync may be due that nothing but the clock would
-    /// wake a hidden window for. Reminders need the events as they are now.
+    /// Seconds until syncing has something to do that nothing but the clock
+    /// would wake a hidden window for. A change made here goes out in any
+    /// case; reminders also need the events as they are now.
     fn next_sync(&self) -> Option<i64> {
         let synced =
             !self.data.accounts.is_empty() || self.data.calendars.iter().any(|c| c.url.is_some());
-        if !self.data.prefs.notify.on || !synced {
+        if !synced {
             return None;
         }
         let now = self.sync_time();
+        let wait = |at: f64| (at - now).max(0.0) as i64 + 1;
         // changed a moment ago, as by a tick on a notification: `poll_sync`
         // has yet to set the time it goes out
         let edits = self
             .outbox_changed
-            .map(|t| if t.is_nan() { now } else { t });
-        let at = edits
-            .unwrap_or(f64::MAX)
-            .min(self.last_auto_sync + SYNC_EVERY_S);
-        Some(((at - now).max(0.0) as i64 + 1).min(SYNC_LOOK_S))
+            .map(|t| wait(if t.is_nan() { now } else { t }));
+        let regular = (self.data.prefs.notify.on)
+            .then(|| wait(self.last_auto_sync + SYNC_EVERY_S).min(SYNC_LOOK_S));
+        edits.into_iter().chain(regular).min()
     }
 
     /// The leave to come forward for a click on a notification, when one
@@ -405,8 +406,10 @@ mod tests {
         assert!(!at.is_nan());
         assert!(app.next_sync().unwrap() <= PUSH_AFTER_S as i64 + 1);
 
-        // with notifications off nothing goes on in the tray
+        // with notifications off only the change is waited for
         app.data.prefs.notify.on = false;
+        assert!(app.next_sync().unwrap() <= PUSH_AFTER_S as i64 + 1);
+        app.outbox_changed = None;
         assert_eq!(app.next_sync(), None);
     }
 
