@@ -266,3 +266,35 @@ fn a_notification_holds_only_as_long_as_what_it_says() {
     assert_eq!(app.focus_now().state, Phase::Work);
     assert!(app.focus.noted.is_none());
 }
+
+#[test]
+fn the_bar_keeps_the_name_while_a_moved_task_is_looked_for() {
+    let mut app = app_with_block(0, 60);
+    app.data.accounts.push(Account {
+        id: 900,
+        ..Default::default()
+    });
+    for id in [901, 902] {
+        app.data.lists.push(TaskList {
+            id,
+            account: Some(900),
+            ..Default::default()
+        });
+    }
+    let t = app.data.task_mut(800).unwrap();
+    (t.list, t.uid, t.href) = (901, Some("u".into()), Some("/901/u".into()));
+    app.focus_tick(&ctx());
+    // gone from its list, and the other one is not read yet
+    let gone = katlendar_core::sync::Delta {
+        full: true,
+        ..Default::default()
+    };
+    app.data.apply_tasks(901, gone);
+    assert!(app.data.task(800).is_none());
+    app.focus_tick(&ctx());
+    let mut h = harness(app, 1200.0);
+    assert_eq!(h.state().focus_now().state, Phase::Work);
+    assert!(h.query_by_label("Write report").is_some());
+    click(&mut h, "Pause");
+    assert!(h.state().focus_now().paused);
+}

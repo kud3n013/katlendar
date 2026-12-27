@@ -307,6 +307,27 @@ impl Focus {
         }
     }
 
+    /// Whether anything is kept of a task: time worked, a timer that is on,
+    /// or that none starts by itself.
+    pub(crate) fn holds(&self, task: u64) -> bool {
+        self.worked.contains_key(&task)
+            || self.off.contains(&task)
+            || self.run.as_ref().is_some_and(|r| r.task == task)
+    }
+
+    /// Lets go of all that is kept of a task that is gone for good.
+    pub(crate) fn forget(&mut self, task: u64, now: DateTime<Utc>) {
+        if !self.holds(task) {
+            return;
+        }
+        self.worked.remove(&task);
+        self.off.remove(&task);
+        if self.run.take_if(|r| r.task == task).is_some() {
+            self.ended = Some(now);
+        }
+        self.rev += 1;
+    }
+
     /// Forgets the tasks and blocks that are gone, but not a task that may
     /// turn up in another list.
     pub fn prune(&mut self, tasks: &[Task], events: &[Event], dropped: &[DroppedTask]) {
@@ -556,22 +577,29 @@ impl Data {
         })
     }
 
-    /// Why a timer can't go on, if it can't.
+    /// The name of the timer's task, also while a sync looks for it in the
+    /// account's other lists.
+    fn focus_title(&self, task: u64) -> Option<String> {
+        let here = self.task(task).map(|t| &t.title);
+        here.or_else(|| self.looked_for(task).map(|d| &d.title))
+            .cloned()
+    }
+
+    /// Why a timer can't go on, if it can't. While its task is looked for it
+    /// can.
     fn focus_lost<Z: TimeZone>(&self, r: &Run, now: DateTime<Utc>, zone: &Z) -> Option<End> {
         if !self.prefs.focus_timer {
             return Some(End::Stopped);
         }
         match self.task(r.task) {
-            None => return Some(End::Gone),
+            None if self.looked_for(r.task).is_none() => return Some(End::Gone),
             Some(t) if t.done => return Some(End::Done),
             _ => {}
         }
-        let id = r.block?;
-        let block = self.event(id).and_then(|e| self.focus_block(e, zone));
-        match block {
-            Some(b) if b.task == r.task && b.start <= now => None,
-            _ => Some(End::Gone),
-        }
+        let block = self.event(r.block?).filter(|e| {
+            e.task_id == Some(r.task) && !e.all_day && !e.skipped && moment(zone, e.start) <= now
+        });
+        block.is_none().then_some(End::Gone)
     }
 
     /// A timer started by hand joins its task's block once that is on.
@@ -732,11 +760,11 @@ impl Data {
 
     fn focus_changed(&mut self, at: DateTime<Utc>, task: u64, what: What, out: &mut Vec<Change>) {
         self.focus.rev += 1;
-        let title = self.task(task).map(|t| t.title.clone());
+        let title = self.focus_title(task).unwrap_or_default();
         out.push(Change {
             at,
             task,
-            title: title.unwrap_or_default(),
+            title,
             what,
         });
     }
@@ -767,12 +795,12 @@ impl Data {
             .or(running)
             .or(on.first().map(|b| b.task))
             .ok_or(Refusal::NothingPlannedNow)?;
+        if running == Some(task) {
+            return self.focus_continue(now);
+        }
         let t = self.task(task).ok_or(Refusal::NotFound)?;
         if t.done {
             return Err(Refusal::TaskDone);
-        }
-        if running == Some(task) {
-            return self.focus_continue(now);
         }
         let mut out = vec![];
         if let Some(block) = self.focus.run.as_ref().and_then(|r| r.block) {
@@ -817,10 +845,14 @@ impl Data {
     }
 
     fn focus_stop<Z: TimeZone>(&mut self, now: DateTime<Utc>, zone: &Z) {
-        if self.focus.run.is_none() {
+        let Some(run) = &self.focus.run else {
             return;
+        };
+        // its own, also while its task is looked for, and every block that is
+        // on, so that no other one starts in its place
+        if let Some(b) = run.block {
+            self.focus.stopped.insert(b, now);
         }
-        // every block that is on, so that no other one starts in its place
         for b in self.focus_blocks_on(now, zone) {
             self.focus.stopped.insert(b.id, now);
         }
@@ -834,7 +866,9 @@ impl Data {
         now: DateTime<Utc>,
         zone: &Z,
     ) -> Result<(), Refusal> {
-        self.task(task).ok_or(Refusal::NotFound)?;
+        if self.task(task).is_none() && self.looked_for(task).is_none() {
+            return Err(Refusal::NotFound);
+        }
         let changed = if on {
             self.focus.off.remove(&task)
         } else {
@@ -883,7 +917,7 @@ impl Data {
             },
             paused: r.paused.is_some(),
             task: Some(r.task),
-            title: task.map(|t| t.title.clone()),
+            title: self.focus_title(r.task),
             block: r.block,
             round: r.round,
             until: r.paused.is_none().then_some(end),

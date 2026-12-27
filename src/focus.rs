@@ -405,7 +405,11 @@ impl App {
         block: Option<u64>,
         tip: &str,
     ) {
-        let Some(title) = self.data.task(task).map(|t| t.title.clone()) else {
+        let here = self.data.task(task).map(|t| t.title.clone());
+        // gone from its list, and looked for in the others: only its name
+        let away = here.is_none();
+        let waits = || self.data.looked_for(task).map(|d| d.title.clone());
+        let Some(title) = here.or_else(waits) else {
             return;
         };
         let room = ui.available_width() - controls::HEIGHT - theme::space::TIGHT;
@@ -416,6 +420,10 @@ impl App {
         );
         job.wrap = egui::text::TextWrapping::truncate_at_width(room.clamp(24.0, NAME_W));
         let galley = ui.fonts_mut(|f| f.layout_job(job));
+        if away {
+            ui.label(galley).on_hover_text(format!("{title}\n{tip}"));
+            return;
+        }
         let name = ui
             .add(egui::Label::new(galley).sense(Sense::click()))
             .on_hover_cursor(egui::CursorIcon::PointingHand)

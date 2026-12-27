@@ -1,7 +1,8 @@
-//! The blocks of a task that a sync dropped, alone or with its whole list.
-//! The task may have been deleted on its server, or only moved to another
-//! list, which another pull tells of. So its blocks wait until the account's
-//! lists are read, and then follow the task or are let go of.
+//! The blocks of a task that a sync dropped, alone or with its whole list,
+//! and what the focus timer keeps of it. The task may have been deleted on
+//! its server, or only moved to another list, which another pull tells of.
+//! So they wait until the account's lists are read, and then follow the task
+//! or are let go of.
 //!
 //! What was not sent yet is never dropped with a list or calendar: it is
 //! kept as one's own, and a kept task has the blocks unless the task turns
@@ -11,8 +12,8 @@ use super::*;
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 
-/// A task its server no longer has in its list, with blocks here that wait
-/// to hear what became of it. One kept in the Inbox for its unsent edit is
+/// A task its server no longer has in its list, with blocks or time worked
+/// here that wait to hear what became of it. One kept in the Inbox for its unsent edit is
 /// still here under `id`; its blocks stay with it if nothing is heard.
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct DroppedTask {
@@ -22,12 +23,26 @@ pub struct DroppedTask {
     pub list: u64,
     /// its name on the server
     pub uid: Option<String>,
+    /// what it was called, for a timer that runs meanwhile
+    #[serde(default)]
+    pub title: String,
     /// the account's other lists were asked to be read whole, to find it
     #[serde(default)]
     pub asked: bool,
 }
 
 impl Data {
+    /// The dropped task `id` that is still looked for.
+    pub fn looked_for(&self, id: u64) -> Option<&DroppedTask> {
+        self.dropped.iter().find(|d| d.id == id)
+    }
+
+    /// Whether anything here would be lost with the task: a block, or what
+    /// the focus timer keeps.
+    fn has_to_hand_over(&self, id: u64) -> bool {
+        self.task_is_scheduled(id) || self.focus.holds(id)
+    }
+
     /// Gives the blocks of one task to another.
     fn hand_blocks(&mut self, from: u64, to: u64) {
         for e in self.events.iter_mut().filter(|e| e.task_id == Some(from)) {
@@ -48,8 +63,8 @@ impl Data {
         for mut t in std::mem::take(&mut self.tasks) {
             if t.list == list && (t.dirty || t.href.is_none()) {
                 kept += 1;
-                if t.uid.is_some() && self.task_is_scheduled(t.id) {
-                    self.await_moved(account, list, t.id, t.uid.take());
+                if t.uid.is_some() && self.has_to_hand_over(t.id) {
+                    self.await_moved(account, t.id, &t);
                 }
                 t.detach();
                 t.list = 0;
@@ -85,21 +100,23 @@ impl Data {
         count
     }
 
-    fn await_moved(&mut self, account: u64, list: u64, id: u64, uid: Option<String>) {
+    /// Waits to hear what became of `gone`, whose blocks `id` has now.
+    fn await_moved(&mut self, account: u64, id: u64, gone: &Task) {
         self.dropped.push(DroppedTask {
             id,
             account,
-            list,
-            uid,
+            list: gone.list,
+            uid: gone.uid.clone(),
+            title: gone.title.clone(),
             asked: false,
         });
     }
 
     /// Notes the tasks that went from the account's lists, where they have
-    /// blocks.
+    /// something to hand over.
     pub(super) fn note_dropped(&mut self, account: u64, gone: Vec<Task>) {
         for t in gone {
-            if !self.task_is_scheduled(t.id) {
+            if !self.has_to_hand_over(t.id) {
                 continue;
             }
             // edited here while it was deleted there: the edit was kept as
@@ -113,7 +130,7 @@ impl Data {
             if let Some(copy) = copy {
                 self.hand_blocks(t.id, copy);
             }
-            self.await_moved(account, t.list, copy.unwrap_or(t.id), t.uid);
+            self.await_moved(account, copy.unwrap_or(t.id), &t);
         }
     }
 
@@ -147,7 +164,8 @@ impl Data {
     /// Lets go of the blocks of the account's dropped tasks that turned up
     /// in none of its lists. Called once all of them are read, or when it
     /// has none left. A block still ahead is removed, on its server too; one
-    /// that has begun stays, as an ordinary event, for the record.
+    /// that has begun stays, as an ordinary event, for the record. The time
+    /// worked goes with the task.
     pub fn settle_dropped(&mut self, account: u64, now: NaiveDateTime) {
         let clickup = self.account(account).is_some_and(|a| a.clickup);
         let (mine, rest) = std::mem::take(&mut self.dropped)
@@ -176,6 +194,7 @@ impl Data {
             // one kept in the Inbox has them for good
             if self.task(d.id).is_none() {
                 self.let_go_of_blocks(d.id, now);
+                self.focus.forget(d.id, crate::focus::instant(now));
             }
         }
     }
