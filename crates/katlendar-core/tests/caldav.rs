@@ -377,6 +377,8 @@ fn the_time_worked_on_a_moved_task_goes_with_it_without_a_block_too() {
         };
         let there = there.id;
         assert_ne!(there, moved);
+        // what is kept of the deleted one goes with the next start
+        app.d = Data::from_json(&serde_json::to_string(&app.d).unwrap()).unwrap();
         assert!(app.d.focus.off.iter().eq([&there]));
         assert!(app.d.focus.worked.iter().eq([(&there, &600)]));
         assert!(app.d.dropped.is_empty());

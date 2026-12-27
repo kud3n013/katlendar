@@ -315,19 +315,6 @@ impl Focus {
             || self.run.as_ref().is_some_and(|r| r.task == task)
     }
 
-    /// Lets go of all that is kept of a task that is gone for good.
-    pub(crate) fn forget(&mut self, task: u64, now: DateTime<Utc>) {
-        if !self.holds(task) {
-            return;
-        }
-        self.worked.remove(&task);
-        self.off.remove(&task);
-        if self.run.take_if(|r| r.task == task).is_some() {
-            self.ended = Some(now);
-        }
-        self.rev += 1;
-    }
-
     /// Forgets the tasks and blocks that are gone, but not a task that may
     /// turn up in another list.
     pub fn prune(&mut self, tasks: &[Task], events: &[Event], dropped: &[DroppedTask]) {

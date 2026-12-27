@@ -2655,7 +2655,8 @@ fn a_kept_copy_without_a_block_has_the_time_worked() {
 
 #[test]
 fn a_timer_ends_and_its_time_goes_with_a_task_deleted_on_the_server() {
-    use crate::focus::Phase;
+    use crate::focus::{End, Phase, What};
+    let zone = &chrono::Utc;
     for blocks in [true, false] {
         let mut d = timed_in_a_synced_list(blocks);
         d.focus.worked.insert(999, 60);
@@ -2667,18 +2668,23 @@ fn a_timer_ends_and_its_time_goes_with_a_task_deleted_on_the_server() {
         let rev = d.focus.rev;
         d.settle_dropped(50, noon());
         assert!(d.dropped.is_empty() && d.tasks.is_empty());
-        assert_eq!(d.focus_settle_in(after_nine(5), &chrono::Utc, true), []);
-        let s = d.focus_state_in(after_nine(5), &chrono::Utc);
+        let told: Vec<What> = d
+            .focus_settle_in(after_nine(5), zone, true)
+            .into_iter()
+            .map(|c| c.what)
+            .collect();
+        assert_eq!(told, [What::Ended(End::Gone)]);
+        let s = d.focus_state_in(after_nine(5), zone);
         assert_eq!((s.state, s.title), (Phase::Off, None));
         assert!(d.focus.rev > rev, "a reader that waits hears of it");
-        assert!(!d.focus.worked.contains_key(&61) && d.focus.off.is_empty());
         // later pulls bring nothing of it back
         for list in [60, 70] {
             d.apply_tasks(list, pulled(&[]));
             d.settle_dropped(50, noon());
         }
         assert!(d.dropped.is_empty() && d.tasks.is_empty());
-        assert!(!d.focus.worked.contains_key(&61));
+        d = reopened(&d);
+        assert!(d.focus.worked.is_empty() && d.focus.off.is_empty());
     }
 }
 

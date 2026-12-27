@@ -164,8 +164,9 @@ impl Data {
     /// Lets go of the blocks of the account's dropped tasks that turned up
     /// in none of its lists. Called once all of them are read, or when it
     /// has none left. A block still ahead is removed, on its server too; one
-    /// that has begun stays, as an ordinary event, for the record. The time
-    /// worked goes with the task.
+    /// that has begun stays, as an ordinary event, for the record. A timer
+    /// ends when it is next looked at, and the time worked goes as with any
+    /// task that is gone, with the next start.
     pub fn settle_dropped(&mut self, account: u64, now: NaiveDateTime) {
         let clickup = self.account(account).is_some_and(|a| a.clickup);
         let (mine, rest) = std::mem::take(&mut self.dropped)
@@ -194,7 +195,6 @@ impl Data {
             // one kept in the Inbox has them for good
             if self.task(d.id).is_none() {
                 self.let_go_of_blocks(d.id, now);
-                self.focus.forget(d.id, crate::focus::instant(now));
             }
         }
     }
