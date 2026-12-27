@@ -33,6 +33,8 @@ impl Data {
         for e in self.events.iter_mut().filter(|e| e.task_id == Some(from)) {
             e.task_id = Some(to);
         }
+        // and the time worked on it, with a timer that runs
+        self.focus.hand(from, to);
         self.sync_blocks(to);
     }
 

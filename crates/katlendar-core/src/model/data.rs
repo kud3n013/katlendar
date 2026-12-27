@@ -404,7 +404,7 @@ impl Data {
         d.migrate_accounts();
         d.migrate_places();
         d.fold_block_notes();
-        d.focus.prune(&d.tasks, &d.events);
+        d.focus.prune(&d.tasks, &d.events, &d.dropped);
         Some(d)
     }
     /// A block shows its task's name and note. Older blocks could hold a

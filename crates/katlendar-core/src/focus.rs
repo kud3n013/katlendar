@@ -285,12 +285,36 @@ impl Focus {
         *self == Focus::default()
     }
 
-    /// Forgets the tasks and blocks that are gone.
-    pub fn prune(&mut self, tasks: &[Task], events: &[Event]) {
+    /// Gives what is kept of one task to another that takes its place. Both
+    /// may have been worked on: only one timer runs at a time, so no moment
+    /// is in both sums. One that runs goes on.
+    pub(crate) fn hand(&mut self, from: u64, to: u64) {
+        let worked = self.worked.remove(&from);
+        if let Some(s) = worked {
+            *self.worked.entry(to).or_default() += s;
+        }
+        let off = self.off.remove(&from);
+        if off {
+            self.off.insert(to);
+        }
+        let run = self.run.as_mut().filter(|r| r.task == from);
+        let runs = run.is_some();
+        if let Some(r) = run {
+            r.task = to;
+        }
+        if worked.is_some() || off || runs {
+            self.rev += 1;
+        }
+    }
+
+    /// Forgets the tasks and blocks that are gone, but not a task that may
+    /// turn up in another list.
+    pub fn prune(&mut self, tasks: &[Task], events: &[Event], dropped: &[DroppedTask]) {
         if self.off.is_empty() && self.worked.is_empty() && self.stopped.is_empty() {
             return;
         }
-        let tasks: BTreeSet<u64> = tasks.iter().map(|t| t.id).collect();
+        let waiting = dropped.iter().map(|d| d.id);
+        let tasks: BTreeSet<u64> = tasks.iter().map(|t| t.id).chain(waiting).collect();
         let events: BTreeSet<u64> = events.iter().map(|e| e.id).collect();
         self.off.retain(|id| tasks.contains(id));
         self.worked.retain(|id, _| tasks.contains(id));

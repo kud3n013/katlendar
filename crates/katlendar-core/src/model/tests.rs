@@ -2510,6 +2510,41 @@ fn the_blocks_of_a_task_moved_to_another_list_follow_it() {
 }
 
 #[test]
+fn the_time_worked_and_a_running_timer_follow_a_moved_task() {
+    use crate::focus::{Part, Run};
+    let began = chrono::DateTime::UNIX_EPOCH;
+    let minutes = |m| began + chrono::Duration::minutes(m);
+    for order in [[60, 70], [70, 60]] {
+        let mut d = scheduled_in_a_synced_list();
+        d.focus.worked.insert(61, 600);
+        d.focus.off.insert(61);
+        d.focus.run = Some(Run {
+            task: 61,
+            block: None,
+            part: Part::Work,
+            round: 1,
+            since: began,
+            len_s: 1500,
+            paused: None,
+            started: began,
+        });
+        let rev = d.focus.rev;
+        for list in order {
+            d.apply_tasks(list, pulled(if list == 70 { &["t"] } else { &[] }));
+            // closed and opened again between the two
+            d = Data::from_json(&serde_json::to_string(&d).unwrap()).unwrap();
+        }
+        let id = d.tasks[0].id;
+        assert_ne!(id, 61);
+        assert_eq!(d.focus.run.as_ref().unwrap().task, id, "{order:?}");
+        assert_eq!(d.focus_worked_s(id, minutes(5)), 900, "10 minutes and 5");
+        assert_eq!(d.focus_worked_s(61, minutes(5)), 0, "nothing twice");
+        assert!(d.focus.off.contains(&id) && !d.focus.off.contains(&61));
+        assert!(d.focus.rev > rev, "a reader that waits hears of it");
+    }
+}
+
+#[test]
 fn the_kept_copy_of_an_edit_takes_the_blocks_of_the_task_deleted_there() {
     let mut d = scheduled_in_a_synced_list();
     d.task_mut(61).unwrap().notes = "Written here".into();
