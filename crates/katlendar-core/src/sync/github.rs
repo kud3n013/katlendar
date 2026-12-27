@@ -38,8 +38,7 @@ pub const TOKEN_PAGE: &str = "https://github.com/settings/personal-access-tokens
 
 /// katlendar's own GitHub App. Its ID is no secret, and the sign-in with a
 /// code needs none. It may read issues and pull requests, nothing else.
-/// Empty until it is registered: then only a pasted token connects.
-pub const CLIENT_ID: &str = "";
+pub const CLIENT_ID: &str = "Iv23lirBrYdKmHGKp7Se";
 /// Where the app is installed, and where the repositories it sees are
 /// chosen later.
 pub const INSTALL_PAGE: &str = "https://github.com/apps/katlendar/installations/new";
