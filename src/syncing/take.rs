@@ -195,9 +195,10 @@ impl App {
             }
         }
         // on start, every 15 minutes, and when the window is come back to;
-        // while it is minimised only for the reminders
+        // while it is minimised or closed to the tray only for the reminders
         let (focused, minimized) =
             ctx.input(|i| (i.focused, i.viewport().minimized.unwrap_or(false)));
+        let no_window = crate::tray::CLOSES_TO_HIDE && self.hidden;
         let came_back =
             focused && !self.was_focused && time - self.last_auto_sync > SYNC_ON_FOCUS_S;
         self.was_focused = focused;
@@ -206,7 +207,7 @@ impl App {
             self.keep_private_links(ctx);
         }
         if (!self.synced_on_start || time - self.last_auto_sync > SYNC_EVERY_S || came_back)
-            && (!minimized || self.data.prefs.notify.on)
+            && (!(minimized || no_window) || self.data.prefs.notify.on)
         {
             self.synced_on_start = true;
             self.last_auto_sync = time;

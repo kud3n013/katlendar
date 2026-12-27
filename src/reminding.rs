@@ -24,6 +24,10 @@ const LOOK_EVERY: Duration = Duration::from_secs(10);
 /// not bring up reminders from long before it.
 const SAVE_EVERY: Duration = Duration::from_secs(300);
 
+/// `poll_sync` knows best what is due, so without a window it is asked at
+/// least this often. A window asks it each time it is drawn.
+const SYNC_LOOK_S: i64 = 30;
+
 /// What a click on a notification asked to see.
 pub struct Opened {
     /// nothing in particular when empty
@@ -202,19 +206,25 @@ impl App {
         }
     }
 
-    /// Seconds until a sync is due that nothing but the clock would
-    /// wake a hidden window for. Reminders need the events as they are now.
+    /// Seconds until syncing has something to do that nothing but the clock
+    /// would wake a hidden window for. A change made here goes out in any
+    /// case; reminders also need the events as they are now.
     fn next_sync(&self) -> Option<i64> {
         let synced =
             !self.data.accounts.is_empty() || self.data.calendars.iter().any(|c| c.url.is_some());
-        if !self.data.prefs.notify.on || !synced {
+        if !synced {
             return None;
         }
-        let edits = self.outbox_changed.filter(|t| !t.is_nan());
-        let at = edits
-            .unwrap_or(f64::MAX)
-            .min(self.last_auto_sync + SYNC_EVERY_S);
-        Some((at - self.sync_time()).max(0.0) as i64 + 1)
+        let now = self.sync_time();
+        let wait = |at: f64| (at - now).max(0.0) as i64 + 1;
+        // changed a moment ago, as by a tick on a notification: `poll_sync`
+        // has yet to set the time it goes out
+        let edits = self
+            .outbox_changed
+            .map(|t| wait(if t.is_nan() { now } else { t }));
+        let regular = (self.data.prefs.notify.on)
+            .then(|| wait(self.last_auto_sync + SYNC_EVERY_S).min(SYNC_LOOK_S));
+        edits.into_iter().chain(regular).min()
     }
 
     /// The leave to come forward for a click on a notification, when one
@@ -384,6 +394,31 @@ mod tests {
         // one from an earlier run still brings the window up
         app.take_answer(&ctx, answer(Pressed::Note));
         assert!(app.wants_window().is_some());
+    }
+
+    #[test]
+    fn a_tick_goes_out_soon_without_a_window() {
+        let (mut app, ctx, _, task) = showing();
+        app.data.accounts.push(Account::default());
+        app.last_auto_sync = app.sync_time();
+        app.synced_on_start = true;
+        // nothing changed: it only looks around now and then
+        assert_eq!(app.next_sync(), Some(SYNC_LOOK_S));
+
+        app.take_answer(&ctx, answer(Pressed::Button(DONE.into())));
+        assert!(app.data.task(task).unwrap().done);
+        app.outbox_changed = Some(f64::NAN); // as for a synced task
+        assert_eq!(app.next_sync(), Some(1));
+        app.poll_sync(&ctx);
+        let at = app.outbox_changed.expect("not sent yet");
+        assert!(!at.is_nan());
+        assert!(app.next_sync().unwrap() <= PUSH_AFTER_S as i64 + 1);
+
+        // with notifications off only the change is waited for
+        app.data.prefs.notify.on = false;
+        assert!(app.next_sync().unwrap() <= PUSH_AFTER_S as i64 + 1);
+        app.outbox_changed = None;
+        assert_eq!(app.next_sync(), None);
     }
 
     #[test]
