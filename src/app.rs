@@ -464,6 +464,8 @@ pub struct App {
     /// a Nextcloud sign-in is waiting for the browser: its page, and the
     /// switch that calls it off
     pub nextcloud_wait: Option<(String, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+    /// what a waiting GitHub sign-in asks for
+    pub github_step: Option<crate::syncing::GitHubStep>,
     /// the Google sign-in form
     pub g_email: String,
     pub g_client_id: String,
@@ -798,6 +800,7 @@ impl App {
             shadow: Default::default(),
             outbox_changed: None,
             nextcloud_wait: None,
+            github_step: None,
             g_email: String::new(),
             g_client_id: String::new(),
             g_secret: String::new(),

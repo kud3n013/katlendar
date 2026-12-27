@@ -1,6 +1,10 @@
-//! GitHub, through its REST API with a token the person made: the open
-//! issues and pull requests assigned to them, as one task list. GitHub is
-//! only read, never written to.
+//! GitHub, through its REST API: the open issues and pull requests assigned
+//! to the person, as one task list. GitHub is only read, never written to.
+//!
+//! The person signs in to katlendar's GitHub App ([`CLIENT_ID`]) and
+//! installs it where it may look, or pastes a token they made. The app sees
+//! nothing outside the places it is installed on, so with none left an
+//! empty answer means "not allowed to look", not "nothing there".
 //!
 //! One list names everything assigned and open. It says nothing of what
 //! left it, so each issue known here and missing there is asked for by
@@ -15,6 +19,7 @@
 //!
 //! katlendar is not created by, affiliated with, or supported by GitHub.
 
+use super::oauth::OAuthApp;
 use super::{Delta, Provider, RemoteCalendar, SyncError};
 use crate::ics::FeedTask;
 use crate::model::{RemoteKey, Seen};
@@ -22,6 +27,7 @@ use crate::strings::{tr, trf};
 use chrono::NaiveDateTime;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -29,6 +35,29 @@ pub const API: &str = "https://api.github.com";
 /// Where a person makes a token, with the name and the two permissions
 /// filled in.
 pub const TOKEN_PAGE: &str = "https://github.com/settings/personal-access-tokens/new?name=Katlendar&description=Reads+what+is+assigned+to+me&issues=read&pull_requests=read";
+
+/// katlendar's own GitHub App. Its ID is no secret, and the sign-in with a
+/// code needs none. It may read issues and pull requests, nothing else.
+/// Empty until it is registered: then only a pasted token connects.
+pub const CLIENT_ID: &str = "";
+/// Where the app is installed, and where the repositories it sees are
+/// chosen later.
+pub const INSTALL_PAGE: &str = "https://github.com/apps/katlendar/installations/new";
+
+/// The app as a service to sign in to with [`super::oauth::device`].
+pub fn app() -> OAuthApp {
+    OAuthApp {
+        auth_url: "https://github.com/login/device/code".into(),
+        token_url: "https://github.com/login/oauth/access_token".into(),
+        client_id: CLIENT_ID.into(),
+        client_secret: None,
+        // a token that runs out and is renewed; the app's permissions are
+        // set where it is registered
+        scope: "offline_access".into(),
+        extra: vec![],
+        localhost_redirect: false,
+    }
+}
 
 /// The one list there is. Review requests could be a second.
 pub const ASSIGNED: &str = "assigned";
@@ -52,6 +81,8 @@ pub struct GitHub {
     /// where the API is reached; another address only in tests
     base: String,
     token: String,
+    /// the token is from a sign-in to the app, not one the person made
+    app: bool,
 }
 
 struct Reply {
@@ -163,6 +194,55 @@ impl GitHub {
         GitHub {
             base: base.trim_end_matches('/').to_string(),
             token: token.trim().to_string(),
+            app: false,
+        }
+    }
+
+    /// The same with the access token of a sign-in to the app.
+    pub fn signed_in(mut self) -> GitHub {
+        self.app = true;
+        self
+    }
+
+    /// Whether the app is installed anywhere the person can reach.
+    pub fn installed(&self) -> Result<bool, SyncError> {
+        let r = self.must(&format!("{}/user/installations?per_page=100", self.base))?;
+        let all = r.body["installations"].as_array().ok_or_else(unread)?;
+        Ok(all.iter().any(|i| i["suspended_at"].is_null()))
+    }
+
+    /// Waits until the app is installed somewhere, for at most `wait_s`
+    /// seconds or until `stop` is set. `choose` is called once when it is
+    /// not yet, to send the person to [`INSTALL_PAGE`].
+    pub fn wait_installed(
+        &self,
+        choose: &dyn Fn(),
+        stop: &AtomicBool,
+        wait_s: u64,
+    ) -> Result<(), SyncError> {
+        if self.installed()? {
+            return Ok(());
+        }
+        choose();
+        let began = Instant::now();
+        loop {
+            for _ in 0..30 {
+                std::thread::sleep(Duration::from_millis(100));
+                if stop.load(Ordering::Relaxed) {
+                    return Err(SyncError::Other(tr("Sign-in was called off.").into()));
+                }
+            }
+            match self.installed() {
+                Ok(true) => return Ok(()),
+                // a blip of the network does not end the sign-in
+                Ok(false) | Err(SyncError::Network(_) | SyncError::RateLimited) => {}
+                Err(e) => return Err(e),
+            }
+            if began.elapsed().as_secs() > wait_s {
+                return Err(SyncError::Other(
+                    tr("No repository was chosen on GitHub, so there is nothing to show. Sign in again and install Katlendar there, or use a token.").into(),
+                ));
+            }
         }
     }
 
@@ -283,7 +363,7 @@ impl GitHub {
         match r.status {
             200 => Ok(r),
             403 => Err(SyncError::Other(trf(
-                "GitHub did not let the token read your issues ({}). It needs read access to Issues and Pull requests.",
+                "GitHub did not let Katlendar read your issues ({}). It needs read access to Issues and Pull requests.",
                 &[&r.body["message"].as_str().unwrap_or("403")],
             ))),
             404 | 410 => Err(SyncError::Gone),
@@ -409,6 +489,12 @@ impl Provider for GitHub {
         }
         let missing: Vec<&(String, String)> =
             known.iter().filter(|(u, _)| !named.contains(u)).collect();
+        // an app installed nowhere is shown nothing: no reason to drop tasks
+        if self.app && open.is_empty() && !self.installed()? {
+            return Err(SyncError::Other(
+                tr("Katlendar can’t see any repository on GitHub. Choose some under Settings › Calendars › GitHub.").into(),
+            ));
+        }
         if missing.is_empty() {
             return Ok(d);
         }

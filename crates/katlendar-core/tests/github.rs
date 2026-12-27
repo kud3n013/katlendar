@@ -53,6 +53,8 @@ struct Fake {
     /// issues left out of the list although they are in it
     skipped: Vec<u64>,
     log: Vec<String>,
+    /// where the app is installed, and whether each is suspended
+    installs: Vec<bool>,
 }
 
 type Answer = (u16, String, Vec<(String, String)>);
@@ -129,6 +131,13 @@ impl Fake {
                 ));
             }
             return (200, Value::from(part).to_string(), heads);
+        }
+        if path == "/user/installations" {
+            let all: Vec<Value> = (self.installs.iter())
+                .map(|off| json!({"id": 1, "suspended_at": off.then_some("2026-12-01T00:00:00Z")}))
+                .collect();
+            let body = json!({"total_count": all.len(), "installations": all});
+            return (200, body.to_string(), vec![]);
         }
         let no = |code| (code, json!({"message": "Not Found"}).to_string(), vec![]);
         if let Some(to) = self.moved.get(path) {
@@ -672,7 +681,7 @@ fn a_refused_token_says_so_and_keeps_the_tasks() {
         .error
         .as_deref()
         .unwrap()
-        .contains("GitHub refused the token"));
+        .contains("Connect again under Settings"));
     a.planned("One", id);
     // a token without the permission: what to give it
     a.fault("/issues", Fault::Status(403, &[]));
@@ -786,4 +795,38 @@ fn an_account_whose_mark_was_dropped_is_github_again_on_load() {
     v["accounts"][0].as_object_mut().unwrap().remove("github");
     let d = Data::from_json(&v.to_string()).unwrap();
     assert!(d.accounts[0].github);
+}
+
+#[test]
+fn an_app_installed_nowhere_drops_no_task() {
+    let mut a = two();
+    let id = a.plan("One");
+    let base = a.d.accounts[0].server.clone();
+    // the person signs in to the app, which sees no repository yet
+    a.engine.connect = Some(Arc::new(move |_| {
+        Ok(Box::new(GitHub::at(&base, "test_token").signed_in()))
+    }));
+    let repos: Vec<String> = {
+        let mut f = a.fake.lock().unwrap();
+        f.hidden = f.issues.iter().map(|i| i.repo.clone()).collect();
+        f.installs = vec![true]; // suspended counts as none
+        f.hidden.clone()
+    };
+    a.sync();
+    a.planned("One", id);
+    assert_eq!(a.tasks().len(), 2);
+    let said = a.d.accounts[0].error.clone().unwrap();
+    assert!(said.contains("can’t see any repository"), "{said}");
+    // once it is installed all is as before
+    {
+        let mut f = a.fake.lock().unwrap();
+        (f.hidden, f.installs) = (vec![], vec![false]);
+    }
+    a.sync();
+    a.planned("One", id);
+    assert_eq!(a.d.accounts[0].error, None);
+    // and what it may no longer see while installed leaves the list
+    a.fake.lock().unwrap().hidden = repos;
+    a.sync();
+    assert!(a.tasks().is_empty());
 }

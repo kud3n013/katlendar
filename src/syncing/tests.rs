@@ -571,3 +571,28 @@ fn unsent_work_of_a_vanished_list_and_calendar_is_kept_and_told() {
         "{told}"
     );
 }
+
+/// Signing in to GitHub again goes to the account there is: a second one
+/// would bring every task a second time, without its plans.
+#[test]
+fn signing_in_to_github_again_keeps_the_account() {
+    let ctx = egui::Context::default();
+    let mut app = App::new(Some(PathBuf::from("unused.png")));
+    app.data.accounts.retain(|a| !a.github);
+    let tokens = |access: &str| sync::oauth::Tokens {
+        access: access.into(),
+        refresh: Some("ghr".into()),
+        expires_in: 28800,
+    };
+    app.keep_github(&ctx, tokens("one"));
+    let ids = |app: &App| -> Vec<u64> {
+        let github = app.data.accounts.iter().filter(|a| a.github);
+        github.map(|a| a.id).collect()
+    };
+    let first = ids(&app);
+    assert_eq!(first.len(), 1);
+    app.keep_github(&ctx, tokens("two"));
+    assert_eq!(ids(&app), first);
+    let cache = app.sync.tokens.lock().unwrap();
+    assert_eq!(cache[&first[0]].0, "two", "the newest sign-in is used");
+}

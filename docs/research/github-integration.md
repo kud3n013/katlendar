@@ -39,8 +39,27 @@ Where this section and the rest differ, this section holds.
   other owners, and what GitHub answers for an issue turned into a discussion.
 
 **Built first:** assigned issues and pull requests, read-only, with a pasted
-token. Not built: the device-flow sign-in, notifications, review requests, the
-activity calendar, closing an issue from Katlendar.
+token. Not built: notifications, review requests, the activity calendar,
+closing an issue from Katlendar.
+
+**Update 2026-12-28, signing in.** Built: a GitHub App with the device flow,
+not the OAuth App recommended below. The pasted token stays as a second way.
+
+- An OAuth App needs the `repo` scope for private issues, which is full write
+  access to code. A GitHub App can ask for reading Issues and Pull requests
+  alone. What spoke against it, that notifications refuse its tokens, does not
+  matter while notifications are not built.
+- `GET /issues`, `GET /repos/{owner}/{repo}/issues/{issue_number}`, `GET /user`
+  and `GET /user/installations` are all listed for its user tokens.
+  https://docs.github.com/en/rest/authentication/endpoints-available-for-github-app-user-access-tokens
+- The device flow needs no client secret, for the first token or for renewing
+  it. The web flow needs one, with PKCE too. Tokens last 8 hours, renewals 6
+  months, and each renewal ends the tokens before it. The scope
+  `offline_access` asks for a token that is renewed whatever the app's setting.
+  https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app
+- The app sees only where it is installed, so signing in goes on until it is
+  installed somewhere, and an app installed nowhere never empties the list.
+- Errors such as `bad_refresh_token` come with status 200.
 
 Research notes, gathered 2026-11-20. Scope: how katlendar (a Rust/egui Linux desktop calendar and task planner,
 GPL-2.0, local-first, one JSON data file, no account of its own, blocking `ureq` on worker threads) could

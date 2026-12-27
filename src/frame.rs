@@ -207,6 +207,14 @@ impl eframe::App for App {
             if let Some(k) = aid.sub_kind {
                 self.sub_kind = k;
             }
+            if let Some(step) = &aid.github_step {
+                self.sub_kind = 9;
+                self.nextcloud_wait = Some(("https://github.com".into(), Default::default()));
+                self.github_step = Some(match step.as_str() {
+                    "code" => GitHubStep::Code("WDJB-MJHT".into()),
+                    _ => GitHubStep::Choose,
+                });
+            }
             if let Some(u) = &aid.sub_url {
                 self.sub_kind = 1;
                 self.sub_url = u.clone();
