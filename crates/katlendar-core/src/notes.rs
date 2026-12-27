@@ -4,9 +4,13 @@
 //! line's text as [`Span`]s. A line written `- [ ] call Anna` (or `[ ]`,
 //! `* [x]`, `1. [ ]` …) is a checklist item; in a task's notes those are
 //! its subtasks. They stay plain text in the notes, so every service a
-//! task syncs with keeps them, and ticking one changes one character.
+//! task syncs with keeps them, and ticking one changes one character. One
+//! indented under another is under it, to any depth: [`Checklist`] is the
+//! tree, and the edits here go through it.
 //!
 //! Lines inside a fenced code block (```` ``` ````) are never items.
+
+use crate::checklist::{is_rule, list_marker, Checklist, Fence, Spot};
 
 /// How a span of text is set.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,9 +53,9 @@ pub enum Block {
     /// a line of text
     Line(Vec<Span>),
     Blank,
-    /// `depth` counts the steps it is indented, two spaces or a tab each
+    /// `depth` counts the list items it is nested in
     Item {
-        depth: u8,
+        depth: usize,
         mark: Mark,
         spans: Vec<Span>,
     },
@@ -63,219 +67,43 @@ pub enum Block {
     Rule,
 }
 
-/// One subtask: a checklist line of the notes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Subtask {
-    /// the line of the notes it is on, from 0
-    pub line: usize,
-    pub done: bool,
-    pub text: String,
-}
-
-/// A checklist line taken apart: where its box is and what it says.
-struct CheckLine<'a> {
-    /// byte offset of the character inside `[ ]`
-    tick_at: usize,
-    done: bool,
-    depth: u8,
-    text: &'a str,
-}
-
-/// How deep a line is indented: a tab or two spaces a step.
-fn depth_of(indent: &str) -> u8 {
-    let cols: usize = indent.chars().map(|c| if c == '\t' { 2 } else { 1 }).sum();
-    (cols / 2).min(6) as u8
-}
-
-/// The list marker a line starts with, after its indent: what it is and
-/// the rest of the line. A bare `[ ]` needs no marker.
-fn list_marker(t: &str) -> Option<(Option<String>, &str)> {
-    let mut chars = t.char_indices();
-    match chars.next() {
-        Some((_, '-' | '*' | '+')) => {
-            let rest = &t[1..];
-            rest.starts_with([' ', '\t'])
-                .then(|| (None, rest.trim_start_matches([' ', '\t'])))
-        }
-        Some((_, c)) if c.is_ascii_digit() => {
-            let digits = t.chars().take_while(|c| c.is_ascii_digit()).count();
-            let after = &t[digits..];
-            let dot = after.chars().next().filter(|c| matches!(c, '.' | ')'))?;
-            let rest = &after[1..];
-            (digits <= 9 && rest.starts_with([' ', '\t'])).then(|| {
-                (
-                    Some(format!("{}{dot}", &t[..digits])),
-                    rest.trim_start_matches([' ', '\t']),
-                )
-            })
-        }
-        _ => None,
-    }
-}
-
-/// The line as a checklist item, if it is one: `- [ ] text`, `[x] text`,
-/// `1. [ ] text`. An item needs some text after its box.
-fn check_line(line: &str) -> Option<CheckLine<'_>> {
-    let line = line.strip_suffix('\r').unwrap_or(line);
-    let t = line.trim_start_matches([' ', '\t']);
-    let indent = &line[..line.len() - t.len()];
-    let rest = list_marker(t).map_or(t, |(_, rest)| rest);
-    let done = match rest.get(..3)? {
-        "[ ]" => false,
-        "[x]" | "[X]" => true,
-        _ => return None,
-    };
-    let after = &rest[3..];
-    if !after.is_empty() && !after.starts_with([' ', '\t']) {
-        return None;
-    }
-    let text = after.trim();
-    if text.is_empty() {
-        return None;
-    }
-    Some(CheckLine {
-        tick_at: line.len() - rest.len() + 1,
-        done,
-        depth: depth_of(indent),
-        text,
-    })
-}
-
-/// Whether a line opens or closes a fenced code block.
-fn is_fence(line: &str) -> bool {
-    let t = line.trim_start();
-    t.starts_with("```") || t.starts_with("~~~")
-}
-
-/// The note's lines, each with whether it is inside a code block (the
-/// fences themselves count as inside).
-fn lines_outside_code(text: &str) -> impl Iterator<Item = (usize, &str, bool)> {
-    let mut in_code = false;
-    text.split('\n').enumerate().map(move |(i, l)| {
-        if is_fence(l) {
-            in_code = !in_code;
-            return (i, l, true);
-        }
-        (i, l, in_code)
-    })
-}
-
-/// The checklist items of a note, in order.
-pub fn subtasks(notes: &str) -> Vec<Subtask> {
-    lines_outside_code(notes)
-        .filter(|(_, _, code)| !code)
-        .filter_map(|(i, l, _)| {
-            check_line(l).map(|c| Subtask {
-                line: i,
-                done: c.done,
-                text: c.text.to_string(),
-            })
-        })
-        .collect()
-}
-
 /// How many of a note's checklist items are done, of how many; None when
 /// it has none.
 pub fn progress(notes: &str) -> Option<(usize, usize)> {
-    let items = subtasks(notes);
-    (!items.is_empty()).then(|| (items.iter().filter(|s| s.done).count(), items.len()))
+    Checklist::read(notes).progress()
 }
 
 /// The note with its `index`th checklist item ticked or unticked; None when
 /// it has no such item or it is already so.
 pub fn tick(notes: &str, index: usize, done: bool) -> Option<String> {
-    let mut lines: Vec<String> = notes.split('\n').map(str::to_string).collect();
-    let (line, at) = lines_outside_code(notes)
-        .filter(|(_, _, code)| !code)
-        .filter_map(|(i, l, _)| check_line(l).map(|c| (i, c)))
-        .nth(index)
-        .filter(|(_, c)| c.done != done)
-        .map(|(i, c)| (i, c.tick_at))?;
-    lines[line].replace_range(at..at + 1, if done { "x" } else { " " });
-    Some(lines.join("\n"))
+    Checklist::read(notes).tick(index, done)
 }
 
 /// The note with every checklist item unticked: for the next time of a
 /// repeating task.
 pub fn untick_all(notes: &str) -> String {
-    let mut out = notes.to_string();
-    for i in 0..subtasks(notes).len() {
-        if let Some(t) = tick(&out, i, false) {
-            out = t;
-        }
-    }
-    out
+    Checklist::read(notes).untick_all()
 }
 
 /// The note with the words of its `index`th checklist item changed to
 /// `text`, its box and indent kept. None when there is no such item, the
 /// words are the same, or `text` is blank (an item needs words).
 pub fn rename_subtask(notes: &str, index: usize, text: &str) -> Option<String> {
-    let text = text.trim();
-    if text.is_empty() || text.contains('\n') {
-        return None;
-    }
-    let mut lines: Vec<String> = notes.split('\n').map(str::to_string).collect();
-    let (line, keep) = lines_outside_code(notes)
-        .filter(|(_, _, code)| !code)
-        .filter_map(|(i, l, _)| check_line(l).map(|c| (i, c)))
-        .nth(index)
-        .filter(|(_, c)| c.text != text)
-        // the box ends one past the mark inside it
-        .map(|(i, c)| (i, c.tick_at + 2))?;
-    let cr = if lines[line].ends_with('\r') {
-        "\r"
-    } else {
-        ""
-    };
-    lines[line] = format!("{} {text}{cr}", &lines[line][..keep]);
-    Some(lines.join("\n"))
+    Checklist::read(notes).rename(index, text)
 }
 
-/// How far a line is indented, in columns, a tab counting two.
-fn indent_cols(line: &str) -> usize {
-    line.chars()
-        .take_while(|c| *c == ' ' || *c == '\t')
-        .map(|c| if c == '\t' { 2 } else { 1 })
-        .sum()
-}
-
-/// The line after the item on line `start` and the lines indented under it.
-fn block_end(lines: &[&str], start: usize) -> usize {
-    let depth = indent_cols(lines[start]);
-    let mut i = start + 1;
-    while i < lines.len() && !lines[i].trim().is_empty() && indent_cols(lines[i]) > depth {
-        i += 1;
-    }
-    i
-}
-
-/// The note with its `from`th checklist item, and the lines indented under
-/// it, moved to stand before the item that is `to`th now; a `to` past the
-/// last puts it after the last item and what is indented under that. None
+/// The note with its `from`th checklist item, and all that is under it,
+/// moved to stand before the item that is `to`th now, on its level; a `to`
+/// past the last puts it at the end of the checklist, under nothing. None
 /// when nothing moves, or `to` is inside the item moved.
 pub fn move_subtask(notes: &str, from: usize, to: usize) -> Option<String> {
-    let items = subtasks(notes);
-    let src = items.get(from)?.line;
-    let lines: Vec<&str> = notes.split('\n').collect();
-    let end = block_end(&lines, src);
-    let dest = match items.get(to) {
-        Some(t) => t.line,
-        None => block_end(&lines, items.last()?.line),
-    };
-    if dest > src && dest < end {
-        return None;
-    }
-    let block: Vec<&str> = lines[src..end].to_vec();
-    let mut out: Vec<&str> = lines[..src].iter().chain(&lines[end..]).copied().collect();
-    let at = if dest >= end {
-        dest - block.len()
+    let list = Checklist::read(notes);
+    let spot = if to < list.items.len() {
+        Spot::Before(to)
     } else {
-        dest
+        Spot::After(list.children(None).last()?)
     };
-    out.splice(at..at, block);
-    let out = out.join("\n");
-    (out != notes).then_some(out)
+    list.place(from, spot)
 }
 
 /// The note with a new, unticked checklist item at its end, or after its
@@ -288,12 +116,47 @@ pub fn add_subtask(notes: &str, text: &str) -> String {
     }
     let last = body.rsplit('\n').next().unwrap_or("");
     // a new item joins a list that ends the notes; else it starts its own
-    let gap = if check_line(last).is_some() || list_marker(last.trim_start()).is_some() {
+    let t = last.trim_start();
+    let gap = if has_box(t) || list_marker(t).is_some() {
         "\n"
     } else {
         "\n\n"
     };
     format!("{body}{gap}{item}")
+}
+
+/// The note with a new, unticked checklist item at `spot`, or at its end
+/// without one, and which item it is. None when `text` is blank or has a
+/// line break, or there is no such spot.
+pub fn add_subtask_at(notes: &str, spot: Option<Spot>, text: &str) -> Option<(String, usize)> {
+    let Some(spot) = spot else {
+        let text = text.trim();
+        if text.is_empty() || text.contains(['\n', '\r']) {
+            return None;
+        }
+        let added = add_subtask(notes, text);
+        // none when the notes end in a code block left open
+        let index = Checklist::read(&added).items.len().checked_sub(1)?;
+        return Some((added, index));
+    };
+    Checklist::read(notes).add(spot, text)
+}
+
+/// Whether `t`, a line after its indent and marker, starts with a box.
+fn has_box(t: &str) -> bool {
+    ["[ ]", "[x]", "[X]"].iter().any(|b| t.starts_with(b))
+}
+
+/// Whether a fenced code block is still open after `text`.
+fn in_code(text: &str) -> bool {
+    let mut fence: Option<Fence> = None;
+    for line in text.split('\n') {
+        fence = match fence {
+            Some(f) => Some(f).filter(|f| !f.closed_by(line)),
+            None => Fence::opened_by(line),
+        };
+    }
+    fence.is_some()
 }
 
 /// What the text box does when Enter was just pressed, leaving the cursor
@@ -316,22 +179,17 @@ pub fn continue_list(text: &str, at: usize) -> Option<(String, usize)> {
     let prev = prev.strip_suffix('\r').unwrap_or(&prev);
     // inside a code block a line is only a line
     let before: String = chars[..start].iter().collect();
-    if lines_outside_code(&before)
-        .filter(|(_, l, _)| is_fence(l))
-        .count()
-        % 2
-        == 1
-    {
+    if in_code(&before) {
         return None;
     }
     let t = prev.trim_start_matches([' ', '\t']);
     let indent = &prev[..prev.len() - t.len()];
     let (marker, rest) = match list_marker(t) {
-        Some(m) => m,
-        None if t.starts_with("[ ]") || t.starts_with("[x]") || t.starts_with("[X]") => (None, t),
+        Some((m, rest)) => (m, rest),
+        None if has_box(t) => ("", t),
         None => return None,
     };
-    let is_check = rest.starts_with("[ ]") || rest.starts_with("[x]") || rest.starts_with("[X]");
+    let is_check = has_box(rest);
     let body = if is_check {
         rest[3..].trim()
     } else {
@@ -343,15 +201,10 @@ pub fn continue_list(text: &str, at: usize) -> Option<(String, usize)> {
         out.extend(chars[at..].iter());
         return Some((out, start));
     }
-    let bare = t.starts_with('[');
-    let bullet = match &marker {
-        Some(n) => {
-            let digits: String = n.chars().take_while(|c| c.is_ascii_digit()).collect();
-            let next = digits.parse::<u64>().map_or(1, |d| d + 1);
-            format!("{next}{} ", n.chars().last().unwrap_or('.'))
-        }
-        None if bare => String::new(),
-        None => format!("{} ", t.chars().next().unwrap_or('-')),
+    let bullet = match marker.trim_end_matches(['.', ')']).parse::<u64>() {
+        Ok(n) => format!("{}{} ", n + 1, &marker[marker.len() - 1..]),
+        Err(_) if marker.is_empty() => String::new(),
+        Err(_) => format!("{marker} "),
     };
     let prefix = format!("{indent}{bullet}{}", if is_check { "[ ] " } else { "" });
     let mut out: String = chars[..at].iter().collect();
@@ -362,76 +215,95 @@ pub fn continue_list(text: &str, at: usize) -> Option<(String, usize)> {
 
 /// A note as the lines to show.
 pub fn blocks(text: &str) -> Vec<Block> {
+    blocks_of(text, &Checklist::read(text))
+        .into_iter()
+        .map(|(_, b)| b)
+        .collect()
+}
+
+/// A note as the lines to show, each with the line of `text` it starts on;
+/// `list` is the checklist of `text`.
+pub fn blocks_of(text: &str, list: &Checklist) -> Vec<(usize, Block)> {
     let mut out = vec![];
-    let mut code: Option<Vec<String>> = None;
-    let mut index = 0;
-    for line in text.split('\n') {
+    let mut code: Option<(usize, Fence, Vec<String>)> = None;
+    let mut items = list.items.iter().enumerate().peekable();
+    let mut depths = list.list_depths.iter().peekable();
+    for (n, line) in text.split('\n').enumerate() {
         let line = line.strip_suffix('\r').unwrap_or(line);
-        if is_fence(line) {
-            match code.take() {
-                Some(lines) => out.push(Block::Code(lines)),
-                None => code = Some(vec![]),
+        if let Some((_, f, lines)) = code.as_mut() {
+            if !f.closed_by(line) {
+                lines.push(line.to_string());
+            } else if let Some((at, _, lines)) = code.take() {
+                out.push((at, Block::Code(lines)));
             }
             continue;
         }
-        if let Some(lines) = code.as_mut() {
-            lines.push(line.to_string());
+        if let Some(f) = Fence::opened_by(line) {
+            code = Some((n, f, vec![]));
             continue;
         }
         let t = line.trim_start_matches([' ', '\t']);
         if t.trim().is_empty() {
-            out.push(Block::Blank);
+            out.push((n, Block::Blank));
             continue;
         }
-        if let Some(c) = check_line(line) {
-            out.push(Block::Item {
-                depth: c.depth,
-                mark: Mark::Check {
-                    done: c.done,
-                    index,
+        let depth = depths.next_if(|(l, _)| *l == n).map_or(0, |(_, d)| *d);
+        if let Some((index, i)) = items.next_if(|(_, i)| i.line == n) {
+            out.push((
+                n,
+                Block::Item {
+                    depth,
+                    mark: Mark::Check {
+                        done: i.done,
+                        index,
+                    },
+                    spans: inline(&i.text),
                 },
-                spans: inline(c.text),
-            });
-            index += 1;
+            ));
             continue;
         }
-        let rule = t.trim_end();
-        if rule.len() >= 3
-            && ["-", "*", "_"].iter().any(|c| {
-                rule.chars()
-                    .filter(|x| !x.is_whitespace())
-                    .all(|x| x.to_string() == *c)
-            })
-        {
-            out.push(Block::Rule);
+        if is_rule(t) {
+            out.push((n, Block::Rule));
             continue;
         }
         let hashes = t.chars().take_while(|c| *c == '#').count();
         if (1..=6).contains(&hashes) && t[hashes..].starts_with(' ') {
-            out.push(Block::Heading {
-                level: hashes as u8,
-                spans: inline(t[hashes..].trim()),
-            });
+            out.push((
+                n,
+                Block::Heading {
+                    level: hashes as u8,
+                    spans: inline(t[hashes..].trim()),
+                },
+            ));
             continue;
         }
         if let Some(q) = t.strip_prefix('>') {
-            out.push(Block::Quote(inline(q.trim())));
+            out.push((n, Block::Quote(inline(q.trim()))));
             continue;
         }
-        if let Some((n, rest)) = list_marker(t) {
-            let indent = &line[..line.len() - t.len()];
-            out.push(Block::Item {
-                depth: depth_of(indent),
-                mark: n.map_or(Mark::Bullet, Mark::Number),
-                spans: inline(rest.trim_end()),
-            });
+        if let Some((marker, rest)) = list_marker(t) {
+            // code may start on the item's own line
+            let fence = Fence::opened_by(rest);
+            out.push((
+                n,
+                Block::Item {
+                    depth,
+                    mark: if marker.len() > 1 {
+                        Mark::Number(marker.to_string())
+                    } else {
+                        Mark::Bullet
+                    },
+                    spans: inline(if fence.is_some() { "" } else { rest.trim_end() }),
+                },
+            ));
+            code = fence.map(|f| (n, f, vec![]));
             continue;
         }
-        out.push(Block::Line(inline(line.trim_end())));
+        out.push((n, Block::Line(inline(line.trim_end()))));
     }
     // a fence left open shows what came after it as code
-    if let Some(lines) = code {
-        out.push(Block::Code(lines));
+    if let Some((at, _, lines)) = code {
+        out.push((at, Block::Code(lines)));
     }
     out
 }
@@ -600,7 +472,7 @@ mod tests {
 
     #[test]
     fn checklist_lines_are_subtasks() {
-        let s = subtasks(NOTE);
+        let s = Checklist::read(NOTE).items;
         let texts: Vec<&str> = s.iter().map(|s| s.text.as_str()).collect();
         assert_eq!(
             texts,
@@ -692,6 +564,12 @@ mod tests {
 
     #[test]
     fn a_subtask_is_added_to_the_list_at_the_end() {
+        // beside the outermost ones, whatever the last line is under
+        assert_eq!(
+            add_subtask_at("- [ ] a\n  - [ ] b", None, " c "),
+            Some(("- [ ] a\n  - [ ] b\n- [ ] c".into(), 2))
+        );
+        assert_eq!(add_subtask_at("", None, " "), None);
         assert_eq!(add_subtask("", "Call"), "- [ ] Call");
         assert_eq!(add_subtask("- [ ] One\n", "Two"), "- [ ] One\n- [ ] Two");
         assert_eq!(add_subtask("Some words", "Two"), "Some words\n\n- [ ] Two");
@@ -731,6 +609,14 @@ mod tests {
 
     #[test]
     fn a_note_reads_as_blocks() {
+        // a list as deep as it is written, and code from an item's own line
+        let deep: String = (0..40)
+            .map(|n| format!("{}- [ ] x\n", " ".repeat(n * 2)))
+            .collect();
+        assert!(matches!(blocks(&deep)[39], Block::Item { depth: 39, .. }));
+        let b = blocks("- ```\n  a\n  ```\n1. b");
+        assert_eq!(b[1], Block::Code(vec!["  a".into()]));
+        assert!(matches!(&b[2], Block::Item { depth: 0, .. }));
         let b = blocks("# Plan\n- [ ] a\n  - b\n2. c\n> said\n---\n\n```\nx = 1\n```\nplain");
         assert!(matches!(&b[0], Block::Heading { level: 1, .. }));
         assert!(matches!(

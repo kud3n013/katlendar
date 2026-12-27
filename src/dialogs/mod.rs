@@ -261,7 +261,8 @@ fn block_kinds_info(ui: &mut egui::Ui) {
 /// are Markdown: while the text is not being typed in they are drawn so,
 /// with the boxes of their checklist to tick, and a click on them opens
 /// the text. An editor that would open on its notes shows them drawn when
-/// there are some. Enter after a list item starts the next one.
+/// there are some. Enter after a list item starts the next one,
+/// and Tab and Shift+Tab change its level.
 fn editor_notes(ui: &mut egui::Ui, notes: &mut String, hint: &str, focus: &mut bool) -> bool {
     ui.add_space(theme::space::TIGHT);
     let key = notes_key(ui, hint);
@@ -278,9 +279,11 @@ fn editor_notes(ui: &mut egui::Ui, notes: &mut String, hint: &str, focus: &mut b
         }
         return save;
     }
+    let levels = typing && shift_typed(ui, notes, text_id);
     let mut out = egui::TextEdit::multiline(notes)
         .id(text_id)
         .hint_text(hint)
+        .lock_focus(levels)
         .desired_rows(3)
         .desired_width(f32::INFINITY)
         .show(ui);
@@ -302,6 +305,41 @@ fn editor_notes(ui: &mut egui::Ui, notes: &mut String, hint: &str, focus: &mut b
     grab_focus(ui, &r, notes.chars().count(), &mut pending);
     *focus = *focus && pending;
     save
+}
+
+/// Tab and Shift+Tab on a list line of the notes being typed in `id`: it
+/// goes a level deeper, or less deep, with what is under it. Whether the
+/// cursor is on a line that has a level to go to; else Tab leaves the
+/// field, as everywhere.
+fn shift_typed(ui: &egui::Ui, notes: &mut String, id: Id) -> bool {
+    use crate::checklist::shift_line;
+    use egui::{Key, Modifiers};
+    let Some(mut state) = egui::text_edit::TextEditState::load(ui.ctx(), id) else {
+        return false;
+    };
+    let Some(at) = state.cursor.char_range().map(|c| c.primary.index.0) else {
+        return false;
+    };
+    let ways = [true, false].map(|out| shift_line(notes, at, out));
+    if ways.iter().all(Option::is_none) {
+        return false;
+    }
+    // Shift first: a plain Tab would match it too
+    for (way, m) in ways.into_iter().zip([Modifiers::SHIFT, Modifiers::NONE]) {
+        if !ui.input_mut(|i| i.consume_key(m, Key::Tab)) {
+            continue;
+        }
+        if let Some((text, cursor)) = way {
+            *notes = text;
+            let cursor = egui::text::CCursor::new(cursor);
+            state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::one(cursor)));
+            state.store(ui.ctx(), id);
+        }
+        break;
+    }
+    true
 }
 
 /// Notes drawn as Markdown in a box shaped like the text field they open

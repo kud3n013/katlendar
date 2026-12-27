@@ -185,6 +185,7 @@ fn task_of(v: &Value) -> Option<FeedTask> {
         extra: Some(TaskExtra {
             tags: tags_of(v),
             duration_min: minutes(v),
+            parent: text_of(&v["parent"]),
         }),
     })
 }
@@ -939,7 +940,8 @@ mod tests {
             f.extra,
             Some(TaskExtra {
                 tags: vec!["work".into(), "home".into()],
-                duration_min: Some(90)
+                duration_min: Some(90),
+                parent: None,
             })
         );
         let raw: Value = serde_json::from_str(f.raw.as_deref().unwrap()).unwrap();

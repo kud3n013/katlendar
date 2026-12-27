@@ -51,6 +51,8 @@ src/                    the egui app: window state and drawing
   syncing/              the window's side of sync: threads, sign-in, toasts
   views/                the calendar: time_grid, month, agenda, menu
   panel/                the task panel: toolbar, lists, rail
+  subtasks.rs           a checklist's rows: fold, drag, type in place; the
+                        panel, the editor and the card share them
   dialogs/              pop-ups: event_form beside task_form, create,
                         frame_form, pickers, bars, toast
   settings/             mod.rs holds the row helpers; most pages have a file
@@ -72,7 +74,8 @@ crates/
       sync/             one Provider per service
         engine.rs       SyncEngine: what is due, backoff, taking in reports
       ics.rs, tz.rs     iCalendar, time zones
-      notes.rs          notes as Markdown, and the checklist in them
+      checklist.rs      the checklist in a Markdown text, as a tree
+      notes.rs          notes as Markdown, for drawing them
       strings.rs        tr / trf / trn
       secrets.rs        the keyring
       platform.rs       folders, opening links

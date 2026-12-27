@@ -2,7 +2,8 @@
 use chrono::NaiveDateTime;
 use chrono::{Local, NaiveDate};
 use katlendar_core::agent::{Client, Error as AgentError};
-use katlendar_core::api::{Answer, Command, Outcome, Query, Refusal};
+use katlendar_core::api::{Answer, Command, NoteOf, Outcome, Query, Refusal};
+use katlendar_core::checklist::Spot;
 use katlendar_core::store::OpenError;
 use serde_json::json;
 use std::env;
@@ -14,18 +15,42 @@ const REFUSED: i32 = 4;
 
 #[derive(Debug, PartialEq)]
 enum Request {
-    Agenda { from: NaiveDate, days: u32 },
-    Tasks { list: Option<u64>, open: bool },
-    Complete { id: u64 },
-    Events { from: NaiveDate, days: u32 },
+    Agenda {
+        from: NaiveDate,
+        days: u32,
+    },
+    Tasks {
+        list: Option<u64>,
+        open: bool,
+    },
+    Complete {
+        id: u64,
+    },
+    Subtasks {
+        task: u64,
+    },
+    /// a change to a task's subtasks
+    Subtask(Box<Command>),
+    Events {
+        from: NaiveDate,
+        days: u32,
+    },
     Collections,
-    Plan { list: Option<u64> },
+    Plan {
+        list: Option<u64>,
+    },
     Doctor,
-    Serve { port: u16 },
+    Serve {
+        port: u16,
+    },
+}
+
+fn subtask(command: Command) -> Request {
+    Request::Subtask(Box::new(command))
 }
 
 fn usage() -> &'static str {
-    "Usage: katlendar [--json] <agenda|task|event|collections|plan|doctor|serve>\n\nCommands:\n  agenda [DATE] [--days N]\n  task list [--all] [--list ID]\n  task complete ID\n  event list [DATE] [--days N]\n  collections\n  plan [--list ID]\n  doctor\n  serve [--port N]    the read-only local HTTP API, until stopped"
+    "Usage: katlendar [--json] <agenda|task|event|collections|plan|doctor|serve>\n\nCommands:\n  agenda [DATE] [--days N]\n  task list [--all] [--list ID]\n  task complete ID\n  task subtasks ID    each with its number N, those under it further in\n  task tick ID N\n  task untick ID N\n  task add ID TEXT [--before N | --after N | --under N]\n  task move ID N <--before M | --after M | --under M>\n  event list [DATE] [--days N]\n  collections\n  plan [--list ID]\n  doctor\n  serve [--port N]    the read-only local HTTP API, until stopped"
 }
 
 fn parse_date(value: &str) -> Result<NaiveDate, String> {
@@ -52,6 +77,69 @@ fn take_value(args: &[String], index: &mut usize, flag: &str) -> Result<String, 
 }
 fn parse_id(value: &str) -> Result<u64, String> {
     value.parse().map_err(|_| format!("invalid id: {value}"))
+}
+
+/// `--before N`, `--after N` or `--under N`: a place beside or under a
+/// task's Nth subtask. None without one.
+fn parse_spot(args: &[String]) -> Result<Option<Spot>, String> {
+    match args {
+        [] => Ok(None),
+        [flag, n] => {
+            let n = parse_number(n)?;
+            match flag.as_str() {
+                "--before" => Ok(Some(Spot::Before(n))),
+                "--after" => Ok(Some(Spot::After(n))),
+                "--under" => Ok(Some(Spot::Under(n))),
+                _ => Err(format!("unknown place: {flag}")),
+            }
+        }
+        _ => Err("a place is one of --before N, --after N and --under N".into()),
+    }
+}
+fn parse_number(value: &str) -> Result<usize, String> {
+    value
+        .parse()
+        .map_err(|_| format!("invalid subtask number: {value}"))
+}
+
+/// The `task` commands that read or change its subtasks.
+fn parse_subtasks(action: &str, args: &[String]) -> Result<Request, String> {
+    let need = |i: usize, what: &str| {
+        args.get(i)
+            .ok_or_else(|| format!("task {action} needs {what}"))
+    };
+    let task = parse_id(need(0, "a task id")?)?;
+    let of = NoteOf::Task(task);
+    let only = |n: usize| match args.get(n) {
+        Some(more) => Err(format!("unknown task {action} argument: {more}")),
+        None => Ok(()),
+    };
+    Ok(match action {
+        "subtasks" => {
+            only(1)?;
+            Request::Subtasks { task }
+        }
+        "add" => subtask(Command::AddSubtask {
+            of,
+            text: need(1, "the subtask's text")?.clone(),
+            spot: parse_spot(&args[2..])?,
+        }),
+        _ => {
+            let index = parse_number(need(1, "a subtask's number")?)?;
+            subtask(if action == "move" {
+                let spot = parse_spot(&args[2..])?
+                    .ok_or("task move needs --before N, --after N or --under N")?;
+                Command::PlaceSubtask { of, index, spot }
+            } else {
+                only(2)?;
+                Command::TickSubtask {
+                    of,
+                    index,
+                    done: action == "tick",
+                }
+            })
+        }
+    })
 }
 
 fn parse_request(args: &[String]) -> Result<Request, String> {
@@ -101,6 +189,9 @@ fn parse_request(args: &[String]) -> Result<Request, String> {
                             .ok_or_else(|| "task complete needs an id".to_string())?,
                     )?,
                 }),
+                "subtasks" | "tick" | "untick" | "add" | "move" => {
+                    parse_subtasks(action, &args[2..])
+                }
                 _ => Err(format!("unknown task command: {action}")),
             }
         }
@@ -199,6 +290,26 @@ fn print_answer(answer: Answer, json_output: bool) {
                     task.title,
                     task.id,
                     task.due.map(|d| format!("  due {d}")).unwrap_or_default()
+                );
+            }
+        }
+        Answer::Subtasks { subtasks } => {
+            let subtasks = subtasks.unwrap_or_default();
+            if subtasks.is_empty() {
+                println!("No subtasks.");
+            }
+            for s in subtasks {
+                let count = if s.under > 0 {
+                    format!("  {}/{}", s.done_under, s.under)
+                } else {
+                    String::new()
+                };
+                println!(
+                    "{:>3} {}{} {}{count}",
+                    s.index,
+                    "  ".repeat(s.depth),
+                    if s.done { "✓" } else { "·" },
+                    s.text
                 );
             }
         }
@@ -368,6 +479,17 @@ fn run(request: Request, json_output: bool) -> i32 {
                 },
             }
         }
+        Request::Subtasks { task } => match client.ask(Query::Subtasks { task }) {
+            Ok(Answer::Subtasks { subtasks: None }) => {
+                return print_refusal(Refusal::NotFound, json_output)
+            }
+            Ok(answer) => print_answer(answer, json_output),
+            Err(error) => return print_agent_error(error, json_output),
+        },
+        Request::Subtask(command) => match client.run(*command, now) {
+            Ok(outcome) => print_outcome(outcome, json_output),
+            Err(error) => return print_agent_error(error, json_output),
+        },
         Request::Plan { list } => match client.run(Command::Plan { list }, now) {
             Ok(outcome) => print_outcome(outcome, json_output),
             Err(error) => return print_agent_error(error, json_output),
@@ -481,6 +603,47 @@ mod tests {
             parse_request(&["task".into(), "complete".into(), "42".into()]).unwrap(),
             Request::Complete { id: 42 }
         );
+    }
+    #[test]
+    fn parses_subtask_commands() {
+        let parse =
+            |line: &str| parse_request(&line.split(' ').map(str::to_string).collect::<Vec<_>>());
+        let of = NoteOf::Task(7);
+        assert_eq!(parse("task subtasks 7"), Ok(Request::Subtasks { task: 7 }));
+        assert_eq!(
+            parse("task untick 7 2"),
+            Ok(subtask(Command::TickSubtask {
+                of,
+                index: 2,
+                done: false
+            }))
+        );
+        assert_eq!(
+            parse("task add 7 Call --under 1"),
+            Ok(subtask(Command::AddSubtask {
+                of,
+                spot: Some(Spot::Under(1)),
+                text: "Call".into()
+            }))
+        );
+        assert_eq!(
+            parse("task move 7 3 --before 0"),
+            Ok(subtask(Command::PlaceSubtask {
+                of,
+                index: 3,
+                spot: Spot::Before(0)
+            }))
+        );
+        for bad in [
+            "task subtasks",
+            "task tick 7",
+            "task tick 7 1 2",
+            "task move 7 3",
+            "task add 7 a b",
+            "task add 7 a --under x",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
     #[test]
     fn parses_iso_datetime() {

@@ -369,29 +369,8 @@ impl App {
         let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, ids::ghost()));
         let h = if misfit { 50.0 } else { 34.0 };
         let r = Rect::from_min_size(pos + vec2(10.0, 8.0), vec2(230.0, h));
-        // lifted off the page: a soft shadow under it
-        p.add(
-            egui::epaint::Shadow {
-                offset: [0, 6],
-                blur: 18,
-                spread: 0,
-                color: Color32::from_black_alpha(if self.pal.dark { 110 } else { 50 }),
-            }
-            .as_shape(r, theme::radius::BLOCK as u8),
-        );
-        fill_squircle(
-            &p,
-            r,
-            theme::radius::BLOCK,
-            mix(self.pal.side, self.pal.text, 0.12),
-        );
         let edge = mix(rgb(self.data.list_look(t.list).1), self.pal.accent, found);
-        stroke_squircle(
-            &p,
-            r.shrink(0.5),
-            theme::radius::BLOCK,
-            Stroke::new(theme::stroke::HAIR + found, edge),
-        );
+        crate::controls::paint_card(&p, r, &self.pal, edge, found);
         let clip = p.with_clip_rect(r.shrink(4.0));
         let title_y = if misfit { r.top() + 17.0 } else { r.center().y };
         clip.text(

@@ -335,7 +335,7 @@ impl App {
                     if !login.is_empty() {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(tr("If no page opened, open this one:")).size(theme::size::LABEL).color(muted));
-                            ui.hyperlink_to(RichText::new(tr("the sign-in page")).size(theme::size::LABEL), &login);
+                            page_link(ui, tr("the sign-in page"), &login);
                         });
                     }
                 }

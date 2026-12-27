@@ -605,6 +605,8 @@ impl App {
                 self.asking.insert(crate::Editor::Task);
             } else if inline && (self.editor.take().is_some() || self.task_editor.take().is_some())
             {
+            } else if self.peek.is_some() && crate::subtasks::is_typing(ctx) {
+                // words typed on the card are dropped first
             } else if self.peek.take().is_some() {
                 self.selected = None;
             } else if self.show_prefs {
