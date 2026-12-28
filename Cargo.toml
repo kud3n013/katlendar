@@ -55,6 +55,8 @@ objc2-user-notifications = "0.3"
 # headless egui for the layout tests: no GPU, it reads where widgets landed
 [dev-dependencies]
 egui_kittest = { version = "=0.37.0", default-features = false }
+# the stand-in CalDAV server the undo tests share with the core
+tiny_http = "0.12"
 
 [profile.dev]
 opt-level = 1

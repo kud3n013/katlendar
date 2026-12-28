@@ -694,10 +694,10 @@ fn an_event_deleted_and_brought_back_is_there_once() {
     app.act(Command::DeleteEvent { id: 500 }).unwrap();
     assert_eq!(app.data.outbox.len(), 1);
     app.do_undo(&ctx);
-    // it goes to the server as a new one, so the old one has to go there
+    // the deletion was not sent yet, so there is nothing to say
     let e = app.data.event(500).unwrap();
-    assert!(e.dirty && e.href.is_none());
-    assert_eq!(app.data.outbox.len(), 1);
+    assert!(!e.dirty && e.href.is_some());
+    assert!(app.data.outbox.is_empty());
 }
 
 #[test]
