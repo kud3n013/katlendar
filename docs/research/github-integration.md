@@ -61,9 +61,9 @@ not the OAuth App recommended below. The pasted token stays as a second way.
   installed somewhere, and an app installed nowhere never empties the list.
 - Errors such as `bad_refresh_token` come with status 200.
 
-**Update 2026-12-28, review requests.** Built: a second read-only list of the
-pull requests that wait for the person's own review. Requests to a team are
-left out.
+**Update 2026-12-28, review requests.** Built: pull requests that wait for the
+person's own review come into the same read-only list, with the tag `review`.
+Requests to a team are left out.
 
 - No new permission. `GET /search/issues` is listed for the app's user tokens
   and for fine-grained tokens. A pull request, its reviews and its events need
@@ -86,7 +86,7 @@ left out.
   sign-on.
 
 **Update 2026-12-28, own pull requests to change.** Built: the person's own
-pull requests join the first list when a reviewer asks for changes.
+pull requests join the list when a reviewer asks for changes.
 
 - `author:@me review:changes_requested` finds them, with no new permission.
   https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests

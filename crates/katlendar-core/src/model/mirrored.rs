@@ -32,14 +32,6 @@ impl Seen {
 }
 
 impl Data {
-    /// Whether this is GitHub's list of reviews to give.
-    pub fn is_review_list(&self, list: u64) -> bool {
-        self.mirrors(list)
-            && self.lists.iter().any(|l| {
-                l.id == list && l.remote_id.as_deref() == Some(crate::sync::github::REVIEWS)
-            })
-    }
-
     /// Whether this list only mirrors a service.
     fn mirrors(&self, list: u64) -> bool {
         self.lists
@@ -61,12 +53,7 @@ impl Data {
     /// due date and blocks.
     pub fn undeletable(&self, t: &Task) -> Option<&'static str> {
         (self.is_mirrored(t) && !Seen::of(t.raw.as_deref()).closed).then(|| {
-            use crate::strings::tr;
-            if self.is_review_list(t.list) {
-                tr("This task comes from GitHub and leaves the list when your review is no longer wanted. Tick it off to put it away.")
-            } else {
-                tr("This task comes from GitHub and would come back while there is something to do for it. Tick it off to put it away.")
-            }
+            crate::strings::tr("This task comes from GitHub and would come back while there is something to do for it. Tick it off to put it away.")
         })
     }
 
@@ -99,7 +86,6 @@ impl Data {
         let (gone, stay) = std::mem::take(&mut self.tasks).into_iter().partition(goes);
         self.tasks = stay;
         for f in d.tasks {
-            self.fetch_mirrored(list, &f.uid);
             let now = Seen::of(f.raw.as_deref());
             let known = |t: &Task| t.list == list && t.uid.as_deref() == Some(f.uid.as_str());
             let id = match self.tasks.iter_mut().find(|t| known(t)) {
@@ -131,30 +117,33 @@ impl Data {
         gone
     }
 
-    /// Brings a task here that another of the account's lists has: a pull
-    /// request to review that was assigned as well, or the other way round.
-    /// It is the same task, so its due date, notes, blocks and timer stay.
-    fn fetch_mirrored(&mut self, list: u64, uid: &str) {
-        let of = |l: u64| self.lists.iter().find(|x| x.id == l)?.account;
-        let account = of(list);
-        let is = |t: &&Task| t.uid.as_deref() == Some(uid);
-        let there = (self.tasks.iter().filter(is))
-            .find(|t| t.list != list && account.is_some() && of(t.list) == account)
-            .map(|t| t.id);
-        let Some(there) = there else {
+    /// Moves the tasks of a mirrored list that is no more to the account's
+    /// other one, with all that was planned. Test builds before 0.1.0 had
+    /// a list "reviews".
+    pub(crate) fn fold_mirrored(&mut self, account: u64, from: u64) {
+        let other = |l: &&TaskList| l.account == Some(account) && l.id != from;
+        let Some(to) = self.lists.iter().find(other).map(|l| l.id) else {
             return;
         };
-        let here = self.tasks.iter().filter(is).find(|t| t.list == list);
-        let keep = match here.map(|t| t.id) {
+        if !self.mirrors(from) {
+            return;
+        }
+        let ids: Vec<u64> = (self.tasks.iter().filter(|t| t.list == from))
+            .map(|t| t.id)
+            .collect();
+        for id in ids {
+            let uid = self.task(id).and_then(|t| t.uid.clone());
+            let twin = (self.tasks.iter())
+                .find(|t| t.list == to && uid.is_some() && t.uid == uid)
+                .map(|t| t.id);
             // in both, after an undo: the older one stays
-            Some(here) => {
-                self.join_mirrored(here.min(there), here.max(there));
-                here.min(there)
+            let keep = twin.map_or(id, |t| t.min(id));
+            if let Some(twin) = twin {
+                self.join_mirrored(keep, twin.max(id));
             }
-            None => there,
-        };
-        if let Some(t) = self.task_mut(keep) {
-            t.list = list;
+            if let Some(t) = self.task_mut(keep) {
+                t.list = to;
+            }
         }
     }
 

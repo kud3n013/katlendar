@@ -774,7 +774,17 @@ impl SyncEngine {
                     return Taken::Gone;
                 };
                 match res {
-                    Ok(delta) => data.apply_tasks(list, delta),
+                    Ok(mut delta) => {
+                        let trouble = delta.trouble.take();
+                        data.apply_tasks(list, delta);
+                        // told, but the next sync comes as usual
+                        if let Some(e) = trouble {
+                            let why = account_error(data.account(account), &e);
+                            if let Some(a) = data.account_mut(account) {
+                                a.error = Some(why);
+                            }
+                        }
+                    }
                     Err(e) => {
                         let why = account_error(data.account(account), &e);
                         if let Some(l) = data.lists.iter_mut().find(|l| l.id == list) {
@@ -783,11 +793,7 @@ impl SyncEngine {
                         if let Some(a) = data.account_mut(account) {
                             a.error = Some(why);
                         }
-                        // GitHub's search can fail or be at its limit alone:
-                        // what is assigned is read again as usual
-                        if !data.is_review_list(list) {
-                            self.back_off(account, time);
-                        }
+                        self.back_off(account, time);
                     }
                 }
                 // a task gone from one list may have moved to another, so
@@ -945,6 +951,7 @@ impl Data {
             .map(|l| l.id)
             .collect();
         for id in gone {
+            self.fold_mirrored(account, id);
             kept.tasks += self.drop_synced_list(account, id);
         }
         for r in list.iter().filter(|r| r.tasks) {

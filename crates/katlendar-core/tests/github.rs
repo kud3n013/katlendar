@@ -454,12 +454,7 @@ impl App {
         });
     }
 
-    /// The name of the list a task is in.
-    fn list_of(&self, title: &str) -> String {
-        self.d.list_title(self.task(title).list).to_string()
-    }
-
-    /// What is here from GitHub, in either list.
+    /// What is here from GitHub, in any list.
     fn all(&self) -> Vec<String> {
         let account = Some(self.d.accounts[0].id);
         let lists = self.d.lists.iter().filter(|l| l.account == account);
@@ -553,8 +548,6 @@ fn own(id: u64, title: &str) -> Issue {
         ..issue(id, title)
     }
 }
-
-const REVIEWS: &str = "GitHub reviews";
 
 fn two() -> App {
     App::new(vec![issue(1, "One"), issue(2, "Two")])
@@ -1071,7 +1064,7 @@ fn an_app_installed_nowhere_drops_no_task() {
 }
 
 #[test]
-fn a_request_for_a_review_comes_into_a_list_of_its_own() {
+fn a_request_for_a_review_comes_into_the_list_with_a_tag() {
     let mut a = App::new(vec![
         issue(1, "Crash"),
         Issue {
@@ -1092,17 +1085,17 @@ fn a_request_for_a_review_comes_into_a_list_of_its_own() {
         a.restart();
     }
     assert_eq!(a.all(), ["Assigned as well", "Crash", "Look at this"]);
-    assert_eq!(a.titles(), ["Assigned as well", "Crash"]);
-    assert_eq!(a.list_of("Look at this"), REVIEWS);
+    assert_eq!(a.d.lists.iter().filter(|l| l.account.is_some()).count(), 1);
+    assert!(a.task("Assigned as well").tags.is_empty());
     let t = a.task("Look at this");
-    assert_eq!(t.tags, ["good-first-issue"]);
+    assert_eq!(t.tags, ["review", "good-first-issue"]);
     assert_eq!(t.notes, "[o/r#2](https://github.com/o/r/pull/2)");
     let l = a.d.lists.iter().find(|l| l.id == t.list).unwrap();
     assert!(l.read_only && l.error.is_none());
     // it can't be deleted while it is wanted, nor leave its list
     let (id, list) = (t.id, t.list);
     let no = a.run(Command::DeleteTask { id });
-    assert!(matches!(no, Err(Refusal::Locked { why }) if why.contains("review")));
+    assert!(matches!(no, Err(Refusal::Locked { why }) if why.contains("GitHub")));
     let mut edit = a.d.task(id).unwrap().clone();
     edit.list = 0;
     a.run(Command::SaveTask { task: edit }).unwrap();
@@ -1221,22 +1214,21 @@ fn a_lost_or_odd_answer_about_reviews_changes_nothing() {
             let (one, two) = (a.plan("One"), a.plan("Two"));
             a.review(1, "APPROVED");
             a.fake.lock().unwrap().issues.push(request(3, "Three"));
+            a.change(9, |i| i.open = false);
             a.fault(path, fault);
             a.sync();
             assert!(a.fake.lock().unwrap().faults.is_empty(), "{path} was asked");
             a.planned("One", one);
             a.planned("Two", two);
-            assert!(!a.task("One").done && !a.task("Two").done, "{path}");
-            // the first list went on, and is not made to wait
-            assert!(a
-                .d
-                .lists
-                .iter()
-                .find(|l| l.id == a.list)
-                .unwrap()
-                .error
-                .is_none());
-            assert!(a.engine.backoff.is_empty());
+            assert!(!a.task("Two").done, "{path}");
+            // what is here is looked at without the search
+            assert_eq!(a.task("One").done, !path.contains("/1"), "{path}");
+            assert!(a.d.accounts[0].error.is_some(), "{path} is told");
+            // all but the issue itself is asked apart from what is assigned,
+            // which went on and is not made to wait
+            let apart = path != "/repos/o/r/issues/1";
+            assert_eq!(a.task("Mine").done, apart, "{path}");
+            assert_eq!(a.engine.backoff.is_empty(), apart, "{path}");
             a.sync();
             assert_eq!(a.all(), ["Mine", "One", "Three", "Two"], "{path}");
             assert!(a.task("One").done && !a.task("Two").done);
@@ -1246,27 +1238,26 @@ fn a_lost_or_odd_answer_about_reviews_changes_nothing() {
 }
 
 #[test]
-fn a_pull_request_changes_lists_with_all_that_was_planned() {
+fn a_review_that_is_assigned_too_is_one_task_whose_tag_comes_and_goes() {
     let mut a = App::new(vec![issue(1, "One"), request(2, "Two")]);
     let id = a.plan("Two");
+    let mut edit = a.task("Two").clone();
+    edit.tags.push("own".into());
+    a.run(Command::SaveTask { task: edit }).unwrap();
     for _ in 0..2 {
-        // assigned as well, while the search still says it is not
         a.change(2, |i| i.mine = true);
         a.sync();
         a.planned("Two", id);
-        assert_eq!(a.list_of("Two"), "GitHub");
-        a.sync();
-        assert_eq!(a.list_of("Two"), "GitHub");
-        // no longer assigned, and the search is late: it waits where it is
+        assert_eq!(a.task("Two").tags, ["mine", "own"]);
+        // no longer assigned, and the search is late
         a.change(2, |i| i.mine = false);
         a.fake.lock().unwrap().not_yet = vec![2];
-        a.sync();
-        a.planned("Two", id);
-        assert_eq!(a.list_of("Two"), "GitHub");
-        a.fake.lock().unwrap().not_yet.clear();
-        a.sync();
-        a.planned("Two", id);
-        assert_eq!(a.list_of("Two"), REVIEWS);
+        for _ in 0..2 {
+            a.sync();
+            a.planned("Two", id);
+            assert_eq!(a.task("Two").tags, ["mine", "own", "review"]);
+            a.fake.lock().unwrap().not_yet.clear();
+        }
         a.restart();
     }
     assert_eq!(a.all(), ["One", "Two"]);
@@ -1277,16 +1268,16 @@ fn a_pull_request_changes_lists_with_all_that_was_planned() {
     a.change(2, |i| i.mine = true);
     a.sync();
     a.planned("Two", id);
-    assert_eq!(a.list_of("Two"), "GitHub");
     assert!(!a.task("Two").done);
-    // neither any more
+    // the review was given, and nothing else is left
     a.change(2, |i| i.mine = false);
     a.sync();
-    assert_eq!(a.all(), ["One"]);
+    a.planned("Two", id);
+    assert!(a.task("Two").done);
 }
 
 #[test]
-fn the_searchs_own_limit_does_not_hold_up_the_first_list() {
+fn the_searchs_own_limit_does_not_hold_up_what_is_assigned() {
     let mut a = App::new(vec![issue(1, "One"), request(2, "Two")]);
     let id = a.plan("Two");
     let spent = &[
@@ -1311,49 +1302,54 @@ fn the_searchs_own_limit_does_not_hold_up_the_first_list() {
     assert_eq!(searches(&a), before, "the search is left in peace");
     std::thread::sleep(std::time::Duration::from_millis(2100));
     a.sync();
-    assert_eq!(searches(&a), before + 2, "one for each list");
+    assert_eq!(searches(&a), before + 2, "reviews and own ones");
     assert!(a.d.accounts[0].error.is_none());
 }
 
 #[test]
-fn an_account_from_before_gets_the_list_at_its_next_sync() {
-    let mut a = App::new(vec![issue(1, "One"), request(2, "Two")]);
-    let one = a.plan("One");
-    let list = a.list;
-    // as it was saved when there was only the first list
-    a.d.tasks.retain(|t| t.title != "Two");
-    a.d.lists
-        .retain(|l| l.remote_id.as_deref() != Some("reviews"));
-    let look = |a: &App| serde_json::to_value(a.d.lists.iter().find(|l| l.id == list)).unwrap();
+fn a_list_of_reviews_from_a_test_build_joins_the_one_list() {
+    let mut a = App::new(vec![
+        issue(1, "One"),
+        request(2, "Two"),
+        request(3, "Three"),
+    ]);
+    let (one, two) = (a.plan("One"), a.plan("Two"));
+    let three = a.plan("Three");
+    let look = |a: &App| serde_json::to_value(a.d.lists.iter().find(|l| l.id == a.list)).unwrap();
     let was = look(&a);
+    // as the test build kept them, without the tag
+    let old = a.d.new_id();
+    let mut list = a.d.lists.iter().find(|l| l.id == a.list).unwrap().clone();
+    (list.id, list.name) = (old, "GitHub reviews".into());
+    list.remote_id = Some("reviews".into());
+    a.d.lists.push(list);
+    for t in
+        a.d.tasks
+            .iter_mut()
+            .filter(|t| [two, three].contains(&t.id))
+    {
+        t.list = old;
+        t.tags.retain(|x| x != "review");
+        t.raw = t.raw.as_ref().map(|r| r.replace("\"review\"", ""));
+    }
+    // and one is here twice, after an undo
+    let mut twin = a.task("Three").clone();
+    (twin.id, twin.list, twin.due) = (a.d.new_id(), a.list, None);
+    a.d.tasks.push(twin);
     a.restart();
-    assert_eq!(a.all(), ["One"]);
-    a.sync();
-    assert_eq!(look(&a), was);
-    a.planned("One", one);
-    assert_eq!(a.task("One").list, list);
-    assert_eq!(a.list_of("Two"), REVIEWS);
-}
-
-#[test]
-fn a_task_in_both_lists_after_an_undo_becomes_one() {
-    let mut a = App::new(vec![request(2, "Two")]);
-    let id = a.plan("Two");
-    let copy = a.task("Two").clone();
-    a.review(2, "APPROVED");
-    a.sync();
-    a.run(Command::DeleteTask { id }).unwrap();
-    a.change(2, |i| i.mine = true);
-    a.sync();
-    assert_ne!(a.task("Two").id, id);
-    // the deleted one is brought back
-    a.d.tasks.push(copy);
-    a.shadow = Shadow::of(&a.d);
-    a.sync();
-    a.sync();
-    assert_eq!(a.task("Two").id, id);
-    assert_eq!(a.task("Two").due, Some(a.now.date() + Duration::days(5)));
-    assert_eq!(a.list_of("Two"), "GitHub");
+    // also when the search has nothing to say at that moment
+    a.fault("/search/issues", Fault::Status(500, &[]));
+    for _ in 0..3 {
+        a.sync();
+        a.restart();
+        assert_eq!(a.titles(), ["One", "Three", "Two"]);
+        a.planned("One", one);
+        a.planned("Two", two);
+        a.planned("Three", three);
+        assert_eq!(a.task("Two").tags, ["mine", "review"]);
+        assert!(a.d.lists.iter().all(|l| l.id != old));
+        assert_eq!(look(&a), was);
+    }
 }
 
 #[test]
@@ -1435,7 +1431,7 @@ fn ones_own_pull_request_comes_in_when_changes_are_wanted() {
     assert_eq!(a.all(), ["One"], "nothing to change");
     a.says(2, 5, "CHANGES_REQUESTED");
     a.sync();
-    assert_eq!(a.list_of("Mine"), "GitHub");
+    assert!(a.task("Mine").tags.is_empty());
     assert_eq!(
         a.task("Mine").notes,
         "[o/r#2](https://github.com/o/r/pull/2)"
@@ -1577,6 +1573,10 @@ fn a_late_search_or_a_lost_answer_leaves_ones_own_pull_requests_alone() {
             let (mut a, id) = start();
             a.change(1, |i| i.open = false);
             a.change(2, |i| i.others = vec![5]);
+            if path == "/search/issues" {
+                // the search for reviews, which comes first or second
+                a.fault(path, fault);
+            }
             a.fault(path, fault);
             a.sync();
             assert!(a.fake.lock().unwrap().faults.is_empty(), "{path}");

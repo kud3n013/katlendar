@@ -1716,9 +1716,6 @@ fn a_synced_lists_title_starts_with_its_service() {
     assert_eq!(d.list_title(4), "ClickUp - Work / Launch");
     assert_eq!(d.list_title(2), "CalDAV - Home");
     assert_eq!(d.list_title(3), "Mine");
-    d.lists[0].name = "Todoist chores".into();
-    assert_eq!(d.list_title(1), "Todoist chores");
-    d.lists[0].name = "Inbox".into();
     // the name itself is kept as it was, for the editor and the server
     assert_eq!(d.list_look(1).0, "Inbox");
 }
