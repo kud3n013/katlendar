@@ -1,6 +1,8 @@
-//! GitHub, through its REST API, as two task lists: the open issues and
-//! pull requests assigned to the person, and the pull requests that wait for
-//! their review. GitHub is only read, never written to.
+//! GitHub, through its REST API, as two task lists: what the person has to
+//! work on, and the pull requests that wait for their review. The first has
+//! the open issues and pull requests assigned to them, and their own pull
+//! requests that a reviewer wants changed. GitHub is only read, never
+//! written to.
 //!
 //! The person signs in to katlendar's GitHub App ([`CLIENT_ID`]) and
 //! installs it where it may look, or pastes a token they made. The app sees
@@ -21,6 +23,11 @@
 //! is also assigned is in the first list only. When it changes from one to
 //! the other, the list it left says nothing, and the one it came to takes
 //! the task over with all that was planned (`Data::apply_mirrored`).
+//!
+//! The person's own pull requests are found by a search as well. It names
+//! one as long as a reviewer's last word was to ask for changes, also after
+//! the person asked them to look again. So whether there is something to
+//! change is always read off the pull request and its reviews.
 //!
 //! An issue is known by GitHub's numeric id, which a renamed repository
 //! does not change. A moved issue is found through the redirect at its old
@@ -68,7 +75,8 @@ pub fn app() -> OAuthApp {
     }
 }
 
-/// The list of what is assigned to the person.
+/// The list of what is assigned to the person, and of their own pull
+/// requests to change.
 pub const ASSIGNED: &str = "assigned";
 /// The list of pull requests that wait for the person's review.
 pub const REVIEWS: &str = "reviews";
@@ -99,6 +107,20 @@ pub struct GitHub {
     mine: OnceCell<(Vec<Value>, bool)>,
     /// the person the token belongs to, once that was asked
     me: OnceCell<u64>,
+    /// why the person's own pull requests could not be looked for. The list
+    /// they go into is not held up by that; the other one, which needs the
+    /// search as well, says so.
+    late: OnceCell<SyncError>,
+}
+
+/// What reviewers want changed in a pull request.
+#[derive(PartialEq)]
+enum Changes {
+    /// someone asked for changes and was not asked to look again
+    Wanted,
+    /// it was so once
+    Settled,
+    Never,
 }
 
 struct Reply {
@@ -237,6 +259,7 @@ impl GitHub {
             app: false,
             mine: OnceCell::new(),
             me: OnceCell::new(),
+            late: OnceCell::new(),
         }
     }
 
@@ -480,14 +503,12 @@ impl GitHub {
         Ok(self.mine.get_or_init(|| mine))
     }
 
-    /// What the search finds waiting for the person's own review, and
-    /// whether organisations were left out. The newest first, since it names
-    /// no more than 1,000. An app has to say that it looks for pull
-    /// requests, or is refused.
-    fn found(&self) -> Result<(Vec<Value>, bool), SyncError> {
-        let q = "is%3Apull-request+state%3Aopen+user-review-requested%3A%40me";
+    /// The open pull requests a search finds, and whether organisations were
+    /// left out. The newest first, since it names no more than 1,000. An app
+    /// has to say that it looks for pull requests, or is refused.
+    fn found(&self, which: &str) -> Result<(Vec<Value>, bool), SyncError> {
         self.pages(format!(
-            "{}/search/issues?q={q}&sort=created&order=desc&per_page=100",
+            "{}/search/issues?q=is%3Apull-request+state%3Aopen+{which}&sort=created&order=desc&per_page=100",
             self.base
         ))
     }
@@ -539,6 +560,53 @@ impl GitHub {
         Ok(sent >= asked)
     }
 
+    /// What reviewers want changed in `pull`, which is at `v`. Each one's
+    /// last word counts; a comment is none, and a dismissed review asks for
+    /// nothing any more.
+    fn changes(&self, v: &Value, pull: &Value) -> Result<Changes, SyncError> {
+        let url = v["pull_request"]["url"].as_str().ok_or_else(unread)?;
+        // the oldest first
+        let (all, _) = self.pages(format!("{url}/reviews?per_page=100"))?;
+        let mut last: HashMap<u64, bool> = HashMap::new();
+        let mut is = Changes::Never;
+        for r in &all {
+            let wants = match r["state"].as_str().ok_or_else(unread)? {
+                "CHANGES_REQUESTED" => true,
+                "APPROVED" | "DISMISSED" => false,
+                _ => continue,
+            };
+            // someone whose account is gone can't be asked again
+            if let Some(who) = r["user"]["id"].as_u64() {
+                last.insert(who, wants);
+                is = Changes::Settled;
+            }
+        }
+        for (who, wants) in last {
+            if wants && !wants_review(pull, who)? {
+                is = Changes::Wanted;
+            }
+        }
+        Ok(is)
+    }
+
+    /// The person's own pull requests to change that are not in `named`.
+    fn to_change(&self, named: &HashSet<String>) -> Result<Vec<Value>, SyncError> {
+        let mut out = vec![];
+        let (found, _) = self.found("author%3A%40me+review%3Achanges_requested")?;
+        for v in found {
+            if named.contains(&uid_of(&v).ok_or_else(unread)?) {
+                continue;
+            }
+            let Some(pull) = self.pull_request(&v)? else {
+                continue;
+            };
+            if !closed(&pull)? && self.changes(&v, &pull)? == Changes::Wanted {
+                out.push(v);
+            }
+        }
+        Ok(out)
+    }
+
     /// What the list of reviews, or of what is assigned, does with `v`,
     /// which it had open and was not told of now.
     fn judge(&self, v: &Value, reviews: bool) -> Result<Say, SyncError> {
@@ -552,11 +620,18 @@ impl GitHub {
         if v["pull_request"].is_null() {
             return Ok(Say::Goes);
         }
+        let own = !reviews && v["user"]["id"].as_u64() == Some(me);
         Ok(match self.pull_request(v)? {
             // that it is no longer assigned is known all the same
-            None if !reviews => Say::Goes,
+            None if !reviews && !own => Say::Goes,
             None => Say::Stays,
             Some(p) if closed(&p)? => Say::Over,
+            Some(p) if own => match self.changes(v, &p)? {
+                Changes::Wanted => Say::Open,
+                // asked to look again, approved or dismissed: it was dealt with
+                Changes::Settled => Say::Over,
+                Changes::Never => Say::Goes,
+            },
             Some(p) if wants_review(&p, me)? && reviews => Say::Open,
             // the other list takes it once the search names it
             Some(p) if wants_review(&p, me)? => Say::Stays,
@@ -649,11 +724,14 @@ impl Provider for GitHub {
         // what the list of reviews leaves to the other one
         let mut others: HashSet<String> = HashSet::new();
         if reviews {
+            if let Some(e) = self.late.get() {
+                return Err(e.clone());
+            }
             for v in &mine {
                 others.insert(uid_of(v).ok_or_else(unread)?);
             }
             let open: HashSet<&String> = known.iter().map(|(u, _)| u).collect();
-            let (found, left_out) = self.found()?;
+            let (found, left_out) = self.found("user-review-requested%3A%40me")?;
             partial |= left_out;
             for v in &found {
                 let uid = uid_of(v).ok_or_else(unread)?;
@@ -673,6 +751,22 @@ impl Provider for GitHub {
                 // a page can repeat what the one before it had
                 if named.insert(t.uid.clone()) {
                     d.tasks.push(t);
+                }
+            }
+            // what is open here already is looked at below, whatever the
+            // search says of it
+            let open = known.iter().map(|(u, _)| u.clone());
+            match self.to_change(&named.iter().cloned().chain(open).collect()) {
+                Ok(more) => {
+                    for v in &more {
+                        let t = task_of(v, false)?;
+                        if named.insert(t.uid.clone()) {
+                            d.tasks.push(t);
+                        }
+                    }
+                }
+                Err(e) => {
+                    let _ = self.late.set(e);
                 }
             }
         }

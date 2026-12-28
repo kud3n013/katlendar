@@ -710,7 +710,7 @@ impl App {
                 remote_id: Some("901234567890".into()),
                 ..Default::default()
             });
-            // and a GitHub one, with an issue and a pull request in its list,
+            // and a GitHub one, with an issue and two pull requests in its list,
             // and one to review in the other
             data.accounts.push(Account {
                 id: 950,
@@ -747,6 +747,7 @@ impl App {
                     "issues",
                 ),
                 (953, 951, tr("Faster start"), "speed", "pull"),
+                (956, 951, tr("Clearer error messages"), "ui", "pull"),
                 (955, 954, tr("Smaller download"), "build", "pull"),
             ] {
                 let link = format!("[sam/demo#{id}](https://github.com/sam/demo/{kind}/{id})");

@@ -65,7 +65,7 @@ impl Data {
             if self.is_review_list(t.list) {
                 tr("This task comes from GitHub and leaves the list when your review is no longer wanted. Tick it off to put it away.")
             } else {
-                tr("This task comes from GitHub and leaves the list when it is no longer assigned to you. Tick it off to put it away.")
+                tr("This task comes from GitHub and would come back while there is something to do for it. Tick it off to put it away.")
             }
         })
     }
