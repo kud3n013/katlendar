@@ -9,7 +9,7 @@
 
 use crate::api::{Answer, Command, Outcome, Query, Refusal};
 use crate::edits::Shadow;
-use crate::model::{config_path, data_path, lock_at, AlreadyOpen, Data, StorageError};
+use crate::model::{config_path, data_path, lock_at, AlreadyOpen, Data, LoadError, StorageError};
 use chrono::NaiveDateTime;
 use std::path::PathBuf;
 
@@ -22,6 +22,8 @@ pub enum OpenError {
     LockUnavailable,
     /// There is no data yet; the window makes it the first time it runs.
     NoData,
+    /// This file can't be read. It is left as it is.
+    Unreadable(PathBuf),
 }
 
 /// A command failed either in the data rules or while persisting its result.
@@ -59,7 +61,14 @@ impl Store {
         let lock = lock_at(&data_file.with_file_name("katlendar.lock"))
             .map_err(|AlreadyOpen| OpenError::AlreadyOpen)?
             .ok_or(OpenError::LockUnavailable)?;
-        let data = Data::load_from(&data_file, &config_file).ok_or(OpenError::NoData)?;
+        let (data, aside) = Data::open(&data_file, &config_file).map_err(|e| match e {
+            LoadError::NoData => OpenError::NoData,
+            LoadError::Unreadable => OpenError::Unreadable(data_file.clone()),
+        })?;
+        // settings that could not be copied first are not written over
+        if let Some(a) = aside.filter(|a| a.copy.is_none()) {
+            return Err(OpenError::Unreadable(a.file));
+        }
         let shadow = Shadow::of(&data);
         Ok(Store {
             data,

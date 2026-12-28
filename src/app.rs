@@ -420,6 +420,15 @@ pub struct App {
     pub demo_menu: Option<String>,
     pub ctx_time: Option<NaiveDateTime>,
     pub undo: Vec<Data>,
+    /// an undo step has begun and is not committed yet
+    in_step: bool,
+    /// the data as of the last snapshot or commit
+    settled: Data,
+    /// files that could not be read at the start and were set aside; told
+    /// in a notice until it is closed
+    pub set_aside: Vec<crate::model::SetAside>,
+    /// one of them could not be copied, so nothing is written over it
+    hands_off: bool,
     pub toast: Option<Toast>,
     pub feedback: Option<crate::feedback::State>,
     pub show_prefs: bool,
@@ -554,12 +563,14 @@ impl App {
     pub fn new(shot: Option<PathBuf>) -> Self {
         let (sync_tx, sync_rx) = std::sync::mpsc::channel();
         let today = Local::now().date_naive();
-        let data = if shot.is_some() {
-            Data::sample(today)
+        let (mut data, mut set_aside) = if shot.is_some() {
+            (Data::sample(today), vec![])
         } else {
             Data::load_or_sample(today)
         };
-        let mut data = data;
+        if let Some(what) = shot.as_ref().and(testaid::get().unreadable.as_deref()) {
+            set_aside.push(crate::model::SetAside::example(what == "settings"));
+        }
         // for screenshots of a map: the sample places at a spot
         if let Some(geo) = testaid::get().geo.filter(|_| shot.is_some()) {
             for p in data.events.iter_mut().filter_map(|e| e.place.as_mut()) {
@@ -702,6 +713,7 @@ impl App {
         } else {
             None
         };
+        let settled = data.clone();
         let mut app = App {
             data,
             view,
@@ -731,6 +743,10 @@ impl App {
             demo_menu: testaid::get().show_menu.clone(),
             ctx_time: None,
             undo: vec![],
+            in_step: false,
+            settled,
+            hands_off: set_aside.iter().any(|a| a.copy.is_none()),
+            set_aside,
             toast: None,
             feedback: None,
             show_prefs: false,
@@ -1050,15 +1066,57 @@ impl App {
         Local::now().naive_local()
     }
 
+    /// Begins an undo step: what is changed from here to the next `commit`
+    /// is what undo takes back. A change without a snapshot before it, such
+    /// as a setting, is no step, and undo leaves it alone.
     pub fn snapshot(&mut self) {
+        self.settle();
         self.undo.push(self.data.clone());
         if self.undo.len() > 50 {
             self.undo.remove(0);
         }
+        self.in_step = true;
+    }
+
+    /// Goes on with the last undo step, for a change that belongs to it but
+    /// comes after its `commit`. Called before the change.
+    pub fn same_step(&mut self) {
+        self.settle();
+        self.in_step = true;
+    }
+
+    /// Ends an undo step that came to nothing and drops it. Gives back the
+    /// data from before it.
+    pub fn drop_step(&mut self) -> Option<Data> {
+        self.in_step = false;
+        self.undo.pop()
+    }
+
+    /// Ends the undo step that is open. With none open, what changed since
+    /// the last time was no step, and goes into the steps kept, so undoing
+    /// one of them doesn't take it back.
+    fn settle(&mut self) {
+        if !std::mem::take(&mut self.in_step) {
+            crate::carry::carry(&self.settled, &self.data, &mut self.undo);
+        }
+        self.settled = self.data.clone();
     }
 
     pub fn commit(&mut self) {
         self.note_edits();
+        self.settle();
+        self.save();
+    }
+
+    /// Saves what the background work changed since `before`. It is no undo
+    /// step, also when it arrives in the middle of one, such as a drag.
+    pub fn commit_synced(&mut self, before: &Data) {
+        self.reshadow();
+        if !self.in_step {
+            return self.commit();
+        }
+        self.note_edits();
+        crate::carry::carry(before, &self.data, &mut self.undo);
         self.save();
     }
 
@@ -1066,7 +1124,7 @@ impl App {
     /// left it: open or folded to the rail (not as a narrow window forced
     /// it), and which of its lists are folded.
     pub fn save(&mut self) {
-        if self.shot.is_some() {
+        if self.shot.is_some() || self.hands_off {
             return;
         }
         let mut folded: Vec<String> = self
@@ -1116,11 +1174,22 @@ impl App {
     }
 
     pub fn do_undo(&mut self, ctx: &egui::Context) {
-        if let Some(d) = self.undo.pop() {
+        // a setting changed a moment ago may not be saved yet
+        if !self.in_step {
+            self.settle();
+        }
+        if let Some(d) = self.drop_step() {
             // undo puts back the calendar and tasks, not the panel
             let open = self.data.prefs.sidebar_open;
-            self.data = d;
+            let now = std::mem::replace(&mut self.data, d);
             self.data.prefs.sidebar_open = open;
+            // what still has to be deleted on a server is not the step's: an
+            // event that comes back does so as a new one, see `Shadow::note`
+            self.data.outbox = now.outbox;
+            self.data.dropped = now.dropped;
+            self.data.next_id = self.data.next_id.max(now.next_id);
+            // the steps before this one know nothing of it
+            self.settled = self.data.clone();
             self.selected = None;
             self.commit();
             self.say(ctx, tr("Undone"), false);
@@ -1311,6 +1380,7 @@ impl App {
     pub fn toggle_skip(&mut self, ctx: &egui::Context, id: u64) {
         self.snapshot();
         let Some(e) = self.data.event_mut(id) else {
+            self.drop_step();
             return;
         };
         e.skipped = !e.skipped;
@@ -1621,7 +1691,7 @@ impl App {
         let r = self.data.run(cmd, now);
         match r {
             Ok(Outcome::Unchanged) | Err(_) => {
-                self.undo.pop();
+                self.drop_step();
             }
             Ok(_) => self.commit(),
         }

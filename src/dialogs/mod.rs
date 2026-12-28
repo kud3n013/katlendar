@@ -1022,6 +1022,7 @@ impl App {
         self.dlg_command(ctx);
         self.dlg_new_task(ctx);
         self.dlg_due_plan(ctx);
+        self.set_aside_notice(ctx);
         self.update_notice(ctx);
         self.ui_feedback(ctx);
         self.dlg_toast(ctx);

@@ -245,7 +245,8 @@ impl App {
         let Check::Found(r) = &self.update else {
             return;
         };
-        if self.update_hidden {
+        // the notice about an unreadable file has the corner first
+        if self.update_hidden || !self.set_aside.is_empty() {
             return;
         }
         let r = r.clone();

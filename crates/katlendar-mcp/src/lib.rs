@@ -214,6 +214,10 @@ impl KatlendarMcp {
             OpenError::NoData => {
                 "Katlendar has no data yet; open it once before using the MCP server".into()
             }
+            OpenError::Unreadable(file) => format!(
+                "Katlendar's file {} can't be read; it was left as it is",
+                file.display()
+            ),
             OpenError::LockUnavailable => "Katlendar's data lock could not be acquired".into(),
         };
         McpError::internal_error(message, None)
