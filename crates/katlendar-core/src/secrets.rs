@@ -1,10 +1,12 @@
 //! Passwords and private links, kept in the desktop's keyring and never in
 //! data.json or config.json.
 
+use crate::model::{read_text, replace_file, set_aside, StorageError, Why};
 use crate::strings::{later, tr, trf};
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 const SERVICE: &str = "katlendar";
 /// The name secrets were kept under before the app was renamed.
@@ -52,46 +54,90 @@ pub fn file_path() -> PathBuf {
     crate::model::data_path().with_file_name("secrets.json")
 }
 
-fn read_file(path: &Path) -> BTreeMap<String, String> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+/// Held while the password file is read and written, so of two passwords
+/// saved at once neither is lost.
+static FILE: Mutex<()> = Mutex::new(());
+
+/// What is in the password file: nothing when there is none.
+fn read_file(path: &Path) -> Result<BTreeMap<String, String>, Why> {
+    match read_text(path)? {
+        Some(text) => serde_json::from_str(&text).map_err(|_| Why::Damaged),
+        None => Ok(BTreeMap::new()),
+    }
+}
+
+fn shut(path: &Path) -> String {
+    trf(
+        "The password file could not be opened, so nothing in it was changed. Another program may be using it: {}",
+        &[&path.display()],
+    )
+}
+
+fn file_get(path: &Path, key: &str) -> Result<Option<String>, String> {
+    let _one = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    match read_file(path) {
+        Ok(mut all) => Ok(all.remove(key)),
+        Err(Why::Shut) => Err(shut(path)),
+        Err(_) => Err(trf(
+            "The password file is damaged and could not be read. Remove this here and connect it again to start a new file; the old one is kept as a copy beside it: {}",
+            &[&path.display()],
+        )),
+    }
 }
 
 /// Writes the file so that only its owner can read it.
 fn write_file(path: &Path, all: &BTreeMap<String, String>) -> Result<(), String> {
-    use std::io::Write;
+    let failed = |kind: ErrorKind| {
+        trf(
+            "The password file could not be saved ({}): {}",
+            &[&kind, &path.display()],
+        )
+    };
     if all.is_empty() {
-        let _ = std::fs::remove_file(path);
-        return Ok(());
-    }
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
+        return match std::fs::remove_file(path) {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(failed(e.kind())),
+            _ => Ok(()),
+        };
     }
     let text = serde_json::to_string_pretty(all).map_err(|e| e.to_string())?;
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-    let mut f = opts.open(path).map_err(|e| e.to_string())?;
-    // a file that was already there keeps its old mode unless told; on
-    // Windows the file sits in the user's own profile folder
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        f.set_permissions(std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| e.to_string())?;
-    }
-    f.write_all(text.as_bytes()).map_err(|e| e.to_string())
+    replace_file(path, &text, true).map_err(|e| match e {
+        StorageError::Io { kind, .. } => failed(kind),
+        StorageError::Serialize { .. } => failed(ErrorKind::InvalidData),
+    })
 }
 
+/// Puts a secret into the password file, or takes it out. A file that can't
+/// be read may hold other passwords: one that can't be opened just now is
+/// left alone, and a damaged one is copied before a new one takes its place.
 fn file_set(path: &Path, key: &str, secret: Option<&str>) -> Result<(), String> {
-    let mut all = read_file(path);
-    match secret {
-        Some(s) => all.insert(key.to_string(), s.to_string()),
-        None => all.remove(key),
+    let _one = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = match (read_file(path), secret) {
+        (Ok(all), _) => all,
+        (Err(Why::Shut), _) => return Err(shut(path)),
+        (Err(_), None) => {
+            return Err(trf(
+                "The password file is damaged and could not be read, so the password may still be in it: {}",
+                &[&path.display()],
+            ))
+        }
+        (Err(_), Some(_)) => {
+            set_aside(path, true).map_err(|_| {
+                trf(
+                    "The password file is damaged and could not be copied to keep it, so nothing was saved: {}",
+                    &[&path.display()],
+                )
+            })?;
+            BTreeMap::new()
+        }
     };
+    match secret {
+        Some(s) => {
+            all.insert(key.to_string(), s.to_string());
+        }
+        // nothing to take out, so nothing to write
+        None if all.remove(key).is_none() => return Ok(()),
+        None => {}
+    }
     write_file(path, &all)
 }
 
@@ -118,7 +164,7 @@ pub fn get(key: &str, allow_file: bool) -> Result<String, String> {
                 return Ok(s);
             }
             if allow_file {
-                if let Some(s) = read_file(&file_path()).remove(key) {
+                if let Some(s) = file_get(&file_path(), key)? {
                     return Ok(s);
                 }
             }
@@ -145,18 +191,16 @@ fn adopt_old(key: &str) -> Option<String> {
     Some(s)
 }
 
-/// Forgets a secret everywhere.
-pub fn delete(key: &str) {
+/// Forgets a secret everywhere. The error says when it may still be in the
+/// password file.
+pub fn delete(key: &str) -> Result<(), String> {
     if let Ok(e) = entry(key) {
         let _ = e.delete_credential();
     }
     if let Ok(e) = keyring_core::Entry::new(OLD_SERVICE, key) {
         let _ = e.delete_credential();
     }
-    let path = file_path();
-    if path.exists() {
-        let _ = file_set(&path, key, None);
-    }
+    file_set(&file_path(), key, None)
 }
 
 #[cfg(test)]
@@ -171,35 +215,203 @@ mod tests {
         let key = format!("test:{}", std::process::id());
         set(&key, "kept", false).expect("set");
         assert_eq!(get(&key, false).as_deref(), Ok("kept"));
-        delete(&key);
+        delete(&key).expect("delete");
         assert!(get(&key, false).is_err());
+    }
+
+    /// A folder of its own for one test, and the password file in it.
+    fn folder(name: &str) -> (PathBuf, PathBuf) {
+        let dir =
+            std::env::temp_dir().join(format!("katlendar-secrets-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("secrets.json");
+        (dir, path)
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut all: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        all.sort();
+        all
+    }
+
+    fn kept(path: &Path, key: &str) -> Option<String> {
+        file_get(path, key).unwrap()
+    }
+
+    #[cfg(unix)]
+    fn mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[cfg(unix)]
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn password_file_is_private_and_goes_when_empty() {
+        let (dir, path) = folder("private");
+        file_set(&path, "account:7", Some("first")).unwrap();
+        // one that others could read is made private again
+        #[cfg(unix)]
+        set_mode(&path, 0o644);
+        file_set(&path, "feed:9", Some("second")).unwrap();
+        #[cfg(unix)]
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(kept(&path, "account:7").as_deref(), Some("first"));
+        assert_eq!(kept(&path, "feed:9").as_deref(), Some("second"));
+        file_set(&path, "account:7", None).unwrap();
+        assert_eq!(kept(&path, "account:7"), None);
+        assert_eq!(kept(&path, "feed:9").as_deref(), Some("second"));
+        assert_eq!(names(&dir), ["secrets.json"]);
+        file_set(&path, "feed:9", None).unwrap();
+        assert!(names(&dir).is_empty(), "an empty password file is removed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_password_file_is_an_empty_one() {
+        let (dir, path) = folder("missing");
+        assert_eq!(file_get(&path, "account:1"), Ok(None));
+        assert_eq!(file_set(&path, "account:1", None), Ok(()));
+        assert!(names(&dir).is_empty());
+        file_set(&path, "account:1", Some("made-up")).unwrap();
+        assert_eq!(kept(&path, "account:1").as_deref(), Some("made-up"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// It may be whole, so it is neither written over nor copied.
+    #[test]
+    fn a_password_file_that_cannot_be_opened_is_left_alone() {
+        let (dir, path) = folder("shut");
+        // a folder under its name can't be opened on any system
+        std::fs::create_dir(&path).unwrap();
+        let e = file_get(&path, "account:1").unwrap_err();
+        assert!(e.contains("could not be opened"), "{e}");
+        assert!(file_set(&path, "account:1", Some("made-up")).is_err());
+        assert!(file_set(&path, "account:1", None).is_err());
+        assert!(path.is_dir());
+        assert_eq!(names(&dir), ["secrets.json"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     #[cfg(unix)]
-    fn password_file_is_private_and_goes_when_empty() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("katlendar-secrets-{}", std::process::id()));
+    fn a_locked_password_file_keeps_its_passwords() {
+        let (dir, path) = folder("locked");
+        file_set(&path, "account:1", Some("made-up")).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        // it may be written but not read, so writing over it would work
+        set_mode(&path, 0o200);
+        // rights don't stop root
+        if std::fs::read(&path).is_err() {
+            assert!(file_get(&path, "account:1").is_err());
+            assert!(file_set(&path, "account:2", Some("other")).is_err());
+            assert!(file_set(&path, "account:1", None).is_err());
+            assert_eq!(names(&dir), ["secrets.json"]);
+        }
+        set_mode(&path, 0o600);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
         let _ = std::fs::remove_dir_all(&dir);
-        let path = dir.join("secrets.json");
-        file_set(&path, &account_key(7), Some("first")).unwrap();
-        file_set(&path, &feed_key(9), Some("second")).unwrap();
-        assert_eq!(
-            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
-        let all = read_file(&path);
-        assert_eq!(
-            (
-                all.get("account:7").map(String::as_str),
-                all.get("feed:9").map(String::as_str)
-            ),
-            (Some("first"), Some("second"))
-        );
-        file_set(&path, &account_key(7), None).unwrap();
-        assert_eq!(read_file(&path).len(), 1);
-        file_set(&path, &feed_key(9), None).unwrap();
-        assert!(!path.exists(), "an empty password file is removed");
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_locked_password_file_keeps_its_passwords() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (dir, path) = folder("locked");
+        file_set(&path, "account:1", Some("made-up")).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        assert!(file_get(&path, "account:1").is_err());
+        assert!(file_set(&path, "account:2", Some("other")).is_err());
+        assert!(file_set(&path, "account:1", None).is_err());
+        drop(held);
+        assert_eq!(kept(&path, "account:1").as_deref(), Some("made-up"));
+        assert_eq!(names(&dir), ["secrets.json"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Cut off, empty, no text, or JSON of another shape.
+    #[test]
+    fn a_damaged_password_file_is_kept_as_a_private_copy() {
+        for (i, bad) in [
+            &b"{\n  \"account:1\": \"made-up\",\n  \"acc"[..],
+            b"",
+            b"\xff\xfe",
+            b"[1, 2]",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (dir, path) = folder(&format!("damaged-{i}"));
+            let copy = dir.join("secrets.json.unreadable-2");
+            // the first name is taken by something else
+            std::fs::write(dir.join("secrets.json.unreadable"), "older").unwrap();
+            std::fs::write(&path, bad).unwrap();
+            #[cfg(unix)]
+            set_mode(&path, 0o644);
+
+            let e = file_get(&path, "account:1").unwrap_err();
+            assert!(e.contains("could not be read"), "{e}");
+            // there is nothing to take out of it, so it stays
+            assert!(file_set(&path, "account:1", None).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), bad);
+            assert!(!copy.exists());
+
+            file_set(&path, "account:2", Some("other")).unwrap();
+            assert_eq!(kept(&path, "account:2").as_deref(), Some("other"));
+            assert_eq!(std::fs::read(&copy).unwrap(), bad);
+            #[cfg(unix)]
+            assert_eq!((mode(&path), mode(&copy)), (0o600, 0o600));
+            assert_eq!(
+                std::fs::read(dir.join("secrets.json.unreadable")).unwrap(),
+                b"older"
+            );
+            assert_eq!(names(&dir).len(), 3, "{:?}", names(&dir));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_damaged_password_file_that_cannot_be_copied_is_left_alone() {
+        let (dir, path) = folder("no-copy");
+        std::fs::write(&path, "{\"account:1\"").unwrap();
+        // no new file can be made here, but this one can be written
+        set_mode(&dir, 0o500);
+        // rights don't stop root
+        if std::fs::File::create(dir.join("probe")).is_err() {
+            assert!(file_set(&path, "account:2", Some("other")).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), b"{\"account:1\"");
+        }
+        set_mode(&dir, 0o700);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Several links are put away at once, each on a thread of its own.
+    #[test]
+    fn passwords_saved_at_once_are_all_kept() {
+        let (dir, path) = folder("at-once");
+        std::thread::scope(|s| {
+            for n in 0..16 {
+                let path = &path;
+                s.spawn(move || file_set(path, &feed_key(n), Some("made-up")).unwrap());
+            }
+        });
+        for n in 0..16 {
+            assert_eq!(kept(&path, &feed_key(n)).as_deref(), Some("made-up"));
+        }
+        assert_eq!(names(&dir), ["secrets.json"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -167,10 +167,7 @@ impl App {
                             self.sync_feed(ctx, cal);
                         }
                         Err(e) => {
-                            c.error = Some(trf(
-                                "Its link is in the keyring and could not be read. {}",
-                                &[&e],
-                            ))
+                            c.error = Some(trf("Its private link could not be read. {}", &[&e]))
                         }
                     }
                 }
@@ -178,6 +175,15 @@ impl App {
                     // without a keyring the link stays in data.json
                     if let Some(c) = self.data.calendar_mut(cal) {
                         c.url_secret = res.is_ok();
+                    }
+                }
+                SyncDone::NotForgotten => {
+                    self.say_later(
+                        ctx,
+                        tr("Its password or link may still be in secrets.json, which could not be changed"),
+                    );
+                    if let Some(t) = &mut self.toast {
+                        (t.warn, t.life) = (true, 8.0);
                     }
                 }
             }

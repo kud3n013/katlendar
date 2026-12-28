@@ -143,7 +143,7 @@ impl SetAside {
             file: file.to_path_buf(),
             copy: match why {
                 Why::Shut => None,
-                _ => set_aside(file).ok(),
+                _ => set_aside(file, false).ok(),
             },
         }
     }
@@ -167,8 +167,9 @@ impl SetAside {
 
 /// Copies `file` to `<name>.unreadable` beside it, or to a numbered name
 /// when that is taken by another. The same file is copied once, however
-/// often it is met.
-fn set_aside(file: &Path) -> io::Result<PathBuf> {
+/// often it is met. A `private` copy can be read by its owner alone,
+/// whatever the rights of the file are.
+pub(crate) fn set_aside(file: &Path, private: bool) -> io::Result<PathBuf> {
     let bytes = std::fs::read(file)?;
     for n in 1..1000 {
         let mut name = file.as_os_str().to_owned();
@@ -178,10 +179,14 @@ fn set_aside(file: &Path) -> io::Result<PathBuf> {
         }
         let to = PathBuf::from(name);
         if to.symlink_metadata().is_ok() {
-            if std::fs::read(&to).is_ok_and(|t| t == bytes) {
+            if std::fs::read(&to).is_ok_and(|t| t == bytes) && (!private || own_only(&to).is_ok()) {
                 return Ok(to);
             }
             continue;
+        }
+        if private {
+            write_new(&to, &bytes, true)?;
+            return Ok(to);
         }
         // with the rights of the file itself, and safely on the disk before
         // anything is written over that
@@ -202,9 +207,41 @@ fn set_aside(file: &Path) -> io::Result<PathBuf> {
     Err(io::ErrorKind::AlreadyExists.into())
 }
 
+/// Lets only its owner read a file. On Windows the app's files are in the
+/// person's own profile folder, which others can't open.
+fn own_only(_file: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(_file, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+/// Makes a new file and has it safely on the disk, or leaves none. A
+/// `private` one is never open to others, not even while it is written.
+fn write_new(file: &Path, bytes: &[u8], private: bool) -> io::Result<()> {
+    use std::io::Write;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    let mut f = opts.open(file)?;
+    let written = f.write_all(bytes).and_then(|_| f.sync_all());
+    drop(f);
+    if written.is_err() {
+        let _ = std::fs::remove_file(file);
+    }
+    written
+}
+
 /// The text of a file; None when there is no such file. A virus scanner or
 /// a backup may hold it for a moment, so it is asked for more than once.
-fn read_text(file: &Path) -> Result<Option<String>, Why> {
+pub(crate) fn read_text(file: &Path) -> Result<Option<String>, Why> {
     for wait_ms in [100, 300, 0] {
         match std::fs::read(file) {
             Ok(b) => return String::from_utf8(b).map(Some).map_err(|_| Why::Damaged),
@@ -361,6 +398,11 @@ static TEMP_SERIAL: AtomicU64 = AtomicU64::new(0);
 /// Unix rename is an atomic replacement. Windows uses MoveFileEx with
 /// replacement enabled because std::fs::rename refuses an existing target.
 pub(crate) fn write_json_result(p: &Path, s: String) -> Result<(), StorageError> {
+    replace_file(p, &s, false)
+}
+
+/// The same for any text; a `private` file can be read by its owner alone.
+pub(crate) fn replace_file(p: &Path, s: &str, private: bool) -> Result<(), StorageError> {
     if let Some(dir) = p.parent() {
         std::fs::create_dir_all(dir).map_err(|e| io_error(dir, "create directory", e))?;
     }
@@ -369,17 +411,8 @@ pub(crate) fn write_json_result(p: &Path, s: String) -> Result<(), StorageError>
     let mut tmp = p.as_os_str().to_owned();
     tmp.push(format!(".tmp-{}-{}", std::process::id(), serial));
     let tmp = PathBuf::from(tmp);
-    let mut file = std::fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&tmp)
-        .map_err(|e| io_error(&tmp, "create temporary file", e))?;
-    use std::io::Write;
-    file.write_all(s.as_bytes())
+    write_new(&tmp, s.as_bytes(), private)
         .map_err(|e| io_error(&tmp, "write temporary file", e))?;
-    file.sync_all()
-        .map_err(|e| io_error(&tmp, "sync temporary file", e))?;
-    drop(file);
 
     #[cfg(not(windows))]
     let replaced = std::fs::rename(&tmp, p);

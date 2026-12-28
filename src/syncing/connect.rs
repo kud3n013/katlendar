@@ -111,8 +111,10 @@ impl App {
             })
         ) && self.shot.is_none()
         {
-            crate::worker::spawn("forget-link", move || {
-                secrets::delete(&secrets::feed_key(id))
+            self.in_background(ctx, move |send| {
+                if secrets::delete(&secrets::feed_key(id)).is_err() {
+                    send(SyncDone::NotForgotten);
+                }
             });
         }
         self.close_removed();
@@ -264,7 +266,7 @@ impl App {
         // a vault has nothing in the keyring
         let vault = gone.as_ref().is_some_and(|a| a.vault.is_some());
         if self.shot.is_none() && !vault {
-            crate::worker::spawn("sign-out", move || {
+            self.in_background(ctx, move |send| {
                 let key = secrets::account_key(id);
                 // a Nextcloud app password is taken back at the server too
                 // a Google sign-in likewise
@@ -289,7 +291,9 @@ impl App {
                         }
                     }
                 }
-                secrets::delete(&key);
+                if secrets::delete(&key).is_err() {
+                    send(SyncDone::NotForgotten);
+                }
             });
         }
         self.commit();
