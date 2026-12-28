@@ -123,6 +123,9 @@ pub struct Aids {
     pub show_feedback: bool,
     /// `KATLENDAR_GO_TO`: the small month of the header's date title open *(picture)*
     pub go_to: bool,
+    /// `KATLENDAR_UNREADABLE=data|settings`: the notice that that file could
+    /// not be read *(picture)*
+    pub unreadable: Option<String>,
     /// `KATLENDAR_UPDATE=<version>`: the notice that that version is out *(picture)*
     pub update: Option<String>,
     /// `KATLENDAR_PACMAN=1` with it: as a copy pacman installed words it *(picture)*
@@ -215,6 +218,7 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         new_list: on("NEW_LIST"),
         show_feedback: on("SHOW_FEEDBACK"),
         go_to: on("GO_TO"),
+        unreadable: set("UNREADABLE"),
         update: set("UPDATE"),
         pacman: set("PACMAN").is_some(),
         repeat: set("REPEAT"),
