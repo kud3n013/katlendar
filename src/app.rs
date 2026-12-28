@@ -1282,6 +1282,7 @@ impl App {
             // undo puts back the calendar and tasks, not the panel
             let open = self.data.prefs.sidebar_open;
             let now = std::mem::replace(&mut self.data, d);
+            let ticked = now.focus_ticked();
             self.data.prefs.sidebar_open = open;
             // what still has to be deleted on a server is not the step's,
             // but for what the step brings back
@@ -1290,8 +1291,13 @@ impl App {
                 self.outbox_changed = Some(f64::NAN);
             }
             self.data.dropped = now.dropped;
-            // the focus timer goes on: time that passed can't be undone
+            // the focus timer goes on: time that passed can't be undone, but
+            // a tick that ended it can
             self.data.focus = now.focus;
+            if ticked {
+                self.data
+                    .focus_go_on(katlendar_core::focus::instant(Self::now()));
+            }
             self.data.next_id = self.data.next_id.max(now.next_id);
             // the steps before this one know nothing of it
             self.settled = self.data.clone();

@@ -554,3 +554,54 @@ fn planning_again_leaves_the_running_block_alone() {
     tick(&mut d, at(11, 30));
     assert_eq!(see(&d, at(11, 30)).block, Some(102));
 }
+
+/// Ticked off by mistake and undone: the round goes on, and the time in
+/// between is no work.
+#[test]
+fn undoing_the_tick_goes_on_with_the_round() {
+    let mut d = data(&[(1, (10, 0), (12, 0)), (2, (14, 0), (15, 0))]);
+    let done = |d: &mut Data, on: bool| d.tasks[0].done = on;
+    tick(&mut d, at(10, 0));
+    // twelve minutes into the second round
+    assert_eq!(tick(&mut d, at(10, 42)).len(), 2);
+    done(&mut d, true);
+    assert_eq!(tick(&mut d, at(10, 42)), [What::Ended(End::Done)]);
+    assert!(d.focus_ticked());
+    let ended = d.clone();
+    done(&mut d, false);
+    d.focus_go_on_in(at(10, 45), Z);
+    assert_eq!(tick(&mut d, at(10, 45)), [], "no new start, so no news");
+    let s = see(&d, at(10, 45));
+    assert_eq!((s.state, s.round, s.left_s), (Phase::Work, 2, 13 * 60));
+    assert_eq!((s.block, s.worked_s), (Some(101), 37 * 60));
+    assert_eq!(tick(&mut d, at(10, 58)), [What::Break { minutes: 5 }]);
+    assert_eq!(d.focus_worked_s(1, at(10, 58)), 50 * 60);
+
+    // a break that was paused is one again, with as much left
+    act(&mut d, FocusAction::Pause, at(11, 0)).unwrap();
+    done(&mut d, true);
+    tick(&mut d, at(11, 1));
+    done(&mut d, false);
+    d.focus_go_on_in(at(11, 9), Z);
+    let s = see(&d, at(11, 9));
+    assert_eq!((s.state, s.paused, s.left_s), (Phase::Break, true, 180));
+    assert_eq!(s.worked_s, 50 * 60);
+
+    // not after its block, and not once another timer ran
+    let mut late = ended.clone();
+    done(&mut late, false);
+    late.focus_go_on_in(at(12, 0), Z);
+    assert_eq!(see(&late, at(12, 0)).state, Phase::Off);
+    let mut other = ended.clone();
+    act(&mut other, FocusAction::Start { task: Some(2) }, at(10, 43)).unwrap();
+    assert!(!other.focus_ticked());
+    done(&mut other, false);
+    other.focus_go_on_in(at(10, 44), Z);
+    assert_eq!(see(&other, at(10, 44)).task, Some(2));
+    // stopped by hand is not ticked off
+    let mut d = data(&[(1, (10, 0), (11, 0))]);
+    tick(&mut d, at(10, 0));
+    act(&mut d, FocusAction::Stop, at(10, 5)).unwrap();
+    d.focus_go_on_in(at(10, 6), Z);
+    assert_eq!(see(&d, at(10, 6)).state, Phase::Off);
+}

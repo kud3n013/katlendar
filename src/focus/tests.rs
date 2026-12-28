@@ -162,6 +162,18 @@ fn the_bar_pauses_continues_and_ticks_off() {
     h.state_mut().focus_tick(&ctx);
     let s = h.state().focus_now();
     assert_eq!((s.state, s.task), (Phase::Work, Some(800)));
+    assert_eq!(s.round, 2, "it goes on where it was");
+    // an undo of something else, with the task opened again by hand since,
+    // starts nothing over
+    let app = h.state_mut();
+    app.toggle_task(800);
+    app.focus_tick(&ctx);
+    app.data.prefs.focus_auto = false;
+    app.toggle_task(800);
+    app.act(Command::AddList { name: "Own".into() }).unwrap();
+    app.do_undo(&ctx);
+    app.focus_tick(&ctx);
+    assert_eq!(app.focus_now().state, Phase::Off);
 }
 
 #[test]

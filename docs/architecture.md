@@ -249,7 +249,8 @@ sleep, a restart or a clock change need no code of their own.
   and from the wait on the tray. The command line, MCP and HTTP settle what
   is there and read it.
 - It is kept beside the data but is not part of what syncs, and an undo step
-  leaves it alone.
+  leaves it alone. The one exception is undoing the tick that ended it: the
+  timer goes on in its round (`Data::focus_go_on`).
 - Its notifications are shown through `notify`, under one key, so the next
   takes the place of the last. A reminder set for the very start of a block
   is left out where the timer speaks for it.

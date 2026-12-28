@@ -31,7 +31,8 @@ const LONGEST: Duration = Duration::hours(8);
 /// change of the clocks. Only sorts out what is worth a closer look.
 const NEAR: Duration = Duration::hours(4);
 
-/// What is kept of the timer. An undo leaves it as it is.
+/// What is kept of the timer. An undo leaves it as it is, but for one that
+/// takes back the tick that ended it ([`Data::focus_go_on`]).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Focus {
@@ -53,6 +54,10 @@ pub struct Focus {
     /// moment is counted twice
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended: Option<DateTime<Utc>>,
+    /// the timer that ended last, as it was, if ticking its task off ended
+    /// it. Like the undo steps it is for, it is not saved.
+    #[serde(skip)]
+    ticked: Option<Run>,
 }
 
 /// A timer that is on, running or paused.
@@ -297,6 +302,9 @@ impl Focus {
         if off {
             self.off.insert(to);
         }
+        if let Some(r) = self.ticked.as_mut().filter(|r| r.task == from) {
+            r.task = to;
+        }
         let run = self.run.as_mut().filter(|r| r.task == from);
         let runs = run.is_some();
         if let Some(r) = run {
@@ -338,6 +346,15 @@ impl Focus {
 impl Run {
     fn part_end(&self) -> DateTime<Utc> {
         self.since + Duration::seconds(self.len_s)
+    }
+
+    /// Seconds worked in this part, up to `now`.
+    fn worked_s(&self, now: DateTime<Utc>) -> i64 {
+        if self.part != Part::Work {
+            return 0;
+        }
+        let end = self.paused.unwrap_or(now).min(self.part_end());
+        (end - self.since).num_seconds().max(0)
     }
 }
 
@@ -443,11 +460,8 @@ impl Data {
             .focus
             .run
             .as_ref()
-            .filter(|r| r.task == task && r.part == Part::Work)
-            .map_or(0, |r| {
-                let end = r.paused.unwrap_or(now).min(r.part_end());
-                (end - r.since).num_seconds().max(0)
-            });
+            .filter(|r| r.task == task)
+            .map_or(0, |r| r.worked_s(now));
         kept + running
     }
 
@@ -487,6 +501,43 @@ impl Data {
             return Err(why);
         }
         Ok(self.focus_view(now, zone))
+    }
+
+    /// Whether the last timer ended because its task was ticked off, and it
+    /// still is.
+    pub fn focus_ticked(&self) -> bool {
+        let r = self.focus.ticked.as_ref();
+        r.is_some_and(|r| self.task(r.task).is_some_and(|t| t.done))
+    }
+
+    /// The tick that ended the timer was undone: it goes on in the same
+    /// round, with as much left as it had. The time in between is no work.
+    /// Once its block is over there is nothing to go on with.
+    pub fn focus_go_on(&mut self, now: DateTime<Utc>) {
+        self.focus_go_on_in(now, &Local);
+    }
+
+    pub fn focus_go_on_in<Z: TimeZone>(&mut self, now: DateTime<Utc>, zone: &Z) {
+        let (Some(mut r), Some(at)) = (self.focus.ticked.take(), self.focus.ended) else {
+            return;
+        };
+        let open = self.task(r.task).is_some_and(|t| !t.done);
+        if !open || !self.prefs.focus_timer || self.focus.run.is_some() {
+            return;
+        }
+        // the part that ran was added to the time worked, and runs again
+        let ran = r.worked_s(at);
+        let gap = (now - at).max(Duration::zero());
+        r.since += gap;
+        r.paused = r.paused.map(|p| p + gap);
+        if self.focus_limit(&r, zone) <= now {
+            return;
+        }
+        if let Some(s) = self.focus.worked.get_mut(&r.task) {
+            *s = (*s - ran).max(0);
+        }
+        self.focus.run = Some(r);
+        self.focus.rev += 1;
     }
 
     fn focus_auto(&self) -> bool {
@@ -734,14 +785,17 @@ impl Data {
         };
         let minutes = self.focus_part_minutes(&run, zone);
         self.focus.run = Some(run);
+        self.focus.ticked = None;
         self.focus_changed(at, task, What::Work { round: 1, minutes }, out);
     }
 
     fn focus_end(&mut self, at: DateTime<Utc>, end: End, out: &mut Vec<Change>) {
         self.focus_note_work(at);
         if let Some(r) = self.focus.run.take() {
+            let task = r.task;
             self.focus.ended = Some(at);
-            self.focus_changed(at, r.task, What::Ended(end), out);
+            self.focus.ticked = Some(r).filter(|_| end == End::Done);
+            self.focus_changed(at, task, What::Ended(end), out);
         }
     }
 
