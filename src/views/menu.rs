@@ -105,6 +105,7 @@ impl App {
             ui.close();
         }
         if let Some(tid) = ev.task_id {
+            self.note_item(ui, &mut m, tid);
             if m.item_keys(
                 ui,
                 icons::COPY,
@@ -263,6 +264,19 @@ impl App {
             }
         }
         m.end(ui);
+    }
+
+    /// The row that opens a task's note in Obsidian, for a task that has one.
+    pub(crate) fn note_item(&mut self, ui: &mut egui::Ui, m: &mut Menu, task: u64) {
+        let has = (self.data.task(task))
+            .is_some_and(|t| crate::sync::vault::note_link(&self.data, t).is_some());
+        if has
+            && m.item(ui, icons::OBSIDIAN, tr("Open in Obsidian"), false)
+                .clicked()
+        {
+            self.open_note(task);
+            ui.close();
+        }
     }
 
     /// Skip or Unskip in a block's menu.

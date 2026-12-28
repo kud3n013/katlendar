@@ -4,7 +4,12 @@
 //! shows what [`SyncEngine::take`] says came of it; a command line runs them
 //! one after the other with [`SyncEngine::sync_now`].
 
-use super::{self as sync, caldav::CalDav, Provider};
+use super::{
+    self as sync,
+    caldav::CalDav,
+    vault::{Vault, VaultCache},
+    Provider,
+};
 use crate::model::*;
 use crate::secrets;
 use crate::strings::{tr, trf, trn};
@@ -246,6 +251,9 @@ pub enum Taken {
         failed: Option<String>,
         own: String,
         outbox_changed: bool,
+        /// what came of it in words of its own, in place of the ones for a
+        /// conflict or a failure
+        said: Option<String>,
     },
 }
 
@@ -261,6 +269,7 @@ impl Taken {
                 trn(*count, "Connected: 1 calendar", "Connected: {} calendars", &[count])
             }),
             Taken::Listed { kept, .. } => kept.message(),
+            Taken::Pushed { said: Some(s), .. } => Some(s.clone()),
             Taken::Pushed { conflicts, own, .. } if *conflicts > 0 => {
                 Some(trf("Conflict: the event was changed on the server, whose copy was kept. Your edit was saved as a copy in {}.", &[own]))
             }
@@ -290,9 +299,23 @@ pub struct SyncEngine {
     /// when set, accounts are reached through it and no secret is read or
     /// kept; for tests
     pub connect: Option<Connect>,
+    /// what was seen of the Obsidian vaults, so only changed notes are read
+    pub vaults: VaultCache,
 }
 
 impl SyncEngine {
+    /// How to reach an account without the keyring: a vault is a folder on
+    /// this computer, with no secret to it.
+    fn reach(&self, a: &Account) -> Option<Connect> {
+        if self.connect.is_some() || a.vault.is_none() {
+            return self.connect.clone();
+        }
+        let cache = self.vaults.clone();
+        Some(std::sync::Arc::new(move |a: &Account| {
+            Ok(Box::new(Vault::open(a, cache.clone())?) as Box<dyn Provider>)
+        }))
+    }
+
     /// Reads one subscribed calendar, unless it is being read already.
     pub fn feed(&mut self, data: &Data, cal: u64, now: NaiveDateTime) -> Option<Job> {
         let url = data
@@ -321,7 +344,7 @@ impl SyncEngine {
         // GitHub's run out, and signing out would take the plans along
         let first = password.is_some() && !(a.github && a.home.is_some());
         let tokens = self.tokens.clone();
-        if let Some(connect) = self.connect.clone() {
+        if let Some(connect) = self.reach(&a) {
             return Some(Job(Box::new(move |send| {
                 let (home, res) = match connect(&a) {
                     Ok(mut dav) => {
@@ -397,7 +420,7 @@ impl SyncEngine {
         // once the job is built, so a reply that never came does not make
         // them twice. The first send goes with no note; only a later one
         // looks for what an earlier send may have made.
-        let first_sends: Vec<u64> = if a.clickup || a.todoist {
+        let first_sends: Vec<u64> = if a.clickup || a.todoist || a.vault.is_some() {
             let lists: Vec<u64> = data
                 .lists
                 .iter()
@@ -456,11 +479,12 @@ impl SyncEngine {
                 c.id,
                 sync::RemoteCalendar {
                     id,
-                    ctag: c.ctag.clone(),
+                    // no version to compare: everything is read again
+                    ctag: c.ctag.clone().filter(|_| c.alarms_read),
                     labels_state: c.labels_state.clone(),
                     ..Default::default()
                 },
-                c.sync_state.clone(),
+                c.sync_state.clone().filter(|_| c.alarms_read),
                 out,
                 false,
             ));
@@ -481,6 +505,14 @@ impl SyncEngine {
                         .cloned()
                         .map(sync::PushJob::SaveTask),
                 );
+                if a.vault.is_some() {
+                    // the order they were made in is the one they are
+                    // written in
+                    out.sort_by_key(|j| match j {
+                        sync::PushJob::SaveTask(t) => t.id,
+                        _ => 0,
+                    });
+                }
                 out.extend(data.outbox.iter().filter(|d| d.calendar == l.id).map(|d| {
                     sync::PushJob::Delete {
                         href: d.href.clone(),
@@ -497,6 +529,10 @@ impl SyncEngine {
                 },
                 if a.github {
                     Some(sync::github::state(&data.mirrored_open(l.id)))
+                } else if a.vault.is_some() {
+                    // a vault has no state of its own: the tasks as they were
+                    // last read are what its notes are compared with
+                    Some(sync::vault::known(data, l.id))
                 } else {
                     l.sync_state.clone()
                 },
@@ -509,7 +545,7 @@ impl SyncEngine {
         }
         let allow_file = data.prefs.plaintext_secrets;
         let tokens = self.tokens.clone();
-        let connect = self.connect.clone();
+        let connect = self.reach(&a);
         for t in marks
             .tasks
             .iter_mut()
@@ -533,15 +569,18 @@ impl SyncEngine {
                 if let (Some(dav), false) = (&mut dav, out.is_empty()) {
                     let results =
                         sync::push(dav.as_mut(), &remote, &out, chrono::Utc::now().naive_utc());
-                    // after a conflict the server's copy is read afresh
-                    if results.iter().any(|r| {
-                        matches!(
-                            r,
-                            sync::PushResult::Conflict { .. }
-                                | sync::PushResult::TaskConflict { .. }
-                                | sync::PushResult::DeleteConflict { .. }
-                        )
-                    }) {
+                    // after a conflict the server's copy is read afresh; a
+                    // vault hands on again whatever was tried
+                    if a.vault.is_none()
+                        && results.iter().any(|r| {
+                            matches!(
+                                r,
+                                sync::PushResult::Conflict { .. }
+                                    | sync::PushResult::TaskConflict { .. }
+                                    | sync::PushResult::DeleteConflict { .. }
+                            )
+                        })
+                    {
                         state = None;
                     }
                     send(Report::Pushed { cal, results });
@@ -574,7 +613,8 @@ impl SyncEngine {
         let accounts = data
             .accounts
             .iter()
-            .filter(|a| ready(a.id))
+            // looking at a folder costs nobody anything
+            .filter(|a| a.vault.is_some() || ready(a.id))
             .map(|a| a.id)
             .collect();
         (feeds, accounts)
@@ -777,6 +817,15 @@ impl SyncEngine {
 }
 
 impl Data {
+    /// Whether a list's tasks are in an Obsidian vault.
+    pub fn is_vault_list(&self, list: u64) -> bool {
+        self.lists
+            .iter()
+            .find(|l| l.id == list)
+            .and_then(|l| self.account(l.account?))
+            .is_some_and(|a| a.vault.is_some())
+    }
+
     /// Whether the tasks kept in a synced calendar are brought in as a list.
     pub fn calendar_tasks_on(&self, cal: u64) -> bool {
         let Some(c) = self.calendar(cal) else {
@@ -916,8 +965,10 @@ impl Data {
     /// Takes in how the changes sent to a server fared.
     pub fn take_push_results(&mut self, cal: u64, results: Vec<sync::PushResult>) -> Taken {
         use sync::PushResult::*;
+        let vault = self.is_vault_list(cal);
         let (mut conflicts, mut task_conflicts) = (0, 0);
         let mut failed: Option<String> = None;
+        let mut said: Option<String> = None;
         let mut outbox_changed = false;
         for r in results {
             match r {
@@ -963,7 +1014,7 @@ impl Data {
                         outbox_changed = true;
                         continue;
                     };
-                    t.dirty = !t.same_content(&sent);
+                    t.dirty = !t.same_content(&sent) || vault && t.earliest != sent.earliest;
                     t.sending = None;
                     (t.uid, t.href, t.etag) = (Some(uid), Some(href), etag);
                     // the server's copy as the write left it, for services
@@ -986,6 +1037,13 @@ impl Data {
                     self.tasks.push(copy);
                     task_conflicts += 1;
                 }
+                TaskRefused { task, why } => {
+                    // the pull that follows puts back what the server says
+                    if let Some(t) = self.task_mut(task).filter(|t| t.list == cal) {
+                        t.dirty = false;
+                    }
+                    said = Some(why);
+                }
                 Deleted { href } => self.outbox.retain(|d| d.href != href),
                 DeleteConflict { href } => {
                     // changed on the server since: it stays, and comes back
@@ -999,6 +1057,13 @@ impl Data {
             .calendar(self.first_own_calendar())
             .map(|c| c.name.clone())
             .unwrap_or_default();
+        if vault {
+            if task_conflicts > 0 {
+                said = Some(tr("The note was changed too, and was left as it is. Your edit was saved as a copy in the Inbox.").into());
+            } else if conflicts > 0 {
+                said = Some(tr("The note was changed since, so the task stays in it.").into());
+            }
+        }
         if let Some(c) = self.calendar_mut(cal) {
             c.error = failed.clone();
         } else if let Some(l) = self.lists.iter_mut().find(|l| l.id == cal) {
@@ -1010,6 +1075,7 @@ impl Data {
             failed,
             own,
             outbox_changed,
+            said,
         }
     }
 

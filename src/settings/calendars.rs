@@ -51,6 +51,10 @@ impl App {
                     "issues",
                     "pull requests",
                     "api token",
+                    "obsidian",
+                    "vault",
+                    "notes",
+                    "markdown",
                     "tasks",
                     "to-do",
                 ][..],
@@ -78,7 +82,7 @@ impl App {
             tr("Bring calendars in from a link or from an account. Pick a kind to set it up."),
         );
         // one button per kind; the chosen one shows its form below
-        const KINDS: [(u8, &str); 9] = [
+        const KINDS: [(u8, &str); 10] = [
             (1, later("Calendar feed")),
             (2, "CalDAV"),
             (3, "Nextcloud"),
@@ -87,7 +91,8 @@ impl App {
             (6, "Proton"),
             (7, "Todoist"),
             (8, "ClickUp"),
-            (9, "GitHub"),
+            (10, "GitHub"),
+            (9, "Obsidian"),
         ];
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(theme::space::ITEM, theme::space::ITEM);
@@ -304,7 +309,8 @@ impl App {
                         ui.add_space(theme::space::TIGHT);
                         ui.label(RichText::new(tr("Katlendar is not created by, affiliated with, or supported by ClickUp.")).size(theme::size::LABEL).color(muted));
                     }
-                    9 => {
+                    9 => self.vault_form_ui(ui, ctx),
+                    10 => {
                         use crate::sync::github;
                         let builtin = !github::CLIENT_ID.is_empty();
                         let syncing = |app: &App, fresh: bool| app.data.accounts.iter().any(|a| a.github && a.home.is_none() == fresh && app.sync.syncing.contains(&a.id));
@@ -564,6 +570,7 @@ impl App {
         let mut remove: Option<u64> = None;
         let mut ask: Option<Option<u64>> = None;
         let mut changed = false;
+        let mut vault_opts: Option<(u64, VaultOptions)> = None;
         // a calendar whose tasks are to be brought in, or no longer
         let mut tasks_toggle: Option<(u64, bool)> = None;
         let with_tasks: std::collections::HashSet<u64> = self
@@ -583,6 +590,12 @@ impl App {
             .collect();
         for a in &accounts {
             let asked = self.confirm_remove == Some(a.id);
+            // there is no signing out of a folder
+            let out = if a.vault.is_some() {
+                tr("Disconnect and remove")
+            } else {
+                tr("Sign out and remove")
+            };
             ui.add_space(theme::space::SNUG);
             // the status and menu first; the name takes what is left
             ui.allocate_ui_with_layout(
@@ -590,7 +603,7 @@ impl App {
                 Layout::right_to_left(Align::Center),
                 |ui| {
                     if asked {
-                        match row_question(ui, tr("Sign out and remove")) {
+                        match row_question(ui, out) {
                             Some(true) => remove = Some(a.id),
                             Some(false) => ask = Some(None),
                             None => {}
@@ -607,9 +620,7 @@ impl App {
                                     ui.close();
                                 }
                                 m.line(ui);
-                                if m.item(ui, icons::TRASH, tr("Sign out and remove"), true)
-                                    .clicked()
-                                {
+                                if m.item(ui, icons::TRASH, out, true).clicked() {
                                     ask = Some(Some(a.id));
                                     ui.close();
                                 }
@@ -652,7 +663,9 @@ impl App {
                                 .as_ref()
                                 .map(|t| format!("  ·  {}", trf("synced {}", &[t])))
                                 .unwrap_or_default();
-                            let kind = if a.todoist {
+                            let kind = if a.vault.is_some() {
+                                tr("Obsidian vault")
+                            } else if a.todoist {
                                 tr("Todoist account")
                             } else if a.clickup {
                                 tr("ClickUp account")
@@ -782,9 +795,15 @@ impl App {
                     }
                 });
             }
+            if let Some(new) = a.vault.as_ref().and_then(|v| vault::reading(ui, a.id, v)) {
+                vault_opts = Some((a.id, new));
+            }
             ui.add_space(theme::space::SNUG);
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
             ui.painter().rect_filled(r, 0.0, border);
+        }
+        if let Some((id, opts)) = vault_opts {
+            self.set_vault_options(ctx, id, opts);
         }
         if changed {
             self.commit();
@@ -811,7 +830,7 @@ impl App {
 /// A good status: a green tick, then its words in `color`. The green stays
 /// on the tick alone, as it is too light to read as text. Drawn the same in
 /// a left-to-right or a right-to-left row.
-fn ok_status(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) {
+pub(super) fn ok_status(ui: &mut egui::Ui, text: &str, size: f32, color: Color32) {
     let tick =
         |ui: &mut egui::Ui| ui.label(RichText::new(icons::CHECK).size(size).color(theme::SUCCESS));
     let words = |ui: &mut egui::Ui| ui.label(RichText::new(text).size(size).color(color));
@@ -844,6 +863,69 @@ mod tests {
                 },
                 app,
             )
+    }
+
+    #[test]
+    fn a_vaults_row_says_what_is_a_task_and_waits_for_a_typed_tag() {
+        let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
+        app.data.accounts.push(Account {
+            id: 900,
+            username: "Notes".into(),
+            home: Some("/home/sam/Notes".into()),
+            vault: Some(VaultOptions {
+                folder: "/home/sam/Notes".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        app.data.lists.push(TaskList {
+            id: 901,
+            account: Some(900),
+            ..Default::default()
+        });
+        app.data.tasks.push(Task {
+            id: 902,
+            list: 901,
+            dirty: true,
+            ..Default::default()
+        });
+        app.reshadow();
+        let mut h = page(app);
+        h.run_steps(3);
+        h.get_by_label_contains("Obsidian vault");
+        h.get_by_label("What is a task").click();
+        h.run_steps(5);
+        let tag = |h: &Harness<App>| h.state().data.accounts[0].vault.clone().unwrap().tag;
+        // the first of the two fields, the other names a note
+        let field = egui::accesskit::Role::TextInput;
+        h.get_all_by_role(field).next().unwrap().focus();
+        h.run_steps(2);
+        h.get_all_by_role(field).next().unwrap().type_text("s");
+        h.run_steps(3);
+        assert_eq!(tag(&h), "task", "still typing");
+        h.key_press(egui::Key::Tab);
+        h.run_steps(3);
+        assert_ne!(tag(&h), "task");
+        // there is nothing to sign out of
+        h.get_by_label(icons::ELLIPSIS).click();
+        h.run_steps(3);
+        h.get_by_label_contains("Disconnect and remove").click();
+        h.run_steps(3);
+        assert_eq!(h.state().data.accounts.len(), 1, "it asks first");
+        h.get_by_label(
+            "This removes 1 task list with 1 task from Katlendar. Your notes stay as they are. \
+             You can’t undo this, but you can connect the folder again.",
+        );
+        h.get_by_label("1 change was not written to your notes yet and will be lost.");
+        h.get_by_label("Disconnect and remove").click();
+        h.run_steps(3);
+        let app = h.state();
+        assert!(app.data.accounts.is_empty() && app.data.lists.iter().all(|l| l.id != 901));
+        let told = app.toast.as_ref().expect("a message");
+        assert_eq!(
+            (told.text.as_str(), told.undo),
+            ("Disconnected Notes", false)
+        );
     }
 
     #[test]

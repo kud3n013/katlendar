@@ -10,6 +10,8 @@ use std::collections::HashSet;
 pub struct Leaving {
     /// an account's things, rather than one subscribed calendar
     pub account: bool,
+    /// that account is a folder of notes
+    pub vault: bool,
     pub calendars: usize,
     /// events in those calendars
     pub events: usize,
@@ -54,10 +56,17 @@ impl Leaving {
                 parts.push(with(what, t, trn(t, "1 task", "{} tasks", &[&t])));
             }
             if let Some(all) = both(parts) {
-                said.push(trf(
-                    "This removes {} from Katlendar. They stay in your account.",
-                    &[&all],
-                ));
+                said.push(if self.vault {
+                    trf(
+                        "This removes {} from Katlendar. Your notes stay as they are.",
+                        &[&all],
+                    )
+                } else {
+                    trf(
+                        "This removes {} from Katlendar. They stay in your account.",
+                        &[&all],
+                    )
+                });
             }
         }
         let mut parts = vec![];
@@ -80,7 +89,9 @@ impl Leaving {
         if self.planned_here {
             said.push(tr("Due dates and notes you gave these tasks go too.").into());
         }
-        if self.account {
+        if self.vault {
+            said.push(tr("You can’t undo this, but you can connect the folder again.").into());
+        } else if self.account {
             said.push(tr("You can’t undo this, but you can sign in again.").into());
         }
         said.join(" ")
@@ -90,6 +101,14 @@ impl Leaving {
     pub fn warning(&self) -> Option<String> {
         let n = self.unsent;
         (n > 0).then(|| {
+            if self.vault {
+                return trn(
+                    n,
+                    "1 change was not written to your notes yet and will be lost.",
+                    "{} changes were not written to your notes yet and will be lost.",
+                    &[&n],
+                );
+            }
             trn(
                 n,
                 "1 change was not sent yet and will be lost.",
@@ -115,6 +134,7 @@ impl Data {
         let going = self.leaves(|d| d.remove_account(id));
         Leaving {
             account: true,
+            vault: self.account(id).is_some_and(|a| a.vault.is_some()),
             planned_here: going.tasks > 0 && self.account(id).is_some_and(|a| a.github),
             ..going
         }
@@ -144,6 +164,7 @@ impl Data {
             .collect();
         Leaving {
             account: false,
+            vault: false,
             calendars: self.calendars.len() - after.calendars.len(),
             events: own.len(),
             lists: self.lists.len() - after.lists.len(),

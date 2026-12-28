@@ -468,6 +468,8 @@ pub struct App {
     pub sync_rx: std::sync::mpsc::Receiver<SyncDone>,
     pub synced_on_start: bool,
     pub last_auto_sync: f64,
+    /// when the vaults were last looked through, on the same clock
+    pub last_vault_look: f64,
     /// the last check for a newer version, and when it was started
     pub update: crate::update::Check,
     pub update_at: Option<f64>,
@@ -481,6 +483,8 @@ pub struct App {
     pub acct_user: String,
     pub acct_pass: String,
     pub acct_error: Option<String>,
+    /// the form for a folder of Obsidian notes
+    pub vault_form: VaultOptions,
     /// synced events and tasks as the server last knew them, to tell what
     /// was changed here since
     pub shadow: crate::edits::Shadow,
@@ -563,6 +567,12 @@ pub struct App {
     pub ipc: Option<crate::ipc::Server>,
     /// The local HTTP API, while Settings › MCP has it on.
     pub local_api: LocalApi,
+    /// wakes the app, whether it has a window or waits in the tray
+    pub waker: crate::notify::Waker,
+    /// reminders as notifications; None for a picture
+    pub remind: Option<crate::reminding::Reminding>,
+    /// when the app started, for `sync_time`
+    pub started: std::time::Instant,
 }
 
 /// The local HTTP API as the window runs it.
@@ -687,7 +697,7 @@ impl App {
             });
             // and a GitHub one, with an issue and a pull request in its list
             data.accounts.push(Account {
-                id: 940,
+                id: 950,
                 server: crate::sync::github::API.into(),
                 username: "GitHub".into(),
                 home: Some(crate::sync::github::API.into()),
@@ -695,17 +705,17 @@ impl App {
                 ..Default::default()
             });
             data.lists.push(TaskList {
-                id: 941,
+                id: 951,
                 name: "GitHub".into(),
                 color: EVENT_COLORS[2].0,
-                account: Some(940),
+                account: Some(950),
                 remote_id: Some(crate::sync::github::ASSIGNED.into()),
                 read_only: true,
                 ..Default::default()
             });
             for (id, title, tag, kind) in [
-                (942, tr("Crash when the window closes"), "bug", "issues"),
-                (943, tr("Faster start"), "speed", "pull"),
+                (952, tr("Crash when the window closes"), "bug", "issues"),
+                (953, tr("Faster start"), "speed", "pull"),
             ] {
                 let link = format!("[sam/demo#{id}](https://github.com/sam/demo/{kind}/{id})");
                 data.tasks.push(Task {
@@ -713,12 +723,46 @@ impl App {
                     title: title.into(),
                     notes: link,
                     tags: vec![tag.into()],
-                    list: 941,
+                    list: 951,
                     uid: Some(id.to_string()),
                     href: Some(format!("https://api.github.com/repos/sam/demo/issues/{id}")),
                     ..Default::default()
                 });
             }
+            // and a folder of Obsidian notes
+            data.accounts.push(Account {
+                id: 940,
+                server: crate::sync::vault::ADDRESS.into(),
+                username: "Notes".into(),
+                home: Some(crate::sync::vault::ADDRESS.into()),
+                vault: Some(VaultOptions {
+                    folder: "/home/sam/Notes".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+            data.lists.push(TaskList {
+                id: 941,
+                name: "Notes".into(),
+                color: [0x7c, 0x3a, 0xed],
+                account: Some(940),
+                remote_id: Some("vault".into()),
+                ..Default::default()
+            });
+            data.tasks.push(Task {
+                id: 942,
+                title: tr("Plan the trip").into(),
+                list: 941,
+                due: today.succ_opt(),
+                notes: format!(
+                    "- [x] {}\n- [ ] {}\n    - [ ] {}",
+                    tr("Pick the dates"),
+                    tr("Book the train"),
+                    tr("Ask about the bikes")
+                ),
+                etag: Some(r#"{"path":"Trips/Coast.md","note":true,"sum":""}"#.into()),
+                ..Default::default()
+            });
         }
         // for a picture of the question before signing out or unsubscribing
         if let Some(what) = testaid::get()
@@ -865,11 +909,13 @@ impl App {
             update_hidden: false,
             from_pacman: crate::platform::from_pacman(),
             last_auto_sync: 0.0,
+            last_vault_look: 0.0,
             was_focused: true,
             acct_server: String::new(),
             acct_user: String::new(),
             acct_pass: String::new(),
             acct_error: None,
+            vault_form: VaultOptions::default(),
             shadow: Default::default(),
             outbox_changed: None,
             nextcloud_wait: None,
@@ -918,7 +964,13 @@ impl App {
             window_size: None,
             ipc,
             local_api: LocalApi::default(),
+            remind: None,
+            waker: Default::default(),
+            started: std::time::Instant::now(),
         };
+        if app.shot.is_none() {
+            app.remind = Some(crate::reminding::Reminding::start(app.waker.clone()));
+        }
         // test aids for pictures of the new windows and layouts
         let aid = testaid::get();
         if aid.panel_right {
@@ -1240,6 +1292,9 @@ impl App {
             self.data.save();
         }
         self.data.prefs.sidebar_open = now;
+        if let Some(r) = &mut self.remind {
+            r.changed();
+        }
     }
 
     pub fn say(&mut self, ctx: &egui::Context, text: impl Into<String>, undo: bool) {
@@ -1860,11 +1915,14 @@ impl App {
         self.wake_ipc_with(move || ctx.request_repaint());
     }
 
-    /// Calls `wake` when a CLI or MCP request comes in: the tray's channel
-    /// while the window is closed to the tray and main waits on it.
+    /// Calls `wake` when a CLI or MCP request comes in, a reminder is due
+    /// or a notification was answered: the tray's channel while the window
+    /// is closed to the tray and main waits on it.
     pub fn wake_ipc_with(&self, wake: impl Fn() + Send + Sync + 'static) {
+        self.waker.set(wake);
         if let Some(server) = &self.ipc {
-            server.set_wake(wake);
+            let waker = self.waker.clone();
+            server.set_wake(move || waker.wake());
         }
     }
 

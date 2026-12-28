@@ -98,6 +98,37 @@ fn calendars_and_task_lists_pages_line_up() {
     }
 }
 
+/// Reminders of events and of tasks are set alike, and so are those of a
+/// calendar and of a task list.
+#[test]
+fn notifications_are_set_alike_for_events_and_tasks() {
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    let app = App::new(Some(std::path::PathBuf::from("unused.png")));
+    let mut h = Harness::builder()
+        .with_size(vec2(1100.0, 1800.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut App| app.page_notifications(ui), app);
+    h.run_steps(3);
+    // the heading comes before a calendar of the same name
+    let y = |h: &Harness<App>, l: &str| h.query_all_by_label(l).next().unwrap().rect().min.y;
+    let events = [y(&h, "Events"), y(&h, "Before an event starts")];
+    let tasks = [y(&h, "Tasks"), y(&h, "Before a task’s planned time")];
+    assert!(events[1] < tasks[0]);
+    assert!((events[1] - events[0] - (tasks[1] - tasks[0])).abs() < 1.0);
+    // "Work" is a calendar and a list both
+    let work: Vec<_> = h.query_all_by_label("Work").map(|n| n.rect()).collect();
+    assert_eq!(work.len(), 2);
+    assert!((work[0].min.x - work[1].min.x).abs() < 1.0);
+
+    // off, nothing else is asked
+    h.state_mut().data.prefs.notify.on = false;
+    h.run_steps(3);
+    h.get_by_label("Show notifications");
+    assert!(h.query_by_label("Events").is_none());
+}
+
 #[test]
 fn local_api_on_shows_its_token_file_and_an_example() {
     use egui_kittest::{kittest::Queryable, Harness};

@@ -19,6 +19,7 @@ pub mod page {
     pub const BLOCKS: &str = "blocks";
     pub const FRAMES: &str = "frames";
     pub const PLANNER: &str = "planner";
+    pub const NOTIFICATIONS: &str = "notifications";
     pub const QUICK_ADD: &str = "quick-add";
     pub const TASKS: &str = "tasks";
     pub const TAGS: &str = "tags";
@@ -27,6 +28,7 @@ pub mod page {
     pub const GOOGLE: &str = "google-calendar";
     pub const MICROSOFT: &str = "microsoft-365";
     pub const GITHUB: &str = "github";
+    pub const OBSIDIAN: &str = "obsidian";
     pub const PLACES: &str = "places";
     pub const SHORTCUTS: &str = "shortcuts";
     pub const SETTINGS_GENERAL: &str = "settings-general";
@@ -70,6 +72,7 @@ pub fn of_settings(p: Page) -> &'static str {
         Page::Tags | Page::Colors => page::TAGS,
         Page::Planner => page::PLANNER,
         Page::Frames => page::FRAMES,
+        Page::Notifications => page::NOTIFICATIONS,
         Page::QuickAdd => page::QUICK_ADD,
         Page::Calendars => page::ACCOUNTS,
         Page::Maps => page::PLACES,

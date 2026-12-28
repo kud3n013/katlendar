@@ -13,8 +13,8 @@ measured along the way are in
 Katlendar keeps one person's events, tasks, task lists, calendars and frames
 in one JSON file and the settings in another. It shows them in an egui
 window, plans tasks into free time, and syncs with Google, Microsoft 365,
-CalDAV servers such as Nextcloud, Proton, Todoist and ClickUp on background
-threads. A command line and an MCP server work on the same data, and a local
+CalDAV servers such as Nextcloud, Proton, Todoist and ClickUp, and with the
+notes of an Obsidian vault on the same computer, on background threads. A command line and an MCP server work on the same data, and a local
 HTTP API reads it. They all stand on one core that knows nothing about egui.
 
 ## The four packages
@@ -60,6 +60,11 @@ src/                    the egui app: window state and drawing
                         calendars beside Task lists
   set_aside.rs          the notice that a file could not be read at the start
   maps/                 map pictures, the map, place search and the picker
+  notify/               shows a system notification and hears what was
+                        pressed, a file for each system; knows nothing of
+                        events
+  reminding.rs          the reminders that are due, as notifications; the
+                        core's reminders.rs says which and when
 crates/
   katlendar-core/
     src/
@@ -195,6 +200,11 @@ server.
 - What a sync brought in waits until a drag is over.
 
 A change is a step when `App::snapshot` came before it.
+
+While the window is closed to the tray, Windows and macOS keep it hidden
+and still run `App::logic`. On Linux there is no window at all: `main`
+waits on the tray's channel, and a request, the clock for the next reminder
+or a pressed notification wakes that wait (`notify::Waker`).
 
 Rejected: locking per save with both processes writing (the window would
 need to notice and reload, and its undo history would break); a database
