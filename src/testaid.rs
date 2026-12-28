@@ -131,6 +131,12 @@ pub struct Aids {
     /// `-shut` or `-unknown` for another reason: the notice that that file
     /// could not be read *(picture)*
     pub unreadable: Option<String>,
+    /// `KATLENDAR_ASK_REMOVE=account|feed`: the settings ask before signing
+    /// out of the demo account (with `KATLENDAR_DEMO_ACCOUNT`), or before
+    /// unsubscribing from a sample feed *(picture)*
+    pub ask_remove: Option<String>,
+    /// `KATLENDAR_SAY=<text>`: that message shows *(picture)*
+    pub say: Option<String>,
     /// `KATLENDAR_UPDATE=<version>`: the notice that that version is out *(picture)*
     pub update: Option<String>,
     /// `KATLENDAR_PACMAN=1` with it: as a copy pacman installed words it *(picture)*
@@ -225,6 +231,8 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         go_to: on("GO_TO"),
         focus: set("FOCUS"),
         unreadable: set("UNREADABLE"),
+        ask_remove: set("ASK_REMOVE"),
+        say: set("SAY"),
         update: set("UPDATE"),
         pacman: set("PACMAN").is_some(),
         repeat: set("REPEAT"),

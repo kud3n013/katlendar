@@ -79,6 +79,7 @@ impl App {
                 Some(d)
             } else {
                 self.warn(ctx, tr("The end date should look like 2026-12-31"));
+                self.show_message_in(crate::Editor::Frame.window_id());
                 return self.frame_editor = Some(ed);
             };
             let r = self.act(Command::SaveFrame {
@@ -89,6 +90,7 @@ impl App {
             });
             if r.is_err() {
                 self.tell(ctx, &r);
+                self.show_message_in(crate::Editor::Frame.window_id());
                 return self.frame_editor = Some(ed);
             }
         } else if delete {

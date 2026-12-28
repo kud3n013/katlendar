@@ -212,6 +212,12 @@ impl eframe::App for App {
             if let Some(q) = &aid.shortcut_query {
                 self.shortcut_query = q.clone();
             }
+            if let Some(what) = &aid.ask_remove {
+                self.confirm_remove = Some(if what == "feed" { 940 } else { 900 });
+            }
+            if let (Some(text), None) = (&aid.say, &self.toast) {
+                self.say(ctx, text.clone(), true);
+            }
             if let Some(k) = aid.sub_kind {
                 self.sub_kind = k;
             }

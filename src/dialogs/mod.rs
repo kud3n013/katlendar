@@ -1084,106 +1084,103 @@ impl App {
             builder = builder.with_resizable(false);
         }
         let mut out = Pressed::default();
-        ctx.show_viewport_immediate(
-            egui::ViewportId::from_hash_of(which.name()),
-            builder,
-            |ui, class| {
-                if class == egui::ViewportClass::EmbeddedWindow {
-                    self.own_windows = false;
-                    // the window egui draws has a margin of its own, a
-                    // smaller one
-                    let own = ui.spacing().window_margin.left as f32;
-                    egui::Frame::new()
-                        .inner_margin(EDITOR_MARGIN - own)
-                        .show(ui, |ui| {
-                            ui.set_width(POPUP_W);
-                            let save = form(self, ui);
-                            ui.add_space(theme::space::TIGHT);
-                            out = editor_buttons(ui, offer, asking);
-                            out.save |= save;
-                        });
-                    return;
-                }
-                self.own_windows = true;
-                let ctx = ui.ctx().clone();
-                if focus {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                }
-                // the buttons sit at the foot of the window; the fields scroll above them
-                let foot = egui::Panel::bottom(ids::editor_buttons())
-                    .show_separator_line(false)
-                    .frame(
-                        egui::Frame::new()
-                            .fill(self.pal.bg)
-                            .inner_margin(egui::Margin {
-                                top: theme::space::ITEM as i8,
-                                ..Margin::same(EDITOR_MARGIN as i8)
-                            }),
-                    )
-                    .show(ui, |ui| out = editor_buttons(ui, offer, asking));
-                let mut save = false;
-                let mut content = egui::Vec2::ZERO;
-                egui::CentralPanel::default()
-                    .frame(
-                        egui::Frame::new()
-                            .fill(self.pal.bg)
-                            .inner_margin(egui::Margin {
-                                bottom: 0,
-                                ..Margin::same(EDITOR_MARGIN as i8)
-                            }),
-                    )
+        ctx.show_viewport_immediate(which.window_id(), builder, |ui, class| {
+            if class == egui::ViewportClass::EmbeddedWindow {
+                self.own_windows = false;
+                // the window egui draws has a margin of its own, a
+                // smaller one
+                let own = ui.spacing().window_margin.left as f32;
+                egui::Frame::new()
+                    .inner_margin(EDITOR_MARGIN - own)
                     .show(ui, |ui| {
-                        content = egui::ScrollArea::vertical()
-                            .auto_shrink([false; 2])
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                save = form(self, ui);
-                            })
-                            .content_size;
+                        ui.set_width(POPUP_W);
+                        let save = form(self, ui);
+                        ui.add_space(theme::space::TIGHT);
+                        out = editor_buttons(ui, offer, asking);
+                        out.save |= save;
                     });
-                out.save |= save;
-                // a window just opened grows to show all its fields, the notes
-                // at the end too, within the screen; after that its size is the
-                // person's
-                // (egui forgets a closed window, so its passes count from 0 again;
-                // the system may not tell where a window is, as on Wayland, but
-                // its size is the size of what is drawn in it)
-                if ctx.cumulative_pass_nr() < 6 {
-                    let want = egui::vec2(
-                        content.x + 2.0 * EDITOR_MARGIN,
-                        content.y + EDITOR_MARGIN + foot.response.rect.height(),
-                    )
-                    .max(EDITOR_SIZE.into());
-                    let screen = ctx.input(|i| i.viewport().monitor_size);
-                    let want = screen.map_or(want, |s| want.min(s - egui::vec2(40.0, 80.0)));
-                    let now = ctx.viewport_rect().size();
-                    if want.x > now.x + 0.5 || want.y > now.y + 0.5 {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(want));
-                        if let Some(s) = screen {
-                            // kept on the screen, as far as the system lets it be moved
-                            let at = egui::pos2(
-                                at.x.min(s.x - want.x - 20.0).max(0.0),
-                                at.y.min(s.y - want.y - 60.0).max(0.0),
-                            );
-                            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(at));
-                        }
+                return;
+            }
+            self.own_windows = true;
+            let ctx = ui.ctx().clone();
+            if focus {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            // the buttons sit at the foot of the window; the fields scroll above them
+            let foot = egui::Panel::bottom(ids::editor_buttons())
+                .show_separator_line(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(self.pal.bg)
+                        .inner_margin(egui::Margin {
+                            top: theme::space::ITEM as i8,
+                            ..Margin::same(EDITOR_MARGIN as i8)
+                        }),
+                )
+                .show(ui, |ui| out = editor_buttons(ui, offer, asking));
+            let mut save = false;
+            let mut content = egui::Vec2::ZERO;
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::new()
+                        .fill(self.pal.bg)
+                        .inner_margin(egui::Margin {
+                            bottom: 0,
+                            ..Margin::same(EDITOR_MARGIN as i8)
+                        }),
+                )
+                .show(ui, |ui| {
+                    content = egui::ScrollArea::vertical()
+                        .auto_shrink([false; 2])
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            save = form(self, ui);
+                        })
+                        .content_size;
+                });
+            out.save |= save;
+            self.toast_in_window(&ctx, foot.response.rect.height());
+            // a window just opened grows to show all its fields, the notes
+            // at the end too, within the screen; after that its size is the
+            // person's
+            // (egui forgets a closed window, so its passes count from 0 again;
+            // the system may not tell where a window is, as on Wayland, but
+            // its size is the size of what is drawn in it)
+            if ctx.cumulative_pass_nr() < 6 {
+                let want = egui::vec2(
+                    content.x + 2.0 * EDITOR_MARGIN,
+                    content.y + EDITOR_MARGIN + foot.response.rect.height(),
+                )
+                .max(EDITOR_SIZE.into());
+                let screen = ctx.input(|i| i.viewport().monitor_size);
+                let want = screen.map_or(want, |s| want.min(s - egui::vec2(40.0, 80.0)));
+                let now = ctx.viewport_rect().size();
+                if want.x > now.x + 0.5 || want.y > now.y + 0.5 {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(want));
+                    if let Some(s) = screen {
+                        // kept on the screen, as far as the system lets it be moved
+                        let at = egui::pos2(
+                            at.x.min(s.x - want.x - 20.0).max(0.0),
+                            at.y.min(s.y - want.y - 60.0).max(0.0),
+                        );
+                        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(at));
                     }
                 }
-                let (close, esc) = ctx.input(|i| {
-                    (
-                        i.viewport().close_requested(),
-                        i.key_pressed(egui::Key::Escape),
-                    )
-                });
-                if close {
-                    // the window stays until the unsaved changes are asked about
-                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                }
-                out.cancel |= close;
-                out.keep |= (asking || choosing) && esc;
-                out.cancel |= esc && !asking && !choosing;
-            },
-        );
+            }
+            let (close, esc) = ctx.input(|i| {
+                (
+                    i.viewport().close_requested(),
+                    i.key_pressed(egui::Key::Escape),
+                )
+            });
+            if close {
+                // the window stays until the unsaved changes are asked about
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+            out.cancel |= close;
+            out.keep |= (asking || choosing) && esc;
+            out.cancel |= esc && !asking && !choosing;
+        });
         // leaving with changes not saved asks first; while it asks, closing
         // again only keeps the question up
         if asking {

@@ -273,6 +273,38 @@ fn row_remove(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
     resp
 }
 
+/// The settings' window, where they have one of their own.
+pub fn window_id() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("settings")
+}
+
+/// The two buttons of a question about removing what a row is about, for a
+/// row laid out from the right. `Some(true)` to remove it, `Some(false)` to
+/// leave it.
+fn row_question(ui: &mut egui::Ui, remove: &str) -> Option<bool> {
+    let mut said = None;
+    let cancel = controls::compact(ui, Btn::Secondary, tr("Cancel"));
+    if ui.add(cancel).clicked() {
+        said = Some(false);
+    }
+    if ui.add(controls::compact(ui, Btn::Danger, remove)).clicked() {
+        said = Some(true);
+    }
+    said
+}
+
+/// Under a row that asks: what goes, and what the server never heard of.
+fn leaving_note(ui: &mut egui::Ui, going: &crate::model::Leaving) {
+    let line = |ui: &mut egui::Ui, text: String, color: Color32| {
+        let text = RichText::new(text).size(theme::size::LABEL).color(color);
+        ui.add(egui::Label::new(text).wrap());
+    };
+    line(ui, going.text(), ui.visuals().weak_text_color());
+    if let Some(lost) = going.warning() {
+        line(ui, lost, theme::danger(ui.visuals().dark_mode));
+    }
+}
+
 /// The name field and "+ Add …" button of a page that manages calendars,
 /// lists and the like, so each such page looks the same. `extra` puts more
 /// buttons after it. The trimmed name when one is added.
@@ -774,7 +806,9 @@ impl App {
         {
             self.recording = None;
         }
+        self.prefs_focused = false;
         if !self.show_prefs {
+            self.confirm_remove = None;
             return;
         }
         let builder = egui::ViewportBuilder::default()
@@ -782,32 +816,30 @@ impl App {
             .with_app_id(crate::APP_ID)
             .with_inner_size([1060.0, 820.0])
             .with_min_inner_size([760.0, 480.0]);
-        ctx.show_viewport_immediate(
-            egui::ViewportId::from_hash_of("settings"),
-            builder,
-            |ui, class| {
-                if class == egui::ViewportClass::EmbeddedWindow {
-                    // this system can't open a second window: egui shows this one
-                    // inside the app, and Esc closes it
-                    ui.set_min_size(vec2(900.0, 640.0));
-                    self.settings_body(ui);
-                    return;
-                }
-                let ctx = ui.ctx().clone();
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::new().fill(self.pal.bg))
-                    .show(ui, |ui| self.settings_body(ui));
-                let (close, esc) = ctx.input(|i| {
-                    (
-                        i.viewport().close_requested(),
-                        i.key_pressed(egui::Key::Escape),
-                    )
-                });
-                if close || (esc && !ctx.egui_wants_keyboard_input() && self.recording.is_none()) {
-                    self.show_prefs = false;
-                }
-            },
-        );
+        ctx.show_viewport_immediate(window_id(), builder, |ui, class| {
+            if class == egui::ViewportClass::EmbeddedWindow {
+                // this system can't open a second window: egui shows this one
+                // inside the app, and Esc closes it
+                ui.set_min_size(vec2(900.0, 640.0));
+                self.settings_body(ui);
+                return;
+            }
+            let ctx = ui.ctx().clone();
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(self.pal.bg))
+                .show(ui, |ui| self.settings_body(ui));
+            self.toast_in_window(&ctx, 0.0);
+            self.prefs_focused = ctx.input(|i| i.focused);
+            let (close, esc) = ctx.input(|i| {
+                (
+                    i.viewport().close_requested(),
+                    i.key_pressed(egui::Key::Escape),
+                )
+            });
+            if close || (esc && !ctx.egui_wants_keyboard_input() && self.recording.is_none()) {
+                self.show_prefs = false;
+            }
+        });
     }
 
     /// The whole content: page list on the left, the chosen page on the right.

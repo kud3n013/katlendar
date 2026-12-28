@@ -1,8 +1,8 @@
 //! Adding and removing calendars and accounts: links, sign-ins and sign-outs.
 
 use super::*;
-use crate::api::{Command, Outcome, Refusal};
-use crate::strings::tr;
+use crate::api::{Command, Outcome};
+use crate::strings::{tr, trf};
 
 impl App {
     /// Starts subscribing to the link typed in preferences.
@@ -99,8 +99,9 @@ impl App {
         }
     }
 
-    /// Removes a calendar, as one undo step, and forgets its private link.
-    pub fn drop_calendar(&mut self, id: u64) -> Result<Outcome, Refusal> {
+    /// Removes a calendar, as one undo step, forgets its private link, and
+    /// says so.
+    pub fn drop_calendar(&mut self, ctx: &egui::Context, id: u64) {
         let r = self.act(Command::RemoveCalendar { id });
         if matches!(
             r,
@@ -114,7 +115,22 @@ impl App {
                 secrets::delete(&secrets::feed_key(id))
             });
         }
-        r
+        self.close_removed();
+        self.tell(ctx, &r);
+    }
+
+    /// Nothing stays open or selected of what went with a calendar or an
+    /// account.
+    fn close_removed(&mut self) {
+        self.confirm_remove = None;
+        self.selected = None;
+        self.editor = None;
+        let lists = &self.data.lists;
+        let gone =
+            |t: &crate::TaskEdit| t.task.list != 0 && lists.iter().all(|l| l.id != t.task.list);
+        if self.task_editor.as_ref().is_some_and(gone) {
+            self.task_editor = None;
+        }
     }
 
     /// Signs in to the server typed in preferences.
@@ -208,10 +224,11 @@ impl App {
         self.sync_account(ctx, id, Some(token));
     }
 
-    /// Signs out: the calendars go, and the password leaves the keyring.
-    pub fn remove_account(&mut self, id: u64) {
-        self.snapshot();
+    /// Signs out: the calendars go, and the password leaves the keyring. No
+    /// undo step, as the password is gone for good.
+    pub fn remove_account(&mut self, ctx: &egui::Context, id: u64) {
         let gone = self.data.account(id).cloned();
+        let name = gone.as_ref().map(|a| a.label());
         self.data.remove_account(id);
         let allow_file = self.data.prefs.plaintext_secrets;
         if self.shot.is_none() {
@@ -244,6 +261,10 @@ impl App {
             });
         }
         self.commit();
+        self.close_removed();
+        if let Some(name) = name {
+            self.say(ctx, trf("Signed out of {}", &[&name]), false);
+        }
     }
 
     /// Signs in to a Nextcloud server through its own page in the

@@ -405,6 +405,7 @@ impl App {
         if skip {
             // the editor stays open, showing Unskip
             self.toggle_skip(ctx, ed.ev.id);
+            self.show_message_in(crate::Editor::Event.window_id());
             return self.editor = Some(ed);
         }
         if ed.scope_ask.is_some() && p.keep {
@@ -428,6 +429,7 @@ impl App {
         }
         if save && ed.task.as_mut().is_some_and(|t| t.read_text().is_err()) {
             self.warn(ctx, tr("The due date should look like 2026-11-30"));
+            self.show_message_in(crate::Editor::Event.window_id());
             return self.editor = Some(ed);
         }
         if save {
