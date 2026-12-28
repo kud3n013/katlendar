@@ -169,7 +169,9 @@ its back would lose.
   can't be read (`Why`). The window (`Data::start`) copies a damaged one, or
   one with something this version doesn't know, to `<name>.unreadable`. One
   that can't be opened just now may be whole: it is neither copied nor moved.
-  With no copy, nothing is written in its place, and the notice says so.
+  With no copy, nothing is written in its place, and the notice says so. The
+  password file is treated alike (`secrets.rs`); its copy is for the owner's
+  eyes only.
 - **Then the window starts with one empty calendar,** not with the sample,
   which would look like the person's own. No last good copy is kept: it
   would bring back old changes that were sent since. The ids go on from

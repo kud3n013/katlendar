@@ -205,6 +205,12 @@ pub enum Opening {
     Frame(Box<FrameEdit>),
 }
 
+/// Whether that file could be neither read nor copied, so that nothing may
+/// be saved over it.
+fn no_copy(aside: &[SetAside], what: Kept) -> bool {
+    aside.iter().any(|a| a.what == what && a.copy.is_none())
+}
+
 /// Whether two things that serialize alike are the same, for the parts
 /// of a task or an event that the editors change.
 fn same_json<T: serde::Serialize>(a: &T, b: &T) -> bool {
@@ -580,7 +586,9 @@ impl App {
         let (mut data, mut set_aside) = if shot.is_some() {
             (Data::sample(today), vec![])
         } else {
-            Data::load_or_sample(today)
+            let (data, mut aside) = Data::load_or_sample(today);
+            aside.extend(crate::secrets::unreadable());
+            (data, aside)
         };
         if let Some(what) = shot.as_ref().and(testaid::get().unreadable.as_deref()) {
             use crate::model::Why;
@@ -591,7 +599,12 @@ impl App {
                     "unknown" => Why::Unknown,
                     _ => Why::Damaged,
                 };
-                set_aside.push(crate::model::SetAside::example(file == "settings", why));
+                let what = match file {
+                    "settings" => Kept::Settings,
+                    "passwords" => Kept::Passwords,
+                    _ => Kept::Data,
+                };
+                set_aside.push(SetAside::example(what, why));
             }
         }
         // for screenshots of a map: the sample places at a spot
@@ -798,8 +811,8 @@ impl App {
             undo: vec![],
             in_step: false,
             settled,
-            keep_data: set_aside.iter().any(|a| !a.settings && a.copy.is_none()),
-            keep_settings: set_aside.iter().any(|a| a.settings && a.copy.is_none()),
+            keep_data: no_copy(&set_aside, Kept::Data),
+            keep_settings: no_copy(&set_aside, Kept::Settings),
             set_aside,
             toast: None,
             feedback: None,

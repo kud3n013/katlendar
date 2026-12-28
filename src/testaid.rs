@@ -123,7 +123,7 @@ pub struct Aids {
     pub show_feedback: bool,
     /// `KATLENDAR_GO_TO`: the small month of the header's date title open *(picture)*
     pub go_to: bool,
-    /// `KATLENDAR_UNREADABLE=data|settings`, or both with a comma, each with
+    /// `KATLENDAR_UNREADABLE=data|settings|passwords`, or several with commas, each with
     /// `-shut` or `-unknown` for another reason: the notice that that file
     /// could not be read *(picture)*
     pub unreadable: Option<String>,
