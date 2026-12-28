@@ -18,7 +18,7 @@ pub struct Seen {
     pub title: String,
     /// its labels, each written as a tag
     pub labels: Vec<String>,
-    /// it is over there: closed or merged
+    /// it is over there: closed or merged, or the review asked for was sent
     pub closed: bool,
     /// the link to it, as the task's notes were given it
     pub link: String,
@@ -32,6 +32,14 @@ impl Seen {
 }
 
 impl Data {
+    /// Whether this is GitHub's list of reviews to give.
+    pub fn is_review_list(&self, list: u64) -> bool {
+        self.mirrors(list)
+            && self.lists.iter().any(|l| {
+                l.id == list && l.remote_id.as_deref() == Some(crate::sync::github::REVIEWS)
+            })
+    }
+
     /// Whether this list only mirrors a service.
     fn mirrors(&self, list: u64) -> bool {
         self.lists
@@ -53,7 +61,12 @@ impl Data {
     /// due date and blocks.
     pub fn undeletable(&self, t: &Task) -> Option<&'static str> {
         (self.is_mirrored(t) && !Seen::of(t.raw.as_deref()).closed).then(|| {
-            crate::strings::tr("This task comes from GitHub and leaves the list when it is no longer assigned to you. Tick it off to put it away.")
+            use crate::strings::tr;
+            if self.is_review_list(t.list) {
+                tr("This task comes from GitHub and leaves the list when your review is no longer wanted. Tick it off to put it away.")
+            } else {
+                tr("This task comes from GitHub and leaves the list when it is no longer assigned to you. Tick it off to put it away.")
+            }
         })
     }
 
@@ -86,6 +99,7 @@ impl Data {
         let (gone, stay) = std::mem::take(&mut self.tasks).into_iter().partition(goes);
         self.tasks = stay;
         for f in d.tasks {
+            self.fetch_mirrored(list, &f.uid);
             let now = Seen::of(f.raw.as_deref());
             let known = |t: &Task| t.list == list && t.uid.as_deref() == Some(f.uid.as_str());
             let id = match self.tasks.iter_mut().find(|t| known(t)) {
@@ -117,29 +131,63 @@ impl Data {
         gone
     }
 
+    /// Brings a task here that another of the account's lists has: a pull
+    /// request to review that was assigned as well, or the other way round.
+    /// It is the same task, so its due date, notes, blocks and timer stay.
+    fn fetch_mirrored(&mut self, list: u64, uid: &str) {
+        let of = |l: u64| self.lists.iter().find(|x| x.id == l)?.account;
+        let account = of(list);
+        let is = |t: &&Task| t.uid.as_deref() == Some(uid);
+        let there = (self.tasks.iter().filter(is))
+            .find(|t| t.list != list && account.is_some() && of(t.list) == account)
+            .map(|t| t.id);
+        let Some(there) = there else {
+            return;
+        };
+        let here = self.tasks.iter().filter(is).find(|t| t.list == list);
+        let keep = match here.map(|t| t.id) {
+            // in both, after an undo: the older one stays
+            Some(here) => {
+                self.join_mirrored(here.min(there), here.max(there));
+                here.min(there)
+            }
+            None => there,
+        };
+        if let Some(t) = self.task_mut(keep) {
+            t.list = list;
+        }
+    }
+
+    /// Makes two tasks for the same thing one: `keep` stays and takes over
+    /// what only `other` had.
+    fn join_mirrored(&mut self, keep: u64, other: u64) {
+        let Some(j) = self.tasks.iter().position(|t| t.id == other) else {
+            return;
+        };
+        let other = self.tasks.remove(j);
+        if let Some(t) = self.task_mut(keep) {
+            t.due = t.due.or(other.due);
+            t.duration_min = t.duration_min.or(other.duration_min);
+            t.earliest = t.earliest.or(other.earliest);
+            if t.priority == 0 {
+                t.priority = other.priority;
+            }
+        }
+        self.hand_blocks(other.id, keep);
+    }
+
     /// A thing goes by another name now. Should it be here under both, the
     /// older task stays, as the one the person planned.
     fn rename_mirrored(&mut self, list: u64, old: &str, new: &str) {
         let at = |d: &Data, uid: &str| {
-            d.tasks
-                .iter()
-                .position(|t| t.list == list && t.uid.as_deref() == Some(uid))
+            let is = |t: &&Task| t.list == list && t.uid.as_deref() == Some(uid);
+            d.tasks.iter().find(is).map(|t| t.id)
         };
-        let Some(i) = at(self, old).filter(|_| old != new) else {
+        let Some(id) = at(self, old).filter(|_| old != new) else {
             return;
         };
-        let id = self.tasks[i].id;
-        if let Some(j) = at(self, new) {
-            let other = self.tasks.remove(j);
-            if let Some(t) = self.task_mut(id) {
-                t.due = t.due.or(other.due);
-                t.duration_min = t.duration_min.or(other.duration_min);
-                t.earliest = t.earliest.or(other.earliest);
-                if t.priority == 0 {
-                    t.priority = other.priority;
-                }
-            }
-            self.hand_blocks(other.id, id);
+        if let Some(other) = at(self, new) {
+            self.join_mirrored(id, other);
         }
         if let Some(t) = self.task_mut(id) {
             t.uid = Some(new.to_string());

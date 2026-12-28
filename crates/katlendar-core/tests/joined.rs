@@ -12,7 +12,8 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-/// What GitHub says: title, open, mine; by number.
+/// What GitHub says: title, open, mine; by number. From 100 on they are pull
+/// requests that wait for the person's review.
 type Issues = Arc<Mutex<Vec<(u64, &'static str, bool, bool)>>>;
 
 fn serve(issues: Issues) -> String {
@@ -26,14 +27,20 @@ fn serve(issues: Issues) -> String {
         for req in server.incoming_requests() {
             assert_eq!(req.method().as_str(), "GET", "GitHub is only read");
             let one = |i: &(u64, &str, bool, bool)| {
-                json!({
+                let mut v = json!({
                     "id": 1000 + i.0, "number": i.0, "title": i.1,
                     "state": if i.2 { "open" } else { "closed" },
                     "url": format!("{own}/repos/sam/demo/issues/{}", i.0),
                     "html_url": format!("https://github.com/sam/demo/issues/{}", i.0),
                     "labels": [],
                     "assignees": if i.3 { json!([{"id": 7}]) } else { json!([]) },
-                })
+                });
+                if i.0 >= 100 {
+                    let url = format!("{own}/repos/sam/demo/pulls/{}", i.0);
+                    v["pull_request"] = json!({ "url": url });
+                    v["requested_reviewers"] = json!([{"id": 7}]);
+                }
+                v
             };
             let all = issues.lock().unwrap().clone();
             let url = req.url().to_string();
@@ -46,6 +53,9 @@ fn serve(issues: Issues) -> String {
                         .map(one)
                         .collect::<Vec<_>>(),
                 )
+            } else if url.starts_with("/search/issues?") {
+                let wait: Vec<_> = all.iter().filter(|i| i.2 && i.0 >= 100).map(one).collect();
+                json!({"total_count": wait.len(), "incomplete_results": false, "items": wait})
             } else {
                 let n: u64 = url.rsplit('/').next().unwrap().parse().unwrap();
                 one(all.iter().find(|i| i.0 == n).unwrap())
@@ -189,7 +199,7 @@ impl Both {
 #[test]
 fn tasks_of_both_services_remind_and_are_ticked_off_from_there() {
     let mut s = Both::new();
-    assert_eq!(s.d.lists.len(), 2, "a list for each");
+    assert_eq!(s.d.lists.len(), 3, "two of GitHub's and one for the vault");
     for title in ["Crash on quit", "Paint the door"] {
         let mut r = Reminders::default();
         let (task, _) = s.block(title, 60);
@@ -366,4 +376,39 @@ fn both_outlive_a_restart_with_the_timer_on() {
         focus: FocusAction::SetTask { task, on: false },
     })
     .unwrap();
+}
+
+#[test]
+fn the_timer_runs_on_while_a_review_changes_lists_and_ends_with_it() {
+    let mut s = Both::new();
+    let waits = (100, "Look at this", true, false);
+    s.issues.lock().unwrap().push(waits);
+    s.sync();
+    let before = s.d.tasks.len();
+    let (task, _) = s.block("Look at this", 0);
+    let reviews = s.d.task(task).unwrap().list;
+    assert!(matches!(s.timer()[..], [What::Work { round: 1, .. }]));
+    let mut r = Reminders::default();
+    r.check(&s.d, &s.utc());
+    for (mine, min) in [(true, 5), (false, 10)] {
+        s.now += Duration::minutes(5);
+        s.issues.lock().unwrap().last_mut().unwrap().3 = mine;
+        s.sync();
+        assert!(s.timer().is_empty(), "the timer goes on");
+        let state = s.d.focus_state_in(s.utc(), &Utc);
+        assert_eq!((state.task, state.worked_s), (Some(task), min * 60));
+        assert_eq!(s.d.task(task).unwrap().list != reviews, mine);
+        assert!(
+            r.check(&s.d, &s.utc()).is_empty(),
+            "and nothing is said twice"
+        );
+        assert_eq!(s.d.tasks.len(), before);
+    }
+    // merged
+    s.issues.lock().unwrap().last_mut().unwrap().2 = false;
+    s.sync();
+    assert!(s.d.task(task).unwrap().done);
+    assert_eq!(s.timer(), [What::Ended(End::Done)]);
+    assert_eq!(s.d.focus.worked.get(&task), Some(&600));
+    assert_eq!(s.note(), NOTE);
 }

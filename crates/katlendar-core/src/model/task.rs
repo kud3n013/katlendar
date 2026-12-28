@@ -174,8 +174,9 @@ impl Data {
             l.name.clone()
         };
         match l.account.and_then(|a| self.account(a)) {
-            // a list named after its service says it once
-            Some(a) if a.service() == name => name,
+            // a list named after its service, as "GitHub" and "GitHub
+            // reviews", says it once
+            Some(a) if name.split(' ').next() == Some(a.service()) => name,
             Some(a) => format!("{} - {name}", a.service()),
             None => name,
         }

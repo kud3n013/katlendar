@@ -783,7 +783,11 @@ impl SyncEngine {
                         if let Some(a) = data.account_mut(account) {
                             a.error = Some(why);
                         }
-                        self.back_off(account, time);
+                        // GitHub's search can fail or be at its limit alone:
+                        // what is assigned is read again as usual
+                        if !data.is_review_list(list) {
+                            self.back_off(account, time);
+                        }
                     }
                 }
                 // a task gone from one list may have moved to another, so
