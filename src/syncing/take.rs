@@ -106,6 +106,27 @@ impl App {
                         Err(e) => self.acct_error = Some(e.text()),
                     }
                 }
+                SyncDone::GitHubStep { step, page } => {
+                    let Some(w) = &mut self.nextcloud_wait else {
+                        continue; // called off meanwhile
+                    };
+                    if let GitHubStep::Code(code) = &step {
+                        ctx.copy_text(code.clone());
+                    }
+                    crate::platform::open_url(&page);
+                    w.0 = page;
+                    self.github_step = Some(step);
+                }
+                SyncDone::GitHubDone { res } => {
+                    self.github_step = None;
+                    if self.nextcloud_wait.take().is_none() {
+                        continue; // called off meanwhile
+                    }
+                    match res {
+                        Ok(t) => self.keep_github(ctx, t),
+                        Err(e) => self.acct_error = Some(e.text()),
+                    }
+                }
                 SyncDone::ProtonDone { username, res } => {
                     self.pr_busy = false;
                     match res {

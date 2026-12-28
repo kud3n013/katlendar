@@ -226,6 +226,106 @@ impl App {
         self.sync_account(ctx, id, Some(token));
     }
 
+    /// Signs in to GitHub with a code typed on its page in the browser, and
+    /// waits until katlendar's app may see a repository: with none there is
+    /// nothing to show. An account connected already keeps its tasks.
+    pub fn sign_in_github(&mut self, ctx: &egui::Context) {
+        if self.shot.is_some() || self.nextcloud_wait.is_some() {
+            return;
+        }
+        self.acct_error = None;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.nextcloud_wait = Some((String::new(), stop.clone()));
+        self.in_background(ctx, move |send| {
+            let shown = |code: &str, page: &str| {
+                send(SyncDone::GitHubStep {
+                    step: GitHubStep::Code(code.into()),
+                    page: page.into(),
+                });
+            };
+            let app = sync::github::app();
+            let res = sync::oauth::device(&app, &shown, &stop).and_then(|t| {
+                if t.refresh.is_none() {
+                    return Err(sync::SyncError::Other(
+                        tr("GitHub signed you in but gave nothing to stay signed in with. Try again.").into(),
+                    ));
+                }
+                let choose = || {
+                    send(SyncDone::GitHubStep {
+                        step: GitHubStep::Choose,
+                        page: sync::github::INSTALL_PAGE.into(),
+                    });
+                };
+                let github = sync::github::GitHub::new(&t.access);
+                github.wait_installed(&choose, &stop, NEXTCLOUD_WAIT_S)?;
+                Ok(t)
+            });
+            send(SyncDone::GitHubDone { res });
+        });
+    }
+
+    /// Keeps a sign-in to GitHub: for the account connected already, or for
+    /// a new one.
+    pub(super) fn keep_github(&mut self, ctx: &egui::Context, t: sync::oauth::Tokens) {
+        let old = self.data.accounts.iter().find(|a| a.github).map(|a| a.id);
+        if old.is_some_and(|id| self.sync.syncing.contains(&id)) {
+            self.acct_error =
+                Some(tr("GitHub is syncing right now. Try again in a moment.").into());
+            return;
+        }
+        let id = old.unwrap_or_else(|| self.new_github());
+        let lasts = std::time::Duration::from_secs(t.expires_in.saturating_sub(60));
+        if let Ok(mut cache) = self.sync.tokens.lock() {
+            cache.insert(id, (t.access, std::time::Instant::now() + lasts));
+        }
+        self.sync.backoff.remove(&id);
+        self.sub_kind = 0;
+        let secret = sync::google::pack(&t.refresh.unwrap_or_default(), "");
+        self.sync_account(ctx, id, Some(secret));
+    }
+
+    fn new_github(&mut self) -> u64 {
+        let id = self.data.new_id();
+        self.data.accounts.push(Account {
+            id,
+            server: sync::github::API.into(),
+            username: "GitHub".into(),
+            github: true,
+            ..Default::default()
+        });
+        id
+    }
+
+    /// Connects GitHub with the access token pasted in preferences, as
+    /// Todoist is: the token leaves the form at once, and is kept in the
+    /// keyring only once GitHub took it. With an account connected already,
+    /// the token takes the place of its old one, and the tasks stay.
+    pub fn connect_github(&mut self, ctx: &egui::Context) {
+        if self.acct_pass.trim().is_empty() {
+            self.acct_error = Some(tr("Paste your GitHub access token first.").into());
+            return;
+        }
+        let old = self.data.accounts.iter().find(|a| a.github).map(|a| a.id);
+        if old.is_some_and(|id| self.sync.syncing.contains(&id)) {
+            self.acct_error =
+                Some(tr("GitHub is syncing right now. Try again in a moment.").into());
+            return;
+        }
+        if self.shot.is_some() {
+            return;
+        }
+        self.acct_error = None;
+        if let Some(id) = old {
+            let token = std::mem::take(&mut self.acct_pass).trim().to_string();
+            self.sync.backoff.remove(&id);
+            self.sync_account(ctx, id, Some(token));
+            return;
+        }
+        let id = self.new_github();
+        let token = std::mem::take(&mut self.acct_pass).trim().to_string();
+        self.sync_account(ctx, id, Some(token));
+    }
+
     /// Connects the folder of Obsidian notes chosen in preferences. Nothing
     /// is signed in to; an empty password only says it is the first time.
     pub fn connect_vault(&mut self, ctx: &egui::Context) {
@@ -457,6 +557,7 @@ impl App {
     }
 
     pub fn cancel_nextcloud(&mut self) {
+        self.github_step = None;
         if let Some((_, stop)) = self.nextcloud_wait.take() {
             stop.store(true, std::sync::atomic::Ordering::Relaxed);
         }

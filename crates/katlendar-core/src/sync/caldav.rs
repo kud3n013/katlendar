@@ -564,6 +564,7 @@ impl CalDav {
             labels: None,
             // a change outside the window is parsed away; that is not a deletion
             window: Some(ics::sync_window(now)),
+            ..Default::default()
         })
     }
 }

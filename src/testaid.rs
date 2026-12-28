@@ -73,6 +73,9 @@ pub struct Aids {
     pub shortcut_query: Option<String>,
     /// `KATLENDAR_SUB_KIND=<n>`: which kind of integration is being set up
     pub sub_kind: Option<u8>,
+    /// `KATLENDAR_GITHUB_STEP=code|choose`: a GitHub sign-in waiting for
+    /// that, with the form of kind 9 open *(picture)*
+    pub github_step: Option<String>,
     /// `KATLENDAR_SUB_URL=<url>`: a subscription address being typed
     pub sub_url: Option<String>,
     /// `KATLENDAR_SHOW_CREATE[=frame]`: the new block window is open
@@ -202,6 +205,7 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         settings_query: set("SETTINGS_QUERY"),
         shortcut_query: set("SHORTCUT_QUERY"),
         sub_kind: set("SUB_KIND").and_then(|v| v.parse().ok()),
+        github_step: set("GITHUB_STEP"),
         sub_url: set("SUB_URL"),
         show_create: set("SHOW_CREATE").map(|v| {
             if v == "frame" {

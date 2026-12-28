@@ -17,6 +17,8 @@ pub struct Leaving {
     pub events: usize,
     pub lists: usize,
     pub tasks: usize,
+    /// the service only names its tasks, so what was set on them is just here
+    pub planned_here: bool,
     /// blocks in other calendars, planned for those tasks
     pub blocks: usize,
     pub frames: usize,
@@ -84,6 +86,9 @@ impl Leaving {
         if let Some(all) = both(parts) {
             said.push(trf("It also deletes {}.", &[&all]));
         }
+        if self.planned_here {
+            said.push(tr("Due dates and notes you gave these tasks go too.").into());
+        }
         if self.vault {
             said.push(tr("You can’t undo this, but you can connect the folder again.").into());
         } else if self.account {
@@ -126,10 +131,12 @@ fn both(parts: Vec<String>) -> Option<String> {
 impl Data {
     /// What signing out of this account would take away.
     pub fn leaves_with_account(&self, id: u64) -> Leaving {
+        let going = self.leaves(|d| d.remove_account(id));
         Leaving {
             account: true,
             vault: self.account(id).is_some_and(|a| a.vault.is_some()),
-            ..self.leaves(|d| d.remove_account(id))
+            planned_here: going.tasks > 0 && self.account(id).is_some_and(|a| a.github),
+            ..going
         }
     }
 
@@ -162,6 +169,7 @@ impl Data {
             events: own.len(),
             lists: self.lists.len() - after.lists.len(),
             tasks: gone.len(),
+            planned_here: false,
             blocks: blocks.len(),
             frames: self.frames.len() - after.frames.len(),
             unsent: own.iter().filter(|e| e.dirty).count()

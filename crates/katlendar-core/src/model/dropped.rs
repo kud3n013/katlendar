@@ -44,7 +44,7 @@ impl Data {
     }
 
     /// Gives the blocks of one task to another.
-    fn hand_blocks(&mut self, from: u64, to: u64) {
+    pub(super) fn hand_blocks(&mut self, from: u64, to: u64) {
         for e in self.events.iter_mut().filter(|e| e.task_id == Some(from)) {
             e.task_id = Some(to);
         }

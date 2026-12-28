@@ -2,6 +2,65 @@
 
 > A dated note, gathered 2026-11-20: its file paths, and what it says is built or not, are from that time.
 
+## Update, 2026-12-24
+
+Checked again against GitHub's documentation before building the first version.
+Where this section and the rest differ, this section holds.
+
+- **`GET /issues` is the source, not search.** It lists "issues assigned to the
+  authenticated user across all visible repositories", pull requests included,
+  and GitHub names it among the endpoints a fine-grained token can use. It has
+  none of search's own limits (30 requests a minute, `incomplete_results`).
+  https://docs.github.com/en/rest/issues/issues,
+  https://docs.github.com/en/rest/authentication/endpoints-available-for-fine-grained-personal-access-tokens
+- **`GET /search/issues` and `GET /user` work with fine-grained tokens too**
+  (same list). Section 4 marked this as unverified.
+- **A transferred issue answers with a redirect.** `GET /repos/{o}/{r}/issues/{n}`
+  gives 301 for one that moved, 410 for one that was deleted, and 404 when the
+  token can't see where it went. Whether `node_id` stays the same is not
+  documented (section 3 guessed that it does), so the code follows the 301 and
+  works either way.
+  https://docs.github.com/en/rest/issues/issues#get-an-issue
+- **Assignees survive a transfer;** labels only where the new repository has one
+  of the same name.
+  https://docs.github.com/en/issues/tracking-your-work-with-issues/administering-issues/transferring-an-issue-to-another-repository
+- **A list can be cut short without an error.** With a classic token that was not
+  authorised for single sign-on, organisations are left out and the answer
+  carries `X-GitHub-SSO: partial-results; organizations=…`.
+  https://docs.github.com/en/enterprise-cloud@latest/rest/authentication/authenticating-to-the-rest-api
+- **What a fine-grained token can't see:** more than one owner (a person or one
+  organisation), repositories where the person is an outside collaborator, and
+  organisations that block such tokens or have not approved this one yet. It
+  always reads public repositories.
+  https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens
+- **Not verified, for lack of a test account:** whether an issue keeps its
+  `node_id` when it is transferred, whether `GET /issues` with a
+  fine-grained token also returns assigned issues in public repositories of
+  other owners, and what GitHub answers for an issue turned into a discussion.
+
+**Built first:** assigned issues and pull requests, read-only, with a pasted
+token. Not built: notifications, review requests, the activity calendar,
+closing an issue from Katlendar.
+
+**Update 2026-12-28, signing in.** Built: a GitHub App with the device flow,
+not the OAuth App recommended below. The pasted token stays as a second way.
+
+- An OAuth App needs the `repo` scope for private issues, which is full write
+  access to code. A GitHub App can ask for reading Issues and Pull requests
+  alone. What spoke against it, that notifications refuse its tokens, does not
+  matter while notifications are not built.
+- `GET /issues`, `GET /repos/{owner}/{repo}/issues/{issue_number}`, `GET /user`
+  and `GET /user/installations` are all listed for its user tokens.
+  https://docs.github.com/en/rest/authentication/endpoints-available-for-github-app-user-access-tokens
+- The device flow needs no client secret, for the first token or for renewing
+  it. The web flow needs one, with PKCE too. Tokens last 8 hours, renewals 6
+  months, and each renewal ends the tokens before it. The scope
+  `offline_access` asks for a token that is renewed whatever the app's setting.
+  https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app
+- The app sees only where it is installed, so signing in goes on until it is
+  installed somewhere, and an app installed nowhere never empties the list.
+- Errors such as `bad_refresh_token` come with status 200.
+
 Research notes, gathered 2026-11-20. Scope: how katlendar (a Rust/egui Linux desktop calendar and task planner,
 GPL-2.0, local-first, one JSON data file, no account of its own, blocking `ureq` on worker threads) could
 show a person's GitHub work as **tasks** and their GitHub activity as **read-only calendar events**.

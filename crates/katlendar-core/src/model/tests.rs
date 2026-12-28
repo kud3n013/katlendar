@@ -3090,6 +3090,7 @@ fn what_leaves_with_an_account_is_counted_as_it_goes() {
             events: 2,
             lists: 1,
             tasks: 1,
+            planned_here: false,
             blocks: 1,
             frames: 1,
             unsent: 3,
@@ -3105,6 +3106,10 @@ fn what_leaves_with_an_account_is_counted_as_it_goes() {
         going.warning().unwrap(),
         "3 changes were not sent yet and will be lost."
     );
+    // GitHub never hears of a due date, so it is not in the account
+    d.account_mut(50).unwrap().github = true;
+    let said = d.leaves_with_account(50).text();
+    assert!(said.contains("Due dates and notes you gave these tasks go too."));
     let feed = d.leaves_with_calendar(53);
     assert_eq!(
         feed.text(),

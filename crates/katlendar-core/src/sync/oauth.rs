@@ -3,6 +3,10 @@
 //! its answer comes back to a port on this computer that only listens for
 //! that one answer. A fresh secret per sign-in (PKCE) ties the answer to
 //! this program.
+//!
+//! GitHub is signed in to with a code instead ([`device`], RFC 8628): that
+//! way needs no secret of the program's own, and GitHub has no other that
+//! does without one.
 
 use super::SyncError;
 use crate::strings::{tr, trf};
@@ -136,8 +140,10 @@ fn safe(url: &str) -> bool {
         || url.starts_with("http://localhost:")
 }
 
-fn token_request(app: &OAuthApp, form: &[(&str, &str)]) -> Result<Tokens, SyncError> {
-    if !safe(&app.token_url) {
+/// Sends a form to the sign-in service as this program, and returns the
+/// status and what came back.
+fn post(app: &OAuthApp, url: &str, form: &[(&str, &str)]) -> Result<(u16, Value), SyncError> {
+    if !safe(url) {
         return Err(SyncError::Other(
             tr("The sign-in service’s address must start with https://.").into(),
         ));
@@ -147,7 +153,7 @@ fn token_request(app: &OAuthApp, form: &[(&str, &str)]) -> Result<Tokens, SyncEr
     if let Some(s) = &app.client_secret {
         form.push(("client_secret", s));
     }
-    let mut resp = ureq::post(&app.token_url)
+    let mut resp = ureq::post(url)
         .config()
         .timeout_global(Some(Duration::from_secs(30)))
         .http_status_as_error(false)
@@ -158,17 +164,30 @@ fn token_request(app: &OAuthApp, form: &[(&str, &str)]) -> Result<Tokens, SyncEr
         .map_err(|e| SyncError::Network(e.to_string()))?;
     let status = resp.status().as_u16();
     let body = resp.body_mut().read_to_string().unwrap_or_default();
-    let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
-    if status != 200 {
-        // the service's own words say most
-        let why = v["error_description"]
-            .as_str()
-            .or(v["error"].as_str())
-            .unwrap_or("no reason given");
+    Ok((status, serde_json::from_str(&body).unwrap_or(Value::Null)))
+}
+
+fn token_request(app: &OAuthApp, form: &[(&str, &str)]) -> Result<Tokens, SyncError> {
+    let (status, v) = post(app, &app.token_url, form)?;
+    tokens_of(status, &v)
+}
+
+fn refused(v: &Value) -> SyncError {
+    // the service's own words say most
+    let why = v["error_description"]
+        .as_str()
+        .or(v["error"].as_str())
+        .unwrap_or("no reason given");
+    SyncError::Other(trf("The sign-in service refused ({}).", &[&why]))
+}
+
+fn tokens_of(status: u16, v: &Value) -> Result<Tokens, SyncError> {
+    // GitHub reports an error with status 200
+    if status != 200 || v["error"].is_string() {
         return Err(match v["error"].as_str() {
             // the sign-in has run out or was taken back
-            Some("invalid_grant") => SyncError::Auth,
-            _ => SyncError::Other(trf("The sign-in service refused ({}).", &[&why])),
+            Some("invalid_grant" | "bad_refresh_token") => SyncError::Auth,
+            _ => refused(v),
         });
     }
     let access = v["access_token"].as_str().ok_or_else(|| {
@@ -191,6 +210,68 @@ pub fn refresh(app: &OAuthApp, refresh_token: &str) -> Result<Tokens, SyncError>
             ("refresh_token", refresh_token),
         ],
     )
+}
+
+/// Runs a whole sign-in with a code: `shown` is handed the code and the
+/// page to type it on, and the service is asked now and then whether that
+/// was done, until the code runs out or `stop` is set. `app.auth_url` is
+/// where a code is had.
+pub fn device(
+    app: &OAuthApp,
+    shown: &dyn Fn(&str, &str),
+    stop: &AtomicBool,
+) -> Result<Tokens, SyncError> {
+    let late = || SyncError::Other(tr("Nobody signed in in time. Try again.").into());
+    let (_, v) = post(app, &app.auth_url, &[("scope", &app.scope)])?;
+    let (Some(device), Some(code), Some(page)) = (
+        v["device_code"].as_str(),
+        v["user_code"].as_str(),
+        v["verification_uri"].as_str().filter(|p| safe(p)),
+    ) else {
+        return Err(refused(&v));
+    };
+    let lasts = Duration::from_secs(v["expires_in"].as_u64().unwrap_or(900));
+    let mut every = v["interval"].as_u64().unwrap_or(5);
+    let began = Instant::now();
+    shown(code, page);
+    loop {
+        let asked = Instant::now();
+        loop {
+            std::thread::sleep(Duration::from_millis(100));
+            if stop.load(Ordering::Relaxed) {
+                return Err(SyncError::Other(tr("Sign-in was called off.").into()));
+            }
+            if began.elapsed() > lasts {
+                return Err(late());
+            }
+            if asked.elapsed().as_secs() >= every {
+                break;
+            }
+        }
+        let form = [
+            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+            ("device_code", device),
+        ];
+        let (status, v) = match post(app, &app.token_url, &form) {
+            Ok(r) => r,
+            // the code still holds when the network is back
+            Err(SyncError::Network(_)) => continue,
+            Err(e) => return Err(e),
+        };
+        match v["error"].as_str() {
+            Some("authorization_pending") => {}
+            Some("slow_down") => every = v["interval"].as_u64().unwrap_or(0).max(every + 5),
+            Some("expired_token" | "token_expired") => return Err(late()),
+            Some("access_denied") => {
+                return Err(SyncError::Other(
+                    tr("Sign-in was declined in the browser.").into(),
+                ))
+            }
+            // a hiccup of the service, not an answer
+            None if status >= 500 => {}
+            _ => return tokens_of(status, &v),
+        }
+    }
 }
 
 const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Katlendar</title><body style=\"font-family:sans-serif;margin:3em\"><h2>You are signed in.</h2><p>You can close this page and go back to Katlendar.</p>";
@@ -312,6 +393,29 @@ pub fn authorize(
     )
 }
 
+/// A stand-in for a sign-in service: it gives each request the next answer,
+/// and hands back the last form it was sent.
+#[cfg(test)]
+pub(super) fn replies(
+    answers: Vec<(&'static str, &'static str)>,
+) -> (String, std::sync::Arc<std::sync::Mutex<String>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/token",
+        listener.local_addr().unwrap().port()
+    );
+    let got = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let seen = got.clone();
+    std::thread::spawn(move || {
+        for (status, reply) in answers {
+            let (mut s, _) = listener.accept().unwrap();
+            *seen.lock().unwrap() = super::read_request(&mut s).1;
+            let _ = write!(s, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+        }
+    });
+    (url, got)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -366,18 +470,7 @@ mod tests {
     /// A stand-in for the sign-in service's token address: it answers one
     /// request and hands back what it was sent.
     fn token_server(reply: &'static str, status: &'static str) -> (String, Arc<Mutex<String>>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!(
-            "http://127.0.0.1:{}/token",
-            listener.local_addr().unwrap().port()
-        );
-        let got = Arc::new(Mutex::new(String::new()));
-        let seen = got.clone();
-        std::thread::spawn(move || {
-            let (mut s, _) = listener.accept().unwrap();
-            *seen.lock().unwrap() = super::super::read_request(&mut s).1;
-            let _ = write!(s, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
-        });
+        let (url, got) = replies(vec![(status, reply)]);
         (url, got)
     }
 
@@ -528,5 +621,85 @@ mod tests {
             refresh(&app("http://example.org/token".into()), "rt").is_err(),
             "tokens never go out unencrypted"
         );
+    }
+
+    const CODE: (&str, &str) = (
+        "200 OK",
+        r#"{"device_code":"dc","user_code":"WDJB-MJHT","verification_uri":"https://github.com/login/device","expires_in":900,"interval":0}"#,
+    );
+    const PENDING: (&str, &str) = ("200 OK", r#"{"error":"authorization_pending"}"#);
+
+    fn by_code(
+        answers: Vec<(&'static str, &'static str)>,
+    ) -> (Result<Tokens, SyncError>, Vec<String>, String) {
+        let (url, got) = replies(answers);
+        let mut app = app(url.clone());
+        (app.auth_url, app.client_secret) = (url, None);
+        let shown = Mutex::new(vec![]);
+        let show = |code: &str, page: &str| {
+            shown.lock().unwrap().extend([code.into(), page.into()]);
+        };
+        let r = device(&app, &show, &AtomicBool::new(false));
+        let got = got.lock().unwrap().clone();
+        (r, shown.into_inner().unwrap(), got)
+    }
+
+    #[test]
+    fn a_sign_in_with_a_code_waits_for_the_person() {
+        let done = r#"{"access_token":"ghu_a","refresh_token":"ghr_a","expires_in":28800}"#;
+        let (t, shown, form) = by_code(vec![
+            CODE,
+            PENDING,
+            ("502 Bad Gateway", "<html>"),
+            PENDING,
+            ("200 OK", done),
+        ]);
+        assert_eq!(shown, ["WDJB-MJHT", "https://github.com/login/device"]);
+        assert_eq!(
+            t.unwrap(),
+            Tokens {
+                access: "ghu_a".into(),
+                refresh: Some("ghr_a".into()),
+                expires_in: 28800
+            }
+        );
+        assert!(form.contains("device_code=dc") && form.contains("client_id=client-1"));
+        assert!(!form.contains("client_secret"), "there is none to send");
+    }
+
+    #[test]
+    fn a_code_that_leads_nowhere_says_why() {
+        let other = |t: &str| SyncError::Other(t.into());
+        let end = |answers| by_code(answers).0.unwrap_err();
+        assert_eq!(
+            end(vec![CODE, ("200 OK", r#"{"error":"access_denied"}"#)]),
+            other("Sign-in was declined in the browser.")
+        );
+        assert_eq!(
+            end(vec![CODE, ("200 OK", r#"{"error":"expired_token"}"#)]),
+            other("Nobody signed in in time. Try again.")
+        );
+        let off = r#"{"error":"device_flow_disabled","error_description":"Device Flow is off"}"#;
+        assert_eq!(
+            end(vec![("400 Bad Request", off)]),
+            other("The sign-in service refused (Device Flow is off).")
+        );
+        // asked to slow down, it goes on waiting, here until the code ran out
+        let short = r#"{"device_code":"dc","user_code":"A","verification_uri":"https://x/","expires_in":1,"interval":0}"#;
+        let slow = r#"{"error":"slow_down","interval":10}"#;
+        assert_eq!(
+            end(vec![("200 OK", short), ("200 OK", slow)]),
+            other("Nobody signed in in time. Try again.")
+        );
+        // a page that is not on https is never opened
+        let odd = r#"{"device_code":"dc","user_code":"A","verification_uri":"file:///etc/passwd"}"#;
+        let (r, shown, _) = by_code(vec![("200 OK", odd)]);
+        assert!(r.is_err() && shown.is_empty());
+    }
+
+    #[test]
+    fn github_says_with_status_200_that_a_sign_in_ran_out() {
+        let (url, _) = token_server(r#"{"error":"bad_refresh_token"}"#, "200 OK");
+        assert_eq!(refresh(&app(url), "old").unwrap_err(), SyncError::Auth);
     }
 }

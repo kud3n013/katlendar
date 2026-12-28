@@ -499,6 +499,8 @@ pub struct App {
     /// a Nextcloud sign-in is waiting for the browser: its page, and the
     /// switch that calls it off
     pub nextcloud_wait: Option<(String, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+    /// what a waiting GitHub sign-in asks for
+    pub github_step: Option<crate::syncing::GitHubStep>,
     /// the Google sign-in form
     pub g_email: String,
     pub g_client_id: String,
@@ -708,6 +710,40 @@ impl App {
                 remote_id: Some("901234567890".into()),
                 ..Default::default()
             });
+            // and a GitHub one, with an issue and a pull request in its list
+            data.accounts.push(Account {
+                id: 950,
+                server: crate::sync::github::API.into(),
+                username: "GitHub".into(),
+                home: Some(crate::sync::github::API.into()),
+                github: true,
+                ..Default::default()
+            });
+            data.lists.push(TaskList {
+                id: 951,
+                name: "GitHub".into(),
+                color: EVENT_COLORS[2].0,
+                account: Some(950),
+                remote_id: Some(crate::sync::github::ASSIGNED.into()),
+                read_only: true,
+                ..Default::default()
+            });
+            for (id, title, tag, kind) in [
+                (952, tr("Crash when the window closes"), "bug", "issues"),
+                (953, tr("Faster start"), "speed", "pull"),
+            ] {
+                let link = format!("[sam/demo#{id}](https://github.com/sam/demo/{kind}/{id})");
+                data.tasks.push(Task {
+                    id,
+                    title: title.into(),
+                    notes: link,
+                    tags: vec![tag.into()],
+                    list: 951,
+                    uid: Some(id.to_string()),
+                    href: Some(format!("https://api.github.com/repos/sam/demo/issues/{id}")),
+                    ..Default::default()
+                });
+            }
             // and a folder of Obsidian notes
             data.accounts.push(Account {
                 id: 940,
@@ -898,6 +934,7 @@ impl App {
             shadow: Default::default(),
             outbox_changed: None,
             nextcloud_wait: None,
+            github_step: None,
             g_email: String::new(),
             g_client_id: String::new(),
             g_secret: String::new(),

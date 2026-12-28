@@ -61,6 +61,20 @@ pub fn open_account(
     if a.todoist {
         return Ok(Box::new(sync::todoist::Todoist::new(secret)));
     }
+    if a.github {
+        // a sign-in to the app, or a token the person made
+        let Some((refresh, _)) = sync::google::unpack(secret) else {
+            return Ok(Box::new(sync::github::GitHub::new(secret)));
+        };
+        let access = access_token(a.id, &sync::github::app(), &refresh, tokens, &|newer| {
+            let _ = secrets::set(
+                &secrets::account_key(a.id),
+                &sync::google::pack(newer, ""),
+                allow_file,
+            );
+        })?;
+        return Ok(Box::new(sync::github::GitHub::new(&access).signed_in()));
+    }
     if a.clickup {
         return Ok(Box::new(sync::clickup::ClickUp::new(secret.to_string())));
     }
@@ -72,45 +86,20 @@ pub fn open_account(
             a.home.clone(),
         )));
     }
-    let now = std::time::Instant::now();
-    let cached = tokens.lock().ok().and_then(|t| {
-        t.get(&a.id)
-            .filter(|(_, until)| *until > now)
-            .map(|(t, _)| t.clone())
-    });
-    let access = match cached {
-        Some(t) => t,
-        None => {
-            let (refresh, client_secret) =
-                sync::google::unpack(secret).ok_or(sync::SyncError::Auth)?;
-            let client_id = a.client_id.as_deref().unwrap_or("");
-            let app = if a.microsoft {
-                sync::graph::app(client_id, &a.username)
-            } else {
-                sync::google::app(client_id, &client_secret, &a.username)
-            };
-            let t = sync::oauth::refresh(&app, &refresh)?;
-            if let Ok(mut cache) = tokens.lock() {
-                cache.insert(
-                    a.id,
-                    (
-                        t.access.clone(),
-                        now + std::time::Duration::from_secs(t.expires_in.saturating_sub(60)),
-                    ),
-                );
-            }
-            // Microsoft hands out a new refresh token each time; the
-            // newest is the one to keep
-            if let Some(newer) = t.refresh.filter(|r| *r != refresh) {
-                let _ = secrets::set(
-                    &secrets::account_key(a.id),
-                    &sync::google::pack(&newer, &client_secret),
-                    allow_file,
-                );
-            }
-            t.access
-        }
+    let (refresh, client_secret) = sync::google::unpack(secret).ok_or(sync::SyncError::Auth)?;
+    let client_id = a.client_id.as_deref().unwrap_or("");
+    let app = if a.microsoft {
+        sync::graph::app(client_id, &a.username)
+    } else {
+        sync::google::app(client_id, &client_secret, &a.username)
     };
+    let access = access_token(a.id, &app, &refresh, tokens, &|newer| {
+        let _ = secrets::set(
+            &secrets::account_key(a.id),
+            &sync::google::pack(newer, &client_secret),
+            allow_file,
+        );
+    })?;
     if a.microsoft {
         return Ok(Box::new(sync::graph::Graph::new(&access)));
     }
@@ -118,11 +107,42 @@ pub fn open_account(
     Ok(Box::new(sync::google::GoogleDav::new(dav, &access)))
 }
 
+/// The access token of a signed-in account: the one had before while it
+/// lasts, or a new one for the refresh token. Microsoft and GitHub hand out
+/// a new refresh token each time, and `keep` is given the newest.
+fn access_token(
+    account: u64,
+    app: &sync::oauth::OAuthApp,
+    refresh: &str,
+    tokens: &TokenCache,
+    keep: &dyn Fn(&str),
+) -> Result<String, sync::SyncError> {
+    let now = std::time::Instant::now();
+    let cached = tokens.lock().ok().and_then(|t| {
+        t.get(&account)
+            .filter(|(_, until)| *until > now)
+            .map(|(t, _)| t.clone())
+    });
+    if let Some(t) = cached {
+        return Ok(t);
+    }
+    let t = sync::oauth::refresh(app, refresh)?;
+    if let Some(newer) = t.refresh.filter(|r| *r != refresh) {
+        keep(&newer);
+    }
+    if let Ok(mut cache) = tokens.lock() {
+        let lasts = std::time::Duration::from_secs(t.expires_in.saturating_sub(60));
+        cache.insert(account, (t.access.clone(), now + lasts));
+    }
+    Ok(t.access)
+}
+
 /// Why an account's sync failed, in words that say what to do.
 pub fn account_error(a: Option<&Account>, e: &sync::SyncError) -> String {
     match (a, e) {
         (Some(a), sync::SyncError::Auth) if a.todoist => "Todoist refused the API token; it may have been reset. Sign out of this account here, then connect again with the new token.".into(),
         (Some(a), sync::SyncError::Auth) if a.clickup => tr("ClickUp refused the API token; it may have been regenerated. Sign out of this account here, then connect again with the new token.").into(),
+        (Some(a), sync::SyncError::Auth) if a.github => tr("GitHub wants you to sign in again, or the token you pasted has expired. Connect again under Settings › Calendars › GitHub; don’t sign out first, and your tasks keep what you planned.").into(),
         (Some(a), sync::SyncError::Auth) if a.proton => "Proton wants you to sign in again (the session ended or the password changed): sign out of this account here, then sign in once more.".into(),
         (Some(a), sync::SyncError::Auth) if a.microsoft => "Microsoft wants you to sign in again: sign out of this account here, then sign in once more.".into(),
         (Some(a), sync::SyncError::Auth) if a.google => "Google wants you to sign in again: sign out of this account here, then sign in once more. While a Google Cloud project is in Testing, a sign-in lasts 7 days.".into(),
@@ -208,7 +228,7 @@ pub enum Taken {
         account: u64,
         first: bool,
         count: usize,
-        /// a service of tasks alone (Todoist, ClickUp): what came are
+        /// a service of tasks alone (Todoist, ClickUp, GitHub): what came are
         /// task lists, not calendars
         tasks: bool,
         kept: Kept,
@@ -320,7 +340,9 @@ impl SyncEngine {
             return None;
         }
         let allow_file = data.prefs.plaintext_secrets;
-        let first = password.is_some();
+        // a new token for a connected GitHub account replaces the old one:
+        // GitHub's run out, and signing out would take the plans along
+        let first = password.is_some() && !(a.github && a.home.is_some());
         let tokens = self.tokens.clone();
         if let Some(connect) = self.reach(&a) {
             return Some(Job(Box::new(move |send| {
@@ -341,6 +363,7 @@ impl SyncEngine {
         }
         Some(Job(Box::new(move |send| {
             let key = secrets::account_key(account);
+            let given = password.is_some();
             let pass = match password {
                 Some(p) => Ok(p),
                 None => secrets::get(&key, allow_file),
@@ -351,12 +374,27 @@ impl SyncEngine {
                     Err(e) => (None, Err(e)),
                     Ok(mut dav) => {
                         let mut res = dav.list_calendars();
+                        // another copy of katlendar may have renewed this
+                        // sign-in, which ends the access token had here
+                        if a.github && !given && matches!(res, Err(sync::SyncError::Auth)) {
+                            let had = tokens.lock().ok().and_then(|mut t| t.remove(&account));
+                            let newest = secrets::get(&key, allow_file);
+                            if let (Some(_), Ok(p)) = (had, newest) {
+                                match open_account(&a, &p, &tokens, allow_file) {
+                                    Ok(again) => {
+                                        dav = again;
+                                        res = dav.list_calendars();
+                                    }
+                                    Err(e) => res = Err(e),
+                                }
+                            }
+                        }
                         // the calendars may have moved since they were found
                         if a.home.is_some() && matches!(res, Err(sync::SyncError::Other(_))) {
                             dav.forget_home();
                             res = dav.list_calendars();
                         }
-                        if first && res.is_ok() {
+                        if given && res.is_ok() {
                             if let Err(e) = secrets::set(&key, &p, allow_file) {
                                 res = Err(sync::SyncError::Other(e));
                             }
@@ -489,9 +527,11 @@ impl SyncEngine {
                     ctag: l.ctag.clone(),
                     ..Default::default()
                 },
-                // a vault has no state of its own: the tasks as they were
-                // last read are what its notes are compared with
-                if a.vault.is_some() {
+                if a.github {
+                    Some(sync::github::state(&data.mirrored_open(l.id)))
+                } else if a.vault.is_some() {
+                    // a vault has no state of its own: the tasks as they were
+                    // last read are what its notes are compared with
                     Some(sync::vault::known(data, l.id))
                 } else {
                     l.sync_state.clone()
@@ -658,7 +698,8 @@ impl SyncEngine {
                 let Some(a) = data.account(account) else {
                     return Taken::Gone;
                 };
-                let (tasks, todoist, clickup) = (a.tasks_only(), a.todoist, a.clickup);
+                let (tasks, todoist, clickup, github) =
+                    (a.tasks_only(), a.todoist, a.clickup, a.github);
                 match res {
                     Ok(list) => {
                         let kept = data.take_calendar_list(account, home, &list, now);
@@ -678,6 +719,7 @@ impl SyncEngine {
                         let error = match e {
                             sync::SyncError::Auth if todoist => tr("Todoist refused the API token. Copy it again from Todoist’s settings and paste it here.").into(),
                             sync::SyncError::Auth if clickup => tr("ClickUp refused the API token. Copy your personal token, which starts with pk_, again from ClickUp’s Settings > Apps and paste it here.").into(),
+                            sync::SyncError::Auth if github => tr("GitHub refused the token. It may have expired or been copied in part; make a new one in GitHub’s settings and paste it here.").into(),
                             e => e.text(),
                         };
                         Taken::SignInFailed {
@@ -1054,5 +1096,32 @@ impl Data {
                 etag,
             }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_access_token_is_renewed_when_it_ran_out_and_the_newest_sign_in_kept() {
+        let (url, sent) = sync::oauth::replies(vec![(
+            "200 OK",
+            r#"{"access_token":"a2","refresh_token":"r2","expires_in":28800}"#,
+        )]);
+        let mut app = sync::github::app();
+        app.token_url = url;
+        let tokens = TokenCache::default();
+        let kept = std::cell::RefCell::new(vec![]);
+        let keep = |r: &str| kept.borrow_mut().push(r.to_string());
+        let ran_out = ("a1".to_string(), std::time::Instant::now());
+        tokens.lock().unwrap().insert(5, ran_out);
+        // the server answers once: the second time it is the one had before
+        for _ in 0..2 {
+            let t = access_token(5, &app, "r1", &tokens, &keep).unwrap();
+            assert_eq!(t, "a2");
+        }
+        assert_eq!(*kept.borrow(), ["r2"]);
+        assert!(sent.lock().unwrap().contains("refresh_token=r1"));
     }
 }

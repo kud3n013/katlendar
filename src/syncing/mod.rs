@@ -40,6 +40,12 @@ pub enum SyncDone {
     GoogleDone {
         res: Result<GoogleGrant, sync::SyncError>,
     },
+    /// GitHub wants the code typed on this page, or a repository chosen
+    GitHubStep { step: GitHubStep, page: String },
+    /// the person signed in to GitHub, or it failed
+    GitHubDone {
+        res: Result<sync::oauth::Tokens, sync::SyncError>,
+    },
     /// a sign-in to Proton went through, wants a check first, or failed
     ProtonDone {
         username: String,
@@ -51,6 +57,15 @@ pub enum SyncDone {
     },
     /// the private feedback report was sent, or could not be sent
     Feedback(Result<String, String>),
+}
+
+/// What the person is to do on GitHub's page.
+#[derive(Clone, PartialEq)]
+pub enum GitHubStep {
+    /// type this code
+    Code(String),
+    /// choose what katlendar may see
+    Choose,
 }
 
 pub struct GoogleGrant {

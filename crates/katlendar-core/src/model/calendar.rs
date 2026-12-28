@@ -119,6 +119,9 @@ pub struct Account {
     /// a ClickUp account, its Lists task lists; the keyring holds the
     /// personal API token the person pasted
     pub clickup: bool,
+    /// a GitHub account, what is assigned to the person there a task list;
+    /// the keyring holds the token the person pasted
+    pub github: bool,
     /// a folder of an Obsidian vault on this computer, one task list; the
     /// keyring holds nothing for it
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -212,6 +215,8 @@ impl Account {
             "Todoist"
         } else if self.clickup {
             "ClickUp"
+        } else if self.github {
+            "GitHub"
         } else if self.nextcloud {
             "Nextcloud"
         } else if self.google {
@@ -234,6 +239,8 @@ impl Account {
             icons::TODOIST
         } else if self.clickup {
             icons::CLICKUP
+        } else if self.github {
+            icons::GITHUB
         } else if self.nextcloud {
             icons::NEXTCLOUD
         } else {
@@ -242,9 +249,9 @@ impl Account {
     }
 
     /// A service of tasks alone, whose collections are all task lists:
-    /// Todoist, ClickUp or a vault.
+    /// Todoist, ClickUp, GitHub or a vault.
     pub fn tasks_only(&self) -> bool {
-        self.todoist || self.clickup || self.vault.is_some()
+        self.todoist || self.clickup || self.github || self.vault.is_some()
     }
 
     /// "name @ server" for lists.

@@ -1,6 +1,7 @@
 //! Settings › Calendars: accounts, feeds and signing in.
 
 use super::*;
+use crate::syncing::GitHubStep;
 use crate::views::Menu;
 
 impl App {
@@ -46,6 +47,9 @@ impl App {
                     "entra",
                     "todoist",
                     "clickup",
+                    "github",
+                    "issues",
+                    "pull requests",
                     "api token",
                     "obsidian",
                     "vault",
@@ -78,7 +82,7 @@ impl App {
             tr("Bring calendars in from a link or from an account. Pick a kind to set it up."),
         );
         // one button per kind; the chosen one shows its form below
-        const KINDS: [(u8, &str); 9] = [
+        const KINDS: [(u8, &str); 10] = [
             (1, later("Calendar feed")),
             (2, "CalDAV"),
             (3, "Nextcloud"),
@@ -87,6 +91,7 @@ impl App {
             (6, "Proton"),
             (7, "Todoist"),
             (8, "ClickUp"),
+            (10, "GitHub"),
             (9, "Obsidian"),
         ];
         ui.horizontal_wrapped(|ui| {
@@ -305,6 +310,55 @@ impl App {
                         ui.label(RichText::new(tr("Katlendar is not created by, affiliated with, or supported by ClickUp.")).size(theme::size::LABEL).color(muted));
                     }
                     9 => self.vault_form_ui(ui, ctx),
+                    10 => {
+                        use crate::sync::github;
+                        let builtin = !github::CLIENT_ID.is_empty();
+                        let syncing = |app: &App, fresh: bool| app.data.accounts.iter().any(|a| a.github && a.home.is_none() == fresh && app.sync.syncing.contains(&a.id));
+                        help(ui, tr("The open issues and pull requests assigned to you come in as tasks, in a list called GitHub. A task is done once its issue is closed or its pull request is merged or closed. Nothing you do here changes anything on GitHub."));
+                        let connected = self.data.accounts.iter().any(|a| a.github && a.home.is_some());
+                        let guide = crate::guide::url(crate::guide::page::GITHUB, "");
+                        let token = |ui: &mut egui::Ui, app: &mut App| {
+                            help(ui, tr("Paste a personal access token. A fine-grained one with read access to Issues and Pull requests is enough. It covers what one owner has, you or one organisation; the guide says what to do about others. It is kept in your desktop’s keyring, never in Katlendar’s files. Anyone with the token can read those issues, so don’t share it."));
+                            if connected {
+                                help(ui, tr("GitHub is connected. Paste a new token here when the old one runs out: your tasks stay as you planned them."));
+                            }
+                            setup_links(ui, &[
+                                (tr("Make a token on GitHub"), github::TOKEN_PAGE),
+                                (tr("Which token to make"), guide.as_str()),
+                            ]);
+                            let r = field(ui, &mut app.acct_pass, tr("Access token"), true);
+                            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                            let connecting = syncing(app, true);
+                            ui.horizontal(|ui| {
+                                // one primary button in a form: signing in, where there is that
+                                let kind = if builtin { Btn::Secondary } else { Btn::Primary };
+                                let free = !connecting && !waiting;
+                                let b = controls::button(ui, kind, tr("Connect"));
+                                if (ui.add_enabled(free, b).clicked() || enter) && free {
+                                    app.connect_github(ctx);
+                                }
+                                if connecting {
+                                    ui.spinner();
+                                    ui.label(RichText::new(tr("Connecting…")).size(theme::size::UI).color(muted));
+                                }
+                            });
+                        };
+                        if builtin {
+                            help(ui, tr("GitHub’s page opens in your browser. You paste a short code there, which Katlendar copies for you, then choose the repositories it may see. It can only read their issues and pull requests, and the sign-in goes into your desktop’s keyring."));
+                            if connected {
+                                help(ui, tr("GitHub is connected. Signing in again keeps your tasks as you planned them, except those from repositories Katlendar may not see: they leave the list."));
+                                setup_links(ui, &[(tr("Choose repositories on GitHub"), github::INSTALL_PAGE)]);
+                            }
+                            egui::CollapsingHeader::new(RichText::new(tr("Use a token instead")).size(theme::size::BODY).color(muted)).id_salt("gh-token").show(ui, |ui| token(ui, self));
+                            if go(ui, tr("Sign in with GitHub…"), !waiting && !syncing(self, true)) {
+                                self.sign_in_github(ctx);
+                            }
+                        } else {
+                            token(ui, self);
+                        }
+                        ui.add_space(theme::space::TIGHT);
+                        ui.label(RichText::new(tr("Katlendar is not created by, affiliated with, or supported by GitHub.")).size(theme::size::LABEL).color(muted));
+                    }
                     _ => {
                         let builtin = !crate::sync::graph::CLIENT_ID.is_empty();
                         let guide = crate::guide::url(crate::guide::page::MICROSOFT, if builtin { "Use your own app registration" } else { "" });
@@ -331,9 +385,28 @@ impl App {
                 // a sign-in that is waiting for the browser
                 if let Some((login, _)) = self.nextcloud_wait.clone().filter(|_| self.sub_kind >= 3) {
                     ui.add_space(theme::space::SNUG);
+                    let step = self.github_step.clone();
+                    // as tall as the button at the end, so all of it is centred
+                    let line = ui.ctx().fonts_mut(|f| f.row_height(&FontId::proportional(theme::size::BODY)));
+                    let row = (line + 2.0 * ui.spacing().button_padding.y).max(controls::COMPACT);
+                    if let Some(GitHubStep::Code(code)) = &step {
+                        ui.horizontal(|ui| {
+                            ui.set_min_height(row);
+                            ui.label(RichText::new(tr("Your code:")).size(theme::size::BODY));
+                            ui.add(egui::Label::new(RichText::new(code).font(FontId::monospace(theme::size::TITLE)).color(text)).selectable(true));
+                            if ui.add(controls::compact(ui, Btn::Secondary, tr("Copy"))).clicked() {
+                                ui.ctx().copy_text(code.clone());
+                            }
+                        });
+                    }
                     ui.horizontal(|ui| {
+                        ui.set_min_height(row);
                         ui.spinner();
-                        ui.label(RichText::new(tr("Waiting for you to sign in on the page that opened in your browser…")).size(theme::size::BODY).color(muted));
+                        ui.label(RichText::new(match step {
+                            Some(GitHubStep::Code(_)) => tr("Waiting for you to paste the code on the page that opened in your browser…"),
+                            Some(GitHubStep::Choose) => tr("Signed in. Now choose the repositories Katlendar may see…"),
+                            None => tr("Waiting for you to sign in on the page that opened in your browser…"),
+                        }).size(theme::size::BODY).color(muted));
                         if ui.add(controls::compact(ui, Btn::Secondary, tr("Cancel"))).clicked() {
                             self.cancel_nextcloud();
                         }
@@ -341,7 +414,7 @@ impl App {
                     if !login.is_empty() {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(tr("If no page opened, open this one:")).size(theme::size::LABEL).color(muted));
-                            page_link(ui, tr("the sign-in page"), &login);
+                            page_link(ui, if self.github_step.is_some() { tr("GitHub’s page") } else { tr("the sign-in page") }, &login);
                         });
                     }
                 }
@@ -596,6 +669,8 @@ impl App {
                                 tr("Todoist account")
                             } else if a.clickup {
                                 tr("ClickUp account")
+                            } else if a.github {
+                                tr("GitHub account")
                             } else if a.proton {
                                 tr("Proton account")
                             } else if a.microsoft {
