@@ -127,9 +127,9 @@ pub struct Aids {
     /// `KATLENDAR_FOCUS=work|break|paused|over`: the first planned task is on
     /// now, with the focus timer in that state *(picture)*
     pub focus: Option<String>,
-    /// `KATLENDAR_UNREADABLE=data|settings`, or both with a comma, each with
-    /// `-shut` or `-unknown` for another reason: the notice that that file
-    /// could not be read *(picture)*
+    /// `KATLENDAR_UNREADABLE=data|settings|passwords`, or several with
+    /// commas, each with `-shut` or `-unknown` for another reason: the notice
+    /// that that file could not be read *(picture)*
     pub unreadable: Option<String>,
     /// `KATLENDAR_ASK_REMOVE=account|feed`: the settings ask before signing
     /// out of the demo account (with `KATLENDAR_DEMO_ACCOUNT`), or before

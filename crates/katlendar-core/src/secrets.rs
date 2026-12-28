@@ -1,7 +1,7 @@
 //! Passwords and private links, kept in the desktop's keyring and never in
 //! data.json or config.json.
 
-use crate::model::{read_text, replace_file, set_aside, StorageError, Why};
+use crate::model::{read_text, replace_file, set_aside, Kept, SetAside, StorageError, Why};
 use crate::strings::{later, tr, trf};
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
@@ -23,6 +23,8 @@ pub fn feed_key(id: u64) -> String {
 }
 
 const NO_KEYRING: &str = later("No keyring is running, so this cannot be kept safely. Start one (KWallet or GNOME Keyring), or allow a password file under Settings › Calendars.");
+
+const NOT_IN_FILE: &str = later("It is not in the password file, and no keyring is running. Remove this here and connect it again.");
 
 /// Connects to the system's keyring once: the Secret Service on Linux,
 /// Credential Manager on Windows, the Keychain on macOS.
@@ -71,6 +73,18 @@ fn shut(path: &Path) -> String {
         "The password file could not be opened, so nothing in it was changed. Another program may be using it: {}",
         &[&path.display()],
     )
+}
+
+/// Why the password file can't be read, and where the copy of it is; None
+/// when it can, or there is none. The window asks when it starts.
+pub fn unreadable() -> Option<SetAside> {
+    unreadable_at(&file_path())
+}
+
+fn unreadable_at(path: &Path) -> Option<SetAside> {
+    let _one = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let why = read_file(path).err()?;
+    Some(SetAside::of(path, Kept::Passwords, why))
 }
 
 fn file_get(path: &Path, key: &str) -> Result<Option<String>, String> {
@@ -169,7 +183,8 @@ pub fn get(key: &str, allow_file: bool) -> Result<String, String> {
                 }
             }
             Err(if keyring().is_err() {
-                tr(NO_KEYRING).into()
+                // with the file allowed, a missing keyring is not the cause
+                tr(if allow_file { NOT_IN_FILE } else { NO_KEYRING }).into()
             } else {
                 trf("The keyring does not have it ({}).", &[&e])
             })
@@ -380,6 +395,37 @@ mod tests {
             assert_eq!(names(&dir).len(), 3, "{:?}", names(&dir));
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    /// The start says it, with one copy however often it is met, and the
+    /// first password saved after it needs no other.
+    #[test]
+    fn an_unreadable_password_file_is_told_at_the_start() {
+        let (dir, path) = folder("start");
+        assert_eq!(unreadable_at(&path), None);
+        file_set(&path, "account:1", Some("made-up")).unwrap();
+        assert_eq!(unreadable_at(&path), None);
+
+        std::fs::write(&path, "{\"account:1\"").unwrap();
+        #[cfg(unix)]
+        set_mode(&path, 0o644);
+        let told = unreadable_at(&path).unwrap();
+        assert_eq!((told.what, told.why), (Kept::Passwords, Why::Damaged));
+        let copy = told.copy.clone().expect("a copy");
+        assert_eq!(std::fs::read(&copy).unwrap(), b"{\"account:1\"");
+        #[cfg(unix)]
+        assert_eq!(mode(&copy), 0o600);
+        assert_eq!(unreadable_at(&path), Some(told));
+        file_set(&path, "account:2", Some("other")).unwrap();
+        assert_eq!(names(&dir), ["secrets.json", "secrets.json.unreadable"]);
+        assert_eq!(unreadable_at(&path), None);
+
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let told = unreadable_at(&path).unwrap();
+        assert_eq!((told.why, told.copy), (Why::Shut, None));
+        assert_eq!(names(&dir).len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

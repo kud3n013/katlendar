@@ -122,12 +122,22 @@ pub enum LoadError {
     Unreadable(Why),
 }
 
+/// What is kept in a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kept {
+    /// the calendar and tasks
+    Data,
+    /// the settings, of which the readable ones stay
+    Settings,
+    /// passwords and private links, when they are not in a keyring
+    Passwords,
+}
+
 /// A file that could not be read when the window started, and the copy of
 /// it that was made before anything else is written under its name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SetAside {
-    /// the settings, of which the readable ones are kept; else the data
-    pub settings: bool,
+    pub what: Kept,
     pub why: Why,
     pub file: PathBuf,
     /// None when there is no copy, because the file can't be opened or the
@@ -136,28 +146,28 @@ pub struct SetAside {
 }
 
 impl SetAside {
-    fn of(file: &Path, settings: bool, why: Why) -> Self {
+    pub(crate) fn of(file: &Path, what: Kept, why: Why) -> Self {
         SetAside {
-            settings,
+            what,
             why,
             file: file.to_path_buf(),
             copy: match why {
                 Why::Shut => None,
-                _ => set_aside(file, false).ok(),
+                _ => set_aside(file, what == Kept::Passwords).ok(),
             },
         }
     }
 
     /// One to show in a picture.
-    pub fn example(settings: bool, why: Why) -> Self {
-        let (dir, name) = if settings {
-            ("/home/sam/.config/katlendar", "config.json")
-        } else {
-            ("/home/sam/.local/share/katlendar", "data.json")
+    pub fn example(what: Kept, why: Why) -> Self {
+        let (dir, name) = match what {
+            Kept::Data => ("/home/sam/.local/share/katlendar", "data.json"),
+            Kept::Settings => ("/home/sam/.config/katlendar", "config.json"),
+            Kept::Passwords => ("/home/sam/.local/share/katlendar", "secrets.json"),
         };
         let copy = Path::new(dir).join(format!("{name}.unreadable"));
         SetAside {
-            settings,
+            what,
             why,
             file: Path::new(dir).join(name),
             copy: (why != Why::Shut).then_some(copy),
@@ -466,18 +476,19 @@ impl Data {
     pub fn start(data_file: &Path, config_file: &Path, today: NaiveDate) -> (Data, Vec<SetAside>) {
         let (mut data, lost) = match Data::open(data_file, config_file) {
             Ok((data, why)) => {
-                let aside = why.map(|w| SetAside::of(config_file, true, w));
+                let aside = why.map(|w| SetAside::of(config_file, Kept::Settings, w));
                 return (data, aside.into_iter().collect());
             }
             Err(LoadError::NoData) => (Data::sample(today), None),
             // not the sample: it would look like the person's own
-            Err(LoadError::Unreadable(why)) => {
-                (Data::blank(), Some(SetAside::of(data_file, false, why)))
-            }
+            Err(LoadError::Unreadable(why)) => (
+                Data::blank(),
+                Some(SetAside::of(data_file, Kept::Data, why)),
+            ),
         };
         let (prefs, why) = read_prefs(config_file).unwrap_or_default();
         data.prefs = prefs;
-        let aside = why.map(|w| SetAside::of(config_file, true, w));
+        let aside = why.map(|w| SetAside::of(config_file, Kept::Settings, w));
         (data, lost.into_iter().chain(aside).collect())
     }
 

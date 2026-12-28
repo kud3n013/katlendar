@@ -2805,7 +2805,7 @@ fn one_unreadable_setting_costs_no_other() {
         assert_eq!(read.prefs.unknown["newer"], 7);
         assert!(read.prefs.theme == Theme::System && read.prefs.day_max_events == 4);
         assert_eq!(aside.len(), 1, "said");
-        assert!(aside[0].settings && aside[0].why == Why::Unknown);
+        assert!(aside[0].what == Kept::Settings && aside[0].why == Why::Unknown);
         let copy = aside[0].copy.clone().expect("a copy");
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), text);
         // met again before it was saved over: no second copy
