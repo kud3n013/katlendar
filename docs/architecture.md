@@ -63,7 +63,8 @@ src/                    the egui app: window state and drawing
   notify/               shows a system notification and hears what was
                         pressed, a file for each system; knows nothing of
                         events
-  reminding.rs          the reminders that are due, as notifications
+  reminding.rs          the reminders that are due, as notifications; the
+                        core's reminders.rs says which and when
 crates/
   katlendar-core/
     src/
@@ -78,7 +79,6 @@ crates/
       edits.rs          what changed since the last sync (the shadow)
       carry.rs          puts what is no undo step (a sync, a setting) into
                         the undo steps kept, so undo leaves it alone
-      reminders.rs      which events and tasks to remind of, and when
       sync/             one Provider per service
         engine.rs       SyncEngine: what is due, backoff, taking in reports
       ics.rs, tz.rs     iCalendar, time zones
