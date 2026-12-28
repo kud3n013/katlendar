@@ -156,6 +156,8 @@ pub struct Prefs {
     pub buffers: Vec<CalBuffer>,
     /// the planner puts no tasks into buffer time
     pub buffers_keep_out: bool,
+    /// which reminders come as system notifications, and when
+    pub notify: NotifyPrefs,
     pub show_due_today: bool,
     pub show_due_tomorrow: bool,
     pub show_due_soon: bool,
@@ -243,6 +245,7 @@ impl Default for Prefs {
             frame_first_tags: vec![],
             buffers: vec![],
             buffers_keep_out: true,
+            notify: NotifyPrefs::default(),
             show_due_today: true,
             show_due_tomorrow: true,
             show_due_soon: true,

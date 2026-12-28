@@ -60,6 +60,11 @@ src/                    the egui app: window state and drawing
                         calendars beside Task lists
   set_aside.rs          the notice that a file could not be read at the start
   maps/                 map pictures, the map, place search and the picker
+  notify/               shows a system notification and hears what was
+                        pressed, a file for each system; knows nothing of
+                        events
+  reminding.rs          the reminders that are due, as notifications; the
+                        core's reminders.rs says which and when
 crates/
   katlendar-core/
     src/
@@ -195,6 +200,11 @@ server.
 - What a sync brought in waits until a drag is over.
 
 A change is a step when `App::snapshot` came before it.
+
+While the window is closed to the tray, Windows and macOS keep it hidden
+and still run `App::logic`. On Linux there is no window at all: `main`
+waits on the tray's channel, and a request, the clock for the next reminder
+or a pressed notification wakes that wait (`notify::Waker`).
 
 Rejected: locking per save with both processes writing (the window would
 need to notice and reload, and its undo history would break); a database

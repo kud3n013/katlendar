@@ -6,7 +6,7 @@ use crate::strings::{tr, trf};
 impl App {
     /// Takes in whatever the background work has finished.
     pub fn poll_sync(&mut self, ctx: &egui::Context) {
-        let time = ctx.input(|i| i.time);
+        let time = self.sync_time();
         // not in the middle of a drag: the block would be taken for the
         // server's where it is just then, and its move never be sent
         let dragging = self.drag.is_some() && ctx.input(|i| i.pointer.any_down());
@@ -198,9 +198,10 @@ impl App {
             }
         }
         // on start, every 15 minutes, and when the window is come back to;
-        // never while it is minimised
+        // while it is minimised or closed to the tray only for the reminders
         let (focused, minimized) =
             ctx.input(|i| (i.focused, i.viewport().minimized.unwrap_or(false)));
+        let no_window = crate::tray::CLOSES_TO_HIDE && self.hidden;
         let came_back =
             focused && !self.was_focused && time - self.last_auto_sync > SYNC_ON_FOCUS_S;
         self.was_focused = focused;
@@ -209,7 +210,7 @@ impl App {
             self.keep_private_links(ctx);
         }
         if (!self.synced_on_start || time - self.last_auto_sync > SYNC_EVERY_S || came_back)
-            && !minimized
+            && (!(minimized || no_window) || self.data.prefs.notify.on)
         {
             self.synced_on_start = true;
             self.last_auto_sync = time;

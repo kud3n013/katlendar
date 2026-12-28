@@ -367,6 +367,9 @@ struct CalKeys {
     /// the calendar's passphrase carries this account's own signature;
     /// nothing is written without it
     signed: bool,
+    /// the reminders its events have unless they bring their own: of
+    /// events with a time, and of whole-day ones
+    alarms: (Value, Value),
 }
 
 /// The fields Proton keeps signed but readable, and those it keeps per
@@ -499,6 +502,38 @@ fn merge(parts: &[String]) -> Vec<String> {
         out.extend(lines);
     }
     out
+}
+
+/// Whether an event's start is a day, without a time.
+fn whole_day(lines: &[String]) -> bool {
+    lines
+        .iter()
+        .find(|l| name_of(l) == "DTSTART")
+        .and_then(|l| l.split_once(':'))
+        .is_some_and(|(_, v)| !v.contains('T'))
+}
+
+/// An event's reminders as iCalendar text. Proton keeps them beside the
+/// event, `null` standing for its calendar's `usual` ones, and has two
+/// kinds: 0 is an e-mail Proton sends itself, 1 is shown on the device.
+fn alarm_lines(own: &Value, usual: &(Value, Value), whole_day: bool) -> String {
+    let from = match own {
+        Value::Null if whole_day => &usual.1,
+        Value::Null => &usual.0,
+        _ => own,
+    };
+    from.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|n| n["Type"].as_i64() == Some(1))
+        .filter_map(|n| n["Trigger"].as_str())
+        // it came from outside and goes into the text the reader takes
+        .filter(|t| {
+            t.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+-".contains(c))
+        })
+        .map(|t| format!("BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:{t}\r\nEND:VALARM\r\n"))
+        .collect()
 }
 
 impl Proton {
@@ -682,6 +717,10 @@ impl Proton {
             member,
             address,
             signed,
+            alarms: (
+                boot["CalendarSettings"]["DefaultPartDayNotifications"].clone(),
+                boot["CalendarSettings"]["DefaultFullDayNotifications"].clone(),
+            ),
         });
         self.calendars.insert(id.to_string(), opened.clone());
         Ok(opened)
@@ -907,7 +946,7 @@ impl Provider for Proton {
         let keys = self.calendar_keys(&cal.id)?;
         let events = self.all_events(&cal.id)?;
         let addresses = self.addresses()?;
-        let (keys, addresses) = (&keys.keys, &addresses[..]);
+        let (usual, keys, addresses) = (&keys.alarms, &keys.keys, &addresses[..]);
         // all events go through the reader together, so that a changed day
         // of a repeating event replaces the day it stands for
         let mut text = String::from("BEGIN:VCALENDAR\r\n");
@@ -937,10 +976,11 @@ impl Provider for Proton {
                 );
             }
             text.push_str("BEGIN:VEVENT\r\n");
-            for l in lines {
-                text.push_str(&l);
+            for l in &lines {
+                text.push_str(l);
                 text.push_str("\r\n");
             }
+            text.push_str(&alarm_lines(&e["Notifications"], usual, whole_day(&lines)));
             text.push_str("END:VEVENT\r\n");
         }
         text.push_str("END:VCALENDAR\r\n");
@@ -1464,6 +1504,7 @@ mod tests {
                         "Keys": [{ "ID": "ck1", "PrivateKey": cal_key, "PassphraseID": "pp1", "Flags": 3 }],
                         "Passphrase": { "ID": "pp1", "MemberPassphrases": [{ "MemberID": "other", "Passphrase": "x", "Signature": "x" }, { "MemberID": "mem1", "Passphrase": pass_sealed, "Signature": pass_sig }] },
                         "Members": [{ "ID": "mem1", "Email": "me@proton.me", "AddressID": "addr1" }],
+                        "CalendarSettings": { "DefaultPartDayNotifications": [{ "Type": 1, "Trigger": "-PT15M" }, { "Type": 0, "Trigger": "-PT45M" }], "DefaultFullDayNotifications": [] },
                     }),
                 ),
                 ("GET", "/calendar/v1/cal1/events") => (
@@ -1480,6 +1521,32 @@ mod tests {
             .unwrap()
             .and_hms_opt(12, 0, 0)
             .unwrap()
+    }
+
+    #[test]
+    fn an_events_own_reminders_come_before_its_calendars() {
+        let usual = (
+            json!([{ "Type": 1, "Trigger": "-PT15M" }]),
+            json!([{ "Type": 1, "Trigger": "-PT9H" }]),
+        );
+        let has = |own: Value, whole: bool| {
+            let t = alarm_lines(&own, &usual, whole);
+            t.lines()
+                .filter_map(|l| l.strip_prefix("TRIGGER:").map(str::to_string))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(has(Value::Null, false), ["-PT15M"]);
+        assert_eq!(has(Value::Null, true), ["-PT9H"]);
+        // none at all, set on the event itself
+        assert!(has(json!([]), false).is_empty());
+        let own = json!([{ "Type": 0, "Trigger": "-PT1H" }, { "Type": 1, "Trigger": "-P1D" }]);
+        assert_eq!(has(own, false), ["-P1D"]);
+        let odd = json!([{ "Type": 1, "Trigger": "-PT1M\r\nEND:VEVENT" }, { "Type": 1 }]);
+        assert!(has(odd, false).is_empty());
+        assert!(whole_day(&["DTSTART;VALUE=DATE:20261120".into()]));
+        assert!(!whole_day(&[
+            "DTSTART;TZID=Europe/Zurich:20261120T100000".into()
+        ]));
     }
 
     #[test]
@@ -1550,6 +1617,8 @@ mod tests {
             ),
             (Some("cal1/ev1"), Some("1700000000"), "Bring the card")
         );
+        // the calendar's usual reminder, without the one by e-mail
+        assert_eq!(dentist.alarms, [15]);
         assert!(d
             .upserts
             .iter()

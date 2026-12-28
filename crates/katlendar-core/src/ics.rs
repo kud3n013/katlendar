@@ -24,6 +24,8 @@ pub struct FeedEvent {
     /// address and version on a server; None for a plain feed
     pub href: Option<String>,
     pub etag: Option<String>,
+    /// the reminders set on it, in minutes before its start
+    pub alarms: Vec<i64>,
 }
 
 pub struct Feed {
@@ -134,6 +136,7 @@ struct Raw {
     exdates: Vec<When>,
     recurrence_id: Option<When>,
     cancelled: bool,
+    alarms: Vec<Trigger>,
 }
 
 /// The spot on a map an event gives, from the lines that can hold it.
@@ -320,6 +323,65 @@ fn parse_duration(v: &str) -> Option<Duration> {
         }
     }
     Some(if neg { -total } else { total })
+}
+
+/// When a reminder in an event comes: a `TRIGGER` of a `VALARM`.
+#[derive(Clone)]
+enum Trigger {
+    /// this long after the start, or before it when negative
+    Start(Duration),
+    /// the same from the end
+    End(Duration),
+    At(When),
+}
+
+/// A `VALARM` while it is read.
+#[derive(Default)]
+struct Alarm {
+    action: String,
+    trigger: Option<Trigger>,
+}
+
+impl Alarm {
+    fn read(&mut self, key: &str, params: &[(String, String)], value: &str) {
+        let param = |name: &str, is: &str| {
+            params
+                .iter()
+                .any(|(k, v)| k == name && v.eq_ignore_ascii_case(is))
+        };
+        match key {
+            "ACTION" => self.action = value.trim().to_uppercase(),
+            "TRIGGER" if param("VALUE", "DATE-TIME") => {
+                self.trigger = parse_when(value, params).map(|w| Trigger::At(w.0));
+            }
+            "TRIGGER" => {
+                self.trigger = parse_duration(value).map(if param("RELATED", "END") {
+                    Trigger::End
+                } else {
+                    Trigger::Start
+                });
+            }
+            _ => {}
+        }
+    }
+    /// What it says, when it is one to show here: not an e-mail the service
+    /// sends itself, nor Google's `NONE`, which stands for no reminder.
+    fn shown(self) -> Option<Trigger> {
+        matches!(self.action.as_str(), "" | "DISPLAY" | "AUDIO")
+            .then_some(self.trigger)
+            .flatten()
+    }
+}
+
+/// Reminders further from the start than this are not kept.
+const ALARM_MAX_MIN: i64 = 60 * 24 * 28;
+
+/// Reminders in minutes before the start, the earliest first, once each.
+pub fn tidy_alarms(mut min: Vec<i64>) -> Vec<i64> {
+    min.retain(|m| m.abs() <= ALARM_MAX_MIN);
+    min.sort_unstable_by(|a, b| b.cmp(a));
+    min.dedup();
+    min
 }
 
 fn weekday(code: &str) -> Option<Weekday> {
@@ -611,6 +673,7 @@ fn parse_in(text: &str, now: NaiveDateTime, keep_outliers: bool) -> Result<Feed,
     let mut raws: Vec<Raw> = vec![];
     let mut cur: Option<Raw> = None;
     let mut depth_other = 0; // inside VALARM and the like
+    let mut alarm: Option<Alarm> = None;
     for line in &lines {
         let Some((key, params, value)) = split_line(line) else {
             continue;
@@ -622,9 +685,23 @@ fn parse_in(text: &str, now: NaiveDateTime, keep_outliers: bool) -> Result<Feed,
                     raws.push(r);
                 }
                 depth_other = 0;
+                alarm = None;
             }
-            ("BEGIN", _) if cur.is_some() => depth_other += 1,
-            ("END", _) if cur.is_some() => depth_other = (depth_other - 1).max(0),
+            ("BEGIN", what) if cur.is_some() => {
+                if what == "VALARM" && depth_other == 0 {
+                    alarm = Some(Alarm::default());
+                }
+                depth_other += 1;
+            }
+            ("END", _) if cur.is_some() => {
+                depth_other = (depth_other - 1).max(0);
+                if depth_other == 0 {
+                    let set = alarm.take().and_then(Alarm::shown);
+                    if let Some(r) = cur.as_mut() {
+                        r.alarms.extend(set);
+                    }
+                }
+            }
             _ => {}
         }
         if key == "X-WR-CALNAME" && cur.is_none() {
@@ -632,6 +709,9 @@ fn parse_in(text: &str, now: NaiveDateTime, keep_outliers: bool) -> Result<Feed,
         }
         let Some(r) = cur.as_mut() else { continue };
         if depth_other > 0 {
+            if let Some(a) = alarm.as_mut().filter(|_| depth_other == 1) {
+                a.read(&key, &params, value);
+            }
             continue;
         }
         match key.as_str() {
@@ -693,6 +773,20 @@ fn parse_in(text: &str, now: NaiveDateTime, keep_outliers: bool) -> Result<Feed,
         } else {
             r.uid.clone()
         };
+        // a reminder at a fixed time belongs to one event, not to a repeat
+        let alarms = tidy_alarms(
+            r.alarms
+                .iter()
+                .filter_map(|t| match t {
+                    Trigger::Start(d) => Some(-d.num_minutes()),
+                    Trigger::End(d) => Some(-(len + *d).num_minutes()),
+                    Trigger::At(w) => r
+                        .rrule
+                        .is_none()
+                        .then(|| (start.local() - w.local()).num_minutes()),
+                })
+                .collect(),
+        );
         // each start with the name of its occurrence
         let starts: Vec<(NaiveDateTime, Option<String>)> = match (&r.rrule, &r.recurrence_id) {
             (Some(rule), None) => {
@@ -752,6 +846,7 @@ fn parse_in(text: &str, now: NaiveDateTime, keep_outliers: bool) -> Result<Feed,
                 recurrence_id,
                 href: None,
                 etag: None,
+                alarms: alarms.clone(),
             });
         }
     }
@@ -1407,6 +1502,75 @@ mod tests {
             (kept[0].uid.as_str(), kept[0].title.as_str()),
             ("soon", "Later")
         );
+    }
+
+    #[test]
+    fn reminders_are_read_as_minutes_before_the_start() {
+        let now = NaiveDate::from_ymd_opt(2026, 11, 16)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap();
+        let read = |head: &str, alarms: &[&str]| {
+            let alarms: String = alarms
+                .iter()
+                .map(|a| format!("BEGIN:VALARM\r\n{a}\r\nEND:VALARM\r\n"))
+                .collect();
+            let text = format!("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:A\r\n{head}\r\n{alarms}LOCATION:Here\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+            let e = parse(&text, now).unwrap().events.remove(0);
+            assert_eq!(e.title, "A");
+            assert_eq!(e.place.unwrap().text, "Here");
+            e.alarms
+        };
+        let at = "DTSTART:20261120T100000\r\nDTEND:20261120T110000";
+        assert!(read(at, &[]).is_empty());
+        // the earliest first, once each
+        assert_eq!(
+            read(
+                at,
+                &[
+                    "ACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nSUMMARY:Not the title",
+                    "ACTION:AUDIO\r\nTRIGGER:-P1D",
+                    "TRIGGER;RELATED=START:-P0DT0H15M0S",
+                    "ACTION:DISPLAY\r\nTRIGGER;RELATED=END:-PT10M",
+                    "ACTION:DISPLAY\r\nTRIGGER;VALUE=DATE-TIME:20261120T080000",
+                ]
+            ),
+            [1440, 120, 15, -50]
+        );
+        // an e-mail, Google's "no reminder", and what can't be read
+        assert!(read(
+            at,
+            &[
+                "ACTION:EMAIL\r\nTRIGGER:-PT15M",
+                "ACTION:NONE\r\nTRIGGER;VALUE=DATE-TIME:19760401T005545Z",
+                "ACTION:DISPLAY\r\nTRIGGER:soon",
+                "ACTION:DISPLAY",
+                "ACTION:DISPLAY\r\nTRIGGER:-P400D",
+            ]
+        )
+        .is_empty());
+        // a fixed time says nothing about the days of a repeat
+        let weekly = format!("{at}\r\nRRULE:FREQ=WEEKLY;COUNT=2");
+        assert_eq!(
+            read(
+                &weekly,
+                &[
+                    "ACTION:DISPLAY\r\nTRIGGER;VALUE=DATE-TIME:20261120T080000",
+                    "ACTION:DISPLAY\r\nTRIGGER:-PT5M",
+                ]
+            ),
+            [5]
+        );
+        // whole days are reckoned from midnight
+        assert_eq!(
+            read(
+                "DTSTART;VALUE=DATE:20261120",
+                &["ACTION:DISPLAY\r\nTRIGGER:PT9H"]
+            ),
+            [-540]
+        );
+        let google = include_str!("sync/fixtures/google-caldav.ics");
+        assert_eq!(parse(google, now).unwrap().events[0].alarms, [10]);
     }
 
     /// Places as real servers send them: Google over CalDAV, iCloud from an

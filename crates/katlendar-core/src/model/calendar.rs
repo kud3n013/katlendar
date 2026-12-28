@@ -55,6 +55,11 @@ pub struct Calendar {
     /// the server's sync token for the labels, read apart from the events
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub labels_state: Option<String>,
+    /// its events were read whole since their reminders are read. Until
+    /// then the next pull asks for everything, as the events kept from
+    /// before came without theirs
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub alarms_read: bool,
 }
 
 /// A named colour an event can carry, defined on its calendar, as Google
@@ -244,6 +249,10 @@ pub struct Event {
     /// its own buffer time, in place of its calendar's; kept in this app only
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub buffer: Option<EventBuffer>,
+    /// the reminders set on it where it comes from, in minutes before its
+    /// start. Read only: they are never changed there
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alarms: Vec<i64>,
     /// the repeat it was laid out from: the copies one repeat made share
     /// it, so an edit can reach the rest of them. Kept in this app only
     #[serde(default, skip_serializing_if = "Option::is_none")]

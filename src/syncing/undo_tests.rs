@@ -390,3 +390,57 @@ fn renaming_a_tag_is_undone_with_its_colour_and_nothing_else() {
     assert_eq!(w.task("Taxes").tags, ["home"]);
     assert!(p.hour12);
 }
+
+/// Complete on a notification is a step of its own, sent and taken back like
+/// any other; Snooze is none.
+#[test]
+fn a_task_completed_on_a_notification_is_undone_before_and_after_a_sync() {
+    use crate::reminding::tests::press;
+    for sent in [false, true] {
+        let mut w = win();
+        let ctx = w.ctx.clone();
+        w.local_step();
+        let task = w.task("Taxes").id;
+        press(&mut w.app, &ctx, task, true);
+        assert!(w.task("Taxes").done, "sent: {sent}");
+        w.on_server(|d| d.put_event(WORK, "new", "From a colleague"));
+        if sent {
+            w.sync();
+            assert_eq!(w.writes().len(), 1, "the tick");
+        } else {
+            // one that brings the event, but not from the task's list
+            let before = w.app.data.clone();
+            let e = w.event("Review").clone();
+            let id = w.app.data.new_id();
+            w.app.data.events.push(Event {
+                id,
+                title: "From a colleague".into(),
+                uid: Some("new".into()),
+                href: Some(e.href.unwrap().replace("w.ics", "new.ics")),
+                ..e
+            });
+            w.app.commit_synced(&before);
+        }
+        press(&mut w.app, &ctx, task, false);
+        w.undo();
+        assert!(
+            !w.task("Taxes").done,
+            "the tick, not the snooze or the sync"
+        );
+        assert_eq!(w.titles("Local"), 1, "and not the step before it");
+        w.sync();
+        w.sync();
+        assert!(!w.task("Taxes").done, "sent: {sent}");
+        assert_eq!(w.titles("Taxes"), 1);
+        assert_eq!(w.titles("From a colleague"), 1);
+        // what was never sent is not taken back there either
+        assert!(w.writes().len() <= 1);
+        w.on_server(|d| {
+            let there = d.objects.iter().find(|(k, _)| k.contains("Taxes"));
+            assert!(!format!("{there:?}").contains("COMPLETED"));
+        });
+        w.undo();
+        assert_eq!((w.titles("Local"), w.titles("Taxes")), (0, 1));
+        assert!(w.app.undo.is_empty(), "a snooze is no step");
+    }
+}

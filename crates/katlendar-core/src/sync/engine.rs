@@ -418,11 +418,12 @@ impl SyncEngine {
                 c.id,
                 sync::RemoteCalendar {
                     id,
-                    ctag: c.ctag.clone(),
+                    // no version to compare: everything is read again
+                    ctag: c.ctag.clone().filter(|_| c.alarms_read),
                     labels_state: c.labels_state.clone(),
                     ..Default::default()
                 },
-                c.sync_state.clone(),
+                c.sync_state.clone().filter(|_| c.alarms_read),
                 out,
                 false,
             ));

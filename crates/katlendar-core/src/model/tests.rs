@@ -570,6 +570,7 @@ fn feed_event(uid: &str, rid: Option<&str>, title: &str, h: u32) -> crate::ics::
         href: None,
         etag: None,
         place: None,
+        alarms: vec![],
     }
 }
 
@@ -2615,6 +2616,40 @@ fn one_unreadable_setting_costs_no_other() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The kinds of choice the notifications add: one that only a later version
+/// knows costs neither the other notifications nor any other setting.
+#[test]
+fn a_notification_choice_of_a_newer_version_costs_only_itself() {
+    let (dir, data_file, config_file) = files("newer-notify");
+    let mut d = empty();
+    d.prefs.hour12 = true;
+    d.prefs.notify.titles = false;
+    d.save_to(&data_file, &config_file);
+    let mut notify = serde_json::to_value(&d.prefs.notify).unwrap();
+    notify["all_day"] = serde_json::json!({"day_before": 1080});
+    notify["calendars"] = serde_json::json!([
+        {"id": 1, "on": false, "before": {"at_noon": true}},
+        {"id": 2, "on": true, "before": {"min": 15}},
+    ]);
+    notify["lists"] = serde_json::json!([{"id": 3, "on": true, "before": "never"}]);
+    with_setting(&config_file, "notify", notify);
+    let (read, why) = Data::open(&data_file, &config_file).unwrap();
+    assert_eq!(why, Some(Why::Unknown), "so the file is copied first");
+    let (p, usual) = (&read.prefs, NotifyPrefs::default());
+    assert!(p.hour12 && !p.notify.titles);
+    assert!(p.notify.all_day == usual.all_day);
+    let before = |of: &[NotifyFor]| {
+        let one = |n: &NotifyFor| (n.id, n.on, n.before);
+        of.iter().map(one).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        before(&p.notify.calendars),
+        [(1, false, Lead::Usual), (2, true, Lead::Min(15))]
+    );
+    assert_eq!(before(&p.notify.lists), [(3, true, Lead::Never)]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_bad_entry_in_a_list_or_map_costs_only_itself() {
     let (dir, data_file, config_file) = files("bad-entry");
@@ -2662,9 +2697,8 @@ fn a_bad_entry_in_a_list_or_map_costs_only_itself() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The settings the features waiting for 0.2 add, met by this version: new
-/// names are kept as they are, and a new choice under an old name costs
-/// that one only.
+/// The settings a later version adds, met by this one: new names are kept as
+/// they are, and a new choice under an old name costs that one only.
 #[test]
 fn settings_of_a_newer_version_are_kept() {
     let (dir, data_file, config_file) = files("newer");
@@ -2672,23 +2706,23 @@ fn settings_of_a_newer_version_are_kept() {
     d.prefs.hour12 = true;
     d.save_to(&data_file, &config_file);
     let json = |t: &str| serde_json::from_str::<serde_json::Value>(t).unwrap();
-    let notify = json(
+    let new = json(
         r#"{"on": true, "all_day": {"day_before": 1080}, "calendars": [{"id": 1, "on": true, "before": {"min": 15}}]}"#,
     );
-    with_setting(&config_file, "notify", notify.clone());
-    with_setting(&config_file, "focus_work_min", 25.into());
+    with_setting(&config_file, "from_later", new.clone());
+    with_setting(&config_file, "from_later_min", 25.into());
     let (read, why) = Data::open(&data_file, &config_file).unwrap();
     assert!(why.is_none(), "nothing to say");
     read.save_to(&data_file, &config_file);
     let p = Data::open(&data_file, &config_file).unwrap().0.prefs;
-    assert_eq!(p.unknown["notify"], notify);
-    assert_eq!(p.unknown["focus_work_min"], 25);
+    assert_eq!(p.unknown["from_later"], new);
+    assert_eq!(p.unknown["from_later_min"], 25);
 
     with_setting(&config_file, "initial_view", "Year".into());
     let (read, why) = Data::open(&data_file, &config_file).unwrap();
     assert_eq!(why, Some(Why::Unknown));
     assert!(read.prefs.hour12 && read.prefs.initial_view == View::Week);
-    assert_eq!(read.prefs.unknown["notify"], notify);
+    assert_eq!(read.prefs.unknown["from_later"], new);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

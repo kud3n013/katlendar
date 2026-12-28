@@ -25,6 +25,7 @@ pub const ARCHIVE: &str = "\u{e041}"; // archive
 pub const FLAG: &str = "\u{e0d1}"; // flag
 pub const REPEAT: &str = "\u{e146}"; // repeat
 pub const ALARM: &str = "\u{e03a}"; // alarm-clock
+pub const BELL: &str = "\u{e059}"; // bell
 pub const SUN: &str = "\u{e178}"; // sun
 pub const CHECK: &str = "\u{e06c}"; // check
 pub const X: &str = "\u{e1b2}"; // x
