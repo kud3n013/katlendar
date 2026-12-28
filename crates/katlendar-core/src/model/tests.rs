@@ -2778,3 +2778,95 @@ fn a_copy_has_the_rights_of_the_file_and_a_failed_one_is_said() {
     assert_eq!(got & 0o777, 0o400);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn what_leaves_with_an_account_is_counted_as_it_goes() {
+    let mut d = Data::sample(noon().date());
+    let at = |cal: u64, id: u64| Event {
+        id,
+        calendar: cal,
+        ..Default::default()
+    };
+    d.accounts.push(Account {
+        id: 50,
+        ..Default::default()
+    });
+    for (id, account, url) in [
+        (51, Some(50), None),
+        (52, Some(50), None),
+        (53, None, Some("https://example.org/a.ics".to_string())),
+    ] {
+        d.calendars.push(Calendar {
+            id,
+            account,
+            url,
+            ..Default::default()
+        });
+    }
+    d.lists.push(TaskList {
+        id: 60,
+        account: Some(50),
+        ..Default::default()
+    });
+    d.tasks.push(Task {
+        id: 61,
+        list: 60,
+        dirty: true,
+        ..Default::default()
+    });
+    d.events.extend([
+        Event {
+            dirty: true,
+            ..at(51, 62)
+        },
+        at(51, 63),
+        // a block for its task in a calendar that stays
+        Event {
+            task_id: Some(61),
+            ..at(1, 64)
+        },
+        at(53, 65),
+    ]);
+    d.frames.push(Frame {
+        id: 66,
+        calendar: 51,
+        ..Default::default()
+    });
+    d.outbox.push(PendingDelete {
+        calendar: 51,
+        href: "/gone.ics".into(),
+        etag: None,
+    });
+    let going = d.leaves_with_account(50);
+    assert_eq!(
+        going,
+        Leaving {
+            account: true,
+            calendars: 2,
+            events: 2,
+            lists: 1,
+            tasks: 1,
+            blocks: 1,
+            frames: 1,
+            unsent: 3,
+        }
+    );
+    assert_eq!(
+        going.text(),
+        "This removes 2 calendars with 2 events and 1 task list with 1 task from Katlendar. \
+         They stay in your account. It also deletes 1 block planned for its tasks and 1 frame. \
+         You can’t undo this, but you can sign in again."
+    );
+    assert_eq!(
+        going.warning().unwrap(),
+        "3 changes were not sent yet and will be lost."
+    );
+    let feed = d.leaves_with_calendar(53);
+    assert_eq!(
+        feed.text(),
+        "This removes its 1 event from Katlendar. The calendar itself stays where it is."
+    );
+    assert_eq!(feed.warning(), None);
+    // asking changes nothing
+    assert!(d.account(50).is_some() && d.calendar(53).is_some());
+}
