@@ -80,6 +80,25 @@ impl App {
         }
     }
 
+    /// Puts the private links of these calendars into the keyring again.
+    pub fn keep_links_of(&mut self, ctx: &egui::Context, cals: &[u64]) {
+        if self.shot.is_some() {
+            return;
+        }
+        let allow_file = self.data.prefs.plaintext_secrets;
+        for c in self.data.calendars.iter().filter(|c| cals.contains(&c.id)) {
+            let (id, Some(url)) = (c.id, c.url.clone().filter(|u| u != SECRET_URL)) else {
+                continue;
+            };
+            self.in_background(ctx, move |send| {
+                send(SyncDone::LinkKept {
+                    cal: id,
+                    res: secrets::set(&secrets::feed_key(id), &url, allow_file),
+                })
+            });
+        }
+    }
+
     /// Removes a calendar, as one undo step, and forgets its private link.
     pub fn drop_calendar(&mut self, id: u64) -> Result<Outcome, Refusal> {
         let r = self.act(Command::RemoveCalendar { id });

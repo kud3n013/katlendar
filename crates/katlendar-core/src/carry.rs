@@ -14,7 +14,18 @@ use std::collections::{HashMap, HashSet};
 
 /// Something kept under an id.
 trait Item: Clone + PartialEq + Serialize + DeserializeOwned {
+    /// fields that only make sense together: when one of them changed, all
+    /// are taken over
+    const TOGETHER: &'static [&'static str] = &[];
     fn id(&self) -> u64;
+    /// The calendar or list it is in.
+    fn home(&self) -> u64 {
+        0
+    }
+    /// What the server knows it by.
+    fn remote(&self) -> Option<(u64, &str, Option<&str>)> {
+        None
+    }
 }
 
 macro_rules! items {
@@ -26,11 +37,48 @@ macro_rules! items {
         }
     )*};
 }
-items!(Event, Task, Calendar, TaskList, Frame, Account);
+items!(Calendar, TaskList, Account);
+
+impl Item for Frame {
+    fn id(&self) -> u64 {
+        self.id
+    }
+    fn home(&self) -> u64 {
+        self.calendar
+    }
+}
+
+impl Item for Event {
+    // a new end beside an old start could be hours away from it
+    const TOGETHER: &'static [&'static str] = &["start", "end", "all_day"];
+    fn id(&self) -> u64 {
+        self.id
+    }
+    fn home(&self) -> u64 {
+        self.calendar
+    }
+    fn remote(&self) -> Option<(u64, &str, Option<&str>)> {
+        let href = self.href.as_deref()?;
+        Some((self.calendar, href, self.recurrence_id.as_deref()))
+    }
+}
+
+impl Item for Task {
+    fn id(&self) -> u64 {
+        self.id
+    }
+    fn home(&self) -> u64 {
+        self.list
+    }
+    fn remote(&self) -> Option<(u64, &str, Option<&str>)> {
+        Some((self.list, self.href.as_deref()?, None))
+    }
+}
 
 /// Puts what changed from `before` to `after` into each of `steps`. What a
 /// step has otherwise than `before`, because it was changed here since,
-/// stays; only where both changed the same thing does `after` win.
+/// stays; only where both changed the same thing does `after` win. So what
+/// a server sent stands: undo then sends nothing that writes over it.
 pub fn carry(before: &Data, after: &Data, steps: &mut [Data]) {
     if steps.is_empty() {
         return;
@@ -55,6 +103,16 @@ pub fn carry(before: &Data, after: &Data, steps: &mut [Data]) {
         events.apply(&mut step.events, |e| has.contains(&e.calendar));
         let has: HashSet<u64> = step.lists.iter().map(|l| l.id).collect();
         tasks.apply(&mut step.tasks, |t| t.list == 0 || has.contains(&t.list));
+        // what a step still has in a calendar or list that is gone is where
+        // it is now, or gone as well, with the blocks of such a task
+        rehome(&mut step.frames, &after.frames, &calendars.gone);
+        rehome(&mut step.events, &after.events, &calendars.gone);
+        let lost = rehome(&mut step.tasks, &after.tasks, &lists.gone);
+        if !lost.is_empty() {
+            let kept: HashSet<u64> = after.events.iter().map(|e| e.id).collect();
+            step.events
+                .retain(|e| e.task_id.is_none_or(|t| !lost.contains(&t)) || kept.contains(&e.id));
+        }
         if prefs.0 != prefs.1 {
             if let Some(p) = merged(&step.prefs, &prefs.0, &prefs.1) {
                 step.prefs = p;
@@ -65,8 +123,31 @@ pub fn carry(before: &Data, after: &Data, steps: &mut [Data]) {
     }
 }
 
+/// Deals with what is in a home that is `gone`; gives the ids of what went.
+fn rehome<T: Item>(step: &mut Vec<T>, after: &[T], gone: &HashSet<u64>) -> HashSet<u64> {
+    let mut lost = HashSet::new();
+    if gone.is_empty() {
+        return lost;
+    }
+    step.retain_mut(|x| {
+        if !gone.contains(&x.home()) {
+            return true;
+        }
+        match after.iter().find(|a| a.id() == x.id()) {
+            Some(now) => *x = now.clone(),
+            None => {
+                lost.insert(x.id());
+                return false;
+            }
+        }
+        true
+    });
+    lost
+}
+
 /// The items that are new, changed or gone.
 struct Changes<'a, T> {
+    after: &'a [T],
     new: Vec<&'a T>,
     changed: HashMap<u64, (&'a T, &'a T)>,
     gone: HashSet<u64>,
@@ -86,6 +167,7 @@ impl<'a, T: Item> Changes<'a, T> {
             }
         }
         Changes {
+            after,
             new,
             changed,
             gone: old.into_keys().collect(),
@@ -105,7 +187,15 @@ impl<'a, T: Item> Changes<'a, T> {
                     Some((*new).clone())
                 } else {
                     let json = |x: &T| serde_json::to_value(x).unwrap_or_default();
-                    merged(x, &json(old), &json(new))
+                    let (old, new) = (json(old), json(new));
+                    let mut mine = json(x);
+                    merge(&mut mine, &old, &new);
+                    if T::TOGETHER.iter().any(|k| old.get(k) != new.get(k)) {
+                        for k in T::TOGETHER {
+                            mine[*k] = new[*k].clone();
+                        }
+                    }
+                    serde_json::from_value(mine).ok()
                 };
                 if let Some(next) = next.filter(&fits) {
                     *x = next;
@@ -113,6 +203,13 @@ impl<'a, T: Item> Changes<'a, T> {
             }
         }
         if !self.new.is_empty() {
+            // deleted here in this step, and back from the server under a
+            // new id: the server's takes its place, or it would be there twice
+            let here: HashSet<u64> = self.after.iter().map(Item::id).collect();
+            let back: HashSet<_> = self.new.iter().filter_map(|x| x.remote()).collect();
+            step.retain(|x| {
+                here.contains(&x.id()) || x.remote().is_none_or(|r| !back.contains(&r))
+            });
             let have: HashSet<u64> = step.iter().map(Item::id).collect();
             step.extend(
                 self.new

@@ -1199,15 +1199,27 @@ impl App {
             let open = self.data.prefs.sidebar_open;
             let now = std::mem::replace(&mut self.data, d);
             self.data.prefs.sidebar_open = open;
-            // what still has to be deleted on a server is not the step's: an
-            // event that comes back does so as a new one, see `Shadow::note`
+            // what still has to be deleted on a server is not the step's,
+            // but for what the step brings back
             self.data.outbox = now.outbox;
+            if self.shadow.take_back(&mut self.data, &self.sync.syncing) {
+                self.outbox_changed = Some(f64::NAN);
+            }
             self.data.dropped = now.dropped;
             self.data.next_id = self.data.next_id.max(now.next_id);
             // the steps before this one know nothing of it
             self.settled = self.data.clone();
             self.selected = None;
             self.commit();
+            // the private link of a calendar that is back was forgotten
+            let back: Vec<u64> = self
+                .data
+                .calendars
+                .iter()
+                .filter(|c| c.url_secret && !now.calendars.iter().any(|n| n.id == c.id))
+                .map(|c| c.id)
+                .collect();
+            self.keep_links_of(ctx, &back);
             self.say(ctx, tr("Undone"), false);
         }
     }
