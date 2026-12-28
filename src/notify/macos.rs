@@ -130,7 +130,9 @@ impl Inner {
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(&note.title));
         content.setBody(&NSString::from_str(&note.body));
-        content.setSound(Some(&UNNotificationSound::defaultSound()));
+        if !note.quiet {
+            content.setSound(Some(&UNNotificationSound::defaultSound()));
+        }
         content.setCategoryIdentifier(&NSString::from_str(&c.set_of(&note)));
         let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
             &NSString::from_str(&note.key),

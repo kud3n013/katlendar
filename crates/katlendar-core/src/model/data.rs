@@ -28,6 +28,9 @@ pub struct Data {
     /// tasks a sync dropped whose blocks wait to hear what became of them
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dropped: Vec<DroppedTask>,
+    /// the focus timer, and the time worked on tasks
+    #[serde(default, skip_serializing_if = "crate::focus::Focus::is_new")]
+    pub focus: crate::focus::Focus,
     /// settings live in config.json; this stays readable for old data files
     #[serde(default, skip_serializing)]
     pub prefs: Prefs,
@@ -630,6 +633,7 @@ impl Data {
         d.migrate_places();
         d.forget_google_spots();
         d.fold_block_notes();
+        d.focus.prune(&d.tasks, &d.events, &d.dropped);
         Some(d)
     }
     /// A block shows its task's name and note. Older blocks could hold a

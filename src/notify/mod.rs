@@ -41,6 +41,8 @@ pub struct Note {
     pub title: String,
     pub body: String,
     pub buttons: Vec<Button>,
+    /// shown without a sound
+    pub quiet: bool,
 }
 
 /// A button on a notification. At most three: more don't fit everywhere.

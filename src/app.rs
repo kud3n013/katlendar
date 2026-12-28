@@ -571,6 +571,8 @@ pub struct App {
     pub remind: Option<crate::reminding::Reminding>,
     /// when the app started, for `sync_time`
     pub started: std::time::Instant,
+    /// what the window shows of the focus timer beside its data
+    pub focus: crate::focus::Shown,
 }
 
 /// The local HTTP API as the window runs it.
@@ -930,6 +932,7 @@ impl App {
             remind: None,
             waker: Default::default(),
             started: std::time::Instant::now(),
+            focus: Default::default(),
         };
         if app.shot.is_none() {
             app.remind = Some(crate::reminding::Reminding::start(app.waker.clone()));
@@ -1061,6 +1064,9 @@ impl App {
                     after_min: 30,
                 });
             }
+        }
+        if let Some(what) = aid.focus.as_ref().filter(|_| app.shot.is_some()) {
+            app.focus_demo(what);
         }
         if app.shot.is_some() && aid.plan {
             let now = App::now();
@@ -1316,6 +1322,7 @@ impl App {
             // undo puts back the calendar and tasks, not the panel
             let open = self.data.prefs.sidebar_open;
             let now = std::mem::replace(&mut self.data, d);
+            let ticked = now.focus_ticked();
             self.data.prefs.sidebar_open = open;
             // what still has to be deleted on a server is not the step's,
             // but for what the step brings back
@@ -1324,6 +1331,13 @@ impl App {
                 self.outbox_changed = Some(f64::NAN);
             }
             self.data.dropped = now.dropped;
+            // the focus timer goes on: time that passed can't be undone, but
+            // a tick that ended it can
+            self.data.focus = now.focus;
+            if ticked {
+                self.data
+                    .focus_go_on(katlendar_core::focus::instant(Self::now()));
+            }
             self.data.next_id = self.data.next_id.max(now.next_id);
             // the steps before this one know nothing of it
             self.settled = self.data.clone();
@@ -1833,6 +1847,12 @@ impl App {
     /// Runs a command through the same undo and save path as a GUI action,
     /// using the caller's time (the IPC request carries one).
     pub fn act_at(&mut self, cmd: Command, now: NaiveDateTime) -> Result<Outcome, Refusal> {
+        if matches!(cmd, Command::Focus { .. }) {
+            // the focus timer is no part of what an undo puts back
+            let r = self.data.run(cmd, now);
+            self.save();
+            return r;
+        }
         self.snapshot();
         let r = self.data.run(cmd, now);
         match r {

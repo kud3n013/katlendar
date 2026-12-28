@@ -92,6 +92,8 @@ impl Store {
                 kind: std::io::ErrorKind::InvalidData,
             }));
         }
+        // the focus timer notices what became of its task and block
+        self.data.focus_settle(crate::focus::instant(now), false);
         self.save().map_err(StoreError::Storage)?;
         Ok(out)
     }
