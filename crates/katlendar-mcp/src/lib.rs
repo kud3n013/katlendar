@@ -400,7 +400,7 @@ impl KatlendarMcp {
     }
     #[tool(
         name = "plan_preview",
-        description = "Preview automatic planning without saving. It simulates the core planner and returns a structured Planned outcome or refusal. Always preview before plan_apply when proposing changes."
+        description = "Preview automatic planning without saving. It simulates the core planner and returns a structured Planned outcome or refusal: made (new sessions), moved (sessions of flexible tasks with another time), late (of both, those after their due date) and left (tasks without a good time). Always preview before plan_apply when proposing changes."
     )]
     pub async fn plan_preview(
         &self,

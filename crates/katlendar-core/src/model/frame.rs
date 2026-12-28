@@ -21,6 +21,10 @@ impl FrameFilter {
     pub fn is_empty(&self) -> bool {
         self.lists.is_empty() && self.tags.is_empty() && self.max_min.is_none()
     }
+    /// Whether it asks for tasks of a list or with a tag, rather than any.
+    pub fn asks(&self) -> bool {
+        !self.lists.is_empty() || !self.tags.is_empty()
+    }
     /// How many conditions it sets; the more, the more specific.
     pub fn specificity(&self) -> usize {
         usize::from(!self.lists.is_empty())

@@ -77,7 +77,12 @@ fn gui_first_client_uses_live_ipc_for_read_and_write() {
             .poll(|request| {
                 handled.push(request.clone());
                 Response::Run {
-                    result: Ok(Outcome::Planned { made: 0, left: 0 }),
+                    result: Ok(Outcome::Planned {
+                        made: 0,
+                        left: 0,
+                        moved: 0,
+                        late: 0,
+                    }),
                 }
             })
             .unwrap()
@@ -88,7 +93,12 @@ fn gui_first_client_uses_live_ipc_for_read_and_write() {
     }
     assert_eq!(
         write.join().unwrap().unwrap(),
-        Outcome::Planned { made: 0, left: 0 }
+        Outcome::Planned {
+            made: 0,
+            left: 0,
+            moved: 0,
+            late: 0,
+        }
     );
     assert!(matches!(
         handled.last(),
