@@ -20,10 +20,12 @@ mod general;
 mod info;
 mod maps;
 mod mcp;
+mod notifications;
 mod planner;
 mod quick_add;
 mod shortcuts;
 mod tags;
+mod vault;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
@@ -37,6 +39,7 @@ pub enum Page {
     Colors,
     Planner,
     Frames,
+    Notifications,
     QuickAdd,
     Maps,
     Mcp,
@@ -53,7 +56,7 @@ const ROW_H: f32 = 36.0;
 const ROW2_H: f32 = 56.0;
 
 /// The order pages are listed in search results.
-const SEARCH_ORDER: [(Page, &str); 14] = [
+const SEARCH_ORDER: [(Page, &str); 15] = [
     (Page::General, later("General")),
     (Page::Appearance, later("Appearance")),
     (Page::ActiveCalendars, later("Active calendars")),
@@ -62,6 +65,7 @@ const SEARCH_ORDER: [(Page, &str); 14] = [
     (Page::Colors, later("Colours")),
     (Page::Planner, later("Planner")),
     (Page::Frames, later("Frames")),
+    (Page::Notifications, later("Notifications")),
     (Page::QuickAdd, later("Quick add")),
     (Page::Calendars, later("Calendars")),
     (Page::Maps, later("Maps")),
@@ -906,6 +910,7 @@ impl App {
                                 (Page::Colors, icons::BLEND, tr("Colours")),
                                 (Page::Planner, icons::SHUFFLE, tr("Planner")),
                                 (Page::Frames, icons::CLOCK, tr("Frames")),
+                                (Page::Notifications, icons::BELL, tr("Notifications")),
                                 (Page::QuickAdd, icons::KEYBOARD, tr("Quick add")),
                             ],
                         ),
@@ -998,6 +1003,7 @@ impl App {
                                 Page::Appearance => self.page_appearance(ui),
                                 Page::Planner => self.page_planner(ui),
                                 Page::Frames => self.page_frames(ui),
+                                Page::Notifications => self.page_notifications(ui),
                                 Page::QuickAdd => self.page_quick_add(ui),
                                 Page::ActiveCalendars => self.page_active(ui),
                                 Page::Lists => self.page_lists(ui),
@@ -1046,6 +1052,7 @@ impl App {
                 Page::Appearance => self.page_appearance(ui),
                 Page::Planner => self.page_planner(ui),
                 Page::Frames => self.page_frames(ui),
+                Page::Notifications => self.page_notifications(ui),
                 Page::QuickAdd => self.page_quick_add(ui),
                 Page::ActiveCalendars => self.page_active(ui),
                 Page::Lists => self.page_lists(ui),

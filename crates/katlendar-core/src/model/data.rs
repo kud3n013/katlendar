@@ -394,7 +394,7 @@ static TEMP_SERIAL: AtomicU64 = AtomicU64::new(0);
 /// Replaces `p` without ever writing a partial JSON document at `p`.
 /// Unix rename is an atomic replacement. Windows uses MoveFileEx with
 /// replacement enabled because std::fs::rename refuses an existing target.
-pub(super) fn write_json_result(p: &Path, s: String) -> Result<(), StorageError> {
+pub(crate) fn write_json_result(p: &Path, s: String) -> Result<(), StorageError> {
     replace_file(p, &s, false)
 }
 
@@ -761,6 +761,11 @@ impl Data {
                 a.clickup = true;
             } else if server == todoist::API {
                 a.todoist = true;
+            } else if let Some(folder) = a.server.strip_prefix(crate::sync::vault::ADDRESS) {
+                a.vault = Some(VaultOptions {
+                    folder: folder.to_string(),
+                    ..Default::default()
+                });
             }
         }
     }
@@ -920,6 +925,7 @@ impl Data {
             e.recurrence_id = f.recurrence_id;
             e.href = f.href;
             e.etag = f.etag;
+            e.alarms = f.alarms;
             // a block's name, note and place are its task's
             if let Some(tid) = e.task_id {
                 let (title, notes, place) = (e.title.clone(), e.notes.clone(), e.place.clone());
@@ -945,6 +951,9 @@ impl Data {
             })
         });
         if d.full {
+            if let Some(c) = self.calendar_mut(cal) {
+                c.alarms_read = true;
+            }
             self.apply_full_in(cal, d.upserts, d.window);
         } else {
             if !d.changed.is_empty() {
@@ -1063,7 +1072,8 @@ impl Data {
             t.raw = f.raw;
             if let Some(x) = f.extra {
                 t.tags = x.tags;
-                t.duration_min = x.duration_min;
+                t.duration_min = x.duration_min.unwrap_or(t.duration_min);
+                t.earliest = x.earliest.unwrap_or(t.earliest);
                 t.parent_href = x.parent;
             }
             let id = t.id;
