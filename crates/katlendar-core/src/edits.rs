@@ -51,6 +51,64 @@ impl Shadow {
         }
     }
 
+    /// After an undo, before `note`: what came back and was still waiting to
+    /// be deleted on its server is not deleted, and is no new one there
+    /// either. Not in the calendars and lists that are `busy` with a sync,
+    /// where the deletion may be on its way; `note` then makes it a new one.
+    /// True when something is waiting to be sent.
+    pub fn take_back(&mut self, data: &mut Data, busy: &HashSet<u64>) -> bool {
+        let waiting: HashMap<(u64, String), Option<String>> = data
+            .outbox
+            .iter()
+            .filter(|d| !busy.contains(&d.calendar))
+            .map(|d| ((d.calendar, d.href.clone()), d.etag.clone()))
+            .collect();
+        let mut back = HashSet::new();
+        // where it was moved to meanwhile, if the server has it there
+        let mut moved = vec![];
+        for e in &mut data.events {
+            let Some(key) = e.href.clone().map(|h| (e.calendar, h)) else {
+                continue;
+            };
+            let Some(etag) = waiting.get(&key) else {
+                continue;
+            };
+            e.etag = etag.clone();
+            back.insert(key);
+            let old = self.events.insert(e.id, e.clone());
+            moved.extend(old.filter(|o| o.calendar != e.calendar).and_then(|o| {
+                Some(PendingDelete {
+                    calendar: o.calendar,
+                    href: o.href?,
+                    etag: o.etag,
+                })
+            }));
+        }
+        for t in &mut data.tasks {
+            let Some(key) = t.href.clone().map(|h| (t.list, h)) else {
+                continue;
+            };
+            let Some(etag) = waiting.get(&key) else {
+                continue;
+            };
+            t.etag = etag.clone();
+            back.insert(key);
+            let old = self.tasks.insert(t.id, t.clone());
+            moved.extend(old.filter(|o| o.list != t.list).and_then(|o| {
+                Some(PendingDelete {
+                    calendar: o.list,
+                    href: o.href?,
+                    etag: o.etag,
+                })
+            }));
+        }
+        data.outbox
+            .retain(|d| !back.contains(&(d.calendar, d.href.clone())));
+        let more = !moved.is_empty();
+        data.outbox.extend(moved);
+        more
+    }
+
     /// Finds what was changed here in calendars and lists that sync both
     /// ways, and marks it to be sent: changed and new items are flagged,
     /// deleted ones go into the outbox. Then remembers the data as it is

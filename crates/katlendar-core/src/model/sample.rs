@@ -5,6 +5,32 @@ use chrono::{Duration, NaiveDate};
 
 impl Data {
     /// Neutral sample content for a first start.
+    /// What the window starts with when the data can't be read: one empty
+    /// calendar.
+    pub fn blank() -> Data {
+        // ids no earlier data has given out: a password in the keyring is
+        // kept under its account's id, and the old data may come back
+        let next_id = chrono::Utc::now().timestamp().max(0) as u64;
+        Data {
+            events: vec![],
+            tasks: vec![],
+            calendars: vec![Calendar {
+                id: next_id,
+                name: "Personal".into(),
+                color: [0x35, 0x85, 0xe1],
+                visible: true,
+                ..Default::default()
+            }],
+            lists: vec![],
+            frames: vec![],
+            accounts: vec![],
+            outbox: vec![],
+            dropped: vec![],
+            prefs: Prefs::default(),
+            next_id,
+        }
+    }
+
     pub fn sample(today: NaiveDate) -> Data {
         let lists = vec![
             TaskList {

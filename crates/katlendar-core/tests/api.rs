@@ -175,6 +175,44 @@ fn a_store_saves_each_change_and_keeps_one_writer() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The window sets such a file aside and says so. A command that did it
+/// first would leave the person without a word.
+#[test]
+fn a_store_leaves_settings_it_cannot_read_to_the_window() {
+    let dir = std::env::temp_dir().join(format!("katlendar-settings-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (data_file, config_file) = (dir.join("data.json"), dir.join("config.json"));
+    Data::sample(day()).save_to(&data_file, &config_file);
+    let bad = r#"{"hour12": true, "theme": "HighContrast"}"#;
+    std::fs::write(&config_file, bad).unwrap();
+    let mut store = Store::open_at(data_file.clone(), config_file.clone()).unwrap();
+    assert!(store.data.prefs.hour12);
+    let id = open_task(&store.data);
+    store.run(Command::DeleteTask { id }, at(9, 0)).unwrap();
+    // a setting can't be saved without writing over the file
+    let calendar = store.data.calendars[1].id;
+    let set = store.run(Command::SetDefaultCalendar { id: calendar }, at(9, 0));
+    assert!(set.is_err() && store.data.prefs.default_calendar.is_none());
+    drop(store);
+    assert_eq!(std::fs::read_to_string(&config_file).unwrap(), bad);
+    assert_eq!(
+        std::fs::read_dir(&dir)
+            .unwrap()
+            .filter(|e| e
+                .as_ref()
+                .unwrap()
+                .path()
+                .to_string_lossy()
+                .contains("unreadable"))
+            .count(),
+        0
+    );
+    let (again, _) = Data::open(&data_file, &config_file).unwrap();
+    assert!(again.task(id).is_none(), "the calendar and tasks are saved");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_store_refuses_to_write_without_a_lock() {
     let dir =

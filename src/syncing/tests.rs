@@ -692,10 +692,10 @@ fn an_event_deleted_and_brought_back_is_there_once() {
     app.act(Command::DeleteEvent { id: 500 }).unwrap();
     assert_eq!(app.data.outbox.len(), 1);
     app.do_undo(&ctx);
-    // it goes to the server as a new one, so the old one has to go there
+    // the deletion was not sent yet, so there is nothing to say
     let e = app.data.event(500).unwrap();
-    assert!(e.dirty && e.href.is_none());
-    assert_eq!(app.data.outbox.len(), 1);
+    assert!(!e.dirty && e.href.is_some());
+    assert!(app.data.outbox.is_empty());
 }
 
 #[test]
@@ -794,4 +794,48 @@ fn an_edit_saved_as_it_is_typed_is_one_step() {
     app.do_undo(&ctx);
     assert_eq!(app.data.lists[0].name, was);
     assert!(app.undo.is_empty());
+}
+
+#[test]
+fn undo_brings_back_no_spot_from_google() {
+    let ctx = egui::Context::default();
+    let mut app = synced_app();
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 17).unwrap();
+    // a data file from before spots from Google were let go
+    let mut old = app.data.clone();
+    old.event_mut(500).unwrap().place = Some(crate::model::Place {
+        text: "Corner café".into(),
+        geo: Some((48.8566, 2.3522)),
+        google_id: Some("PID".into()),
+        geo_from_google: Some(day),
+    });
+    app.data = crate::model::Data::from_json(&serde_json::to_string(&old).unwrap()).unwrap();
+    app.commit();
+    app.snapshot();
+    app.data.event_mut(500).unwrap().place = None;
+    app.commit();
+    from_server(&mut app, |d| {
+        d.event_mut(500).unwrap().title = "Renamed there".into();
+    });
+    app.do_undo(&ctx);
+    let e = app.data.event(500).unwrap();
+    assert_eq!(e.title, "Renamed there");
+    let p = e.place.as_ref().unwrap();
+    assert_eq!((p.google_id.as_deref(), p.geo), (Some("PID"), None));
+}
+
+/// Started over with an empty calendar, nothing tells a server to delete
+/// what is no longer here, and a calendar signed in to again fills up.
+#[test]
+fn an_empty_start_after_an_unreadable_file_deletes_nothing_on_a_server() {
+    let ctx = egui::Context::default();
+    let mut app = synced_app();
+    let old = std::mem::replace(&mut app.data, crate::model::Data::blank());
+    app.synced_on_start = false;
+    app.poll_sync(&ctx);
+    app.commit();
+    assert!(app.data.outbox.is_empty() && app.outbox_changed.is_none());
+    let ids: Vec<u64> = old.accounts.iter().map(|a| a.id).collect();
+    let id = app.data.new_id();
+    assert!(!ids.contains(&id), "its password is kept under a new name");
 }

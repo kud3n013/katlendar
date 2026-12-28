@@ -14,6 +14,8 @@ mod run;
 mod take;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod undo_tests;
 
 /// What a background thread hands back to the window.
 pub enum SyncDone {

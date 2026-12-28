@@ -154,9 +154,9 @@ impl App {
                 self.data.prefs.map_provider,
             );
             ui.end_row();
-            if let Some(spot) = ed.task.place.as_ref().and_then(|p| p.geo) {
+            if let Some(spot) = ed.task.place.as_ref().and_then(|p| p.map_spot()) {
                 ui.label("");
-                place_map(ui, "task", spot, self.data.prefs.map_provider);
+                place_map(ui, "task", spot);
                 ui.end_row();
             }
             label(ui, tr("Duration"));
@@ -206,7 +206,7 @@ impl App {
         }
     }
 
-    fn finish_task_edit(
+    pub(crate) fn finish_task_edit(
         &mut self,
         ctx: &egui::Context,
         mut ed: TaskEdit,
@@ -218,6 +218,7 @@ impl App {
         if save {
             if ed.read_text().is_err() {
                 self.warn(ctx, tr("The due date should look like 2026-11-30"));
+                self.show_message_in(crate::Editor::Task.window_id());
                 self.task_editor = Some(ed);
                 return;
             }

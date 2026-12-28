@@ -4,19 +4,16 @@ use std::f64::consts::PI;
 
 use eframe::egui::{self, pos2, vec2, Color32, Pos2, Rect, Sense};
 
-use super::tiles::{tiles, TileId, ATTRIBUTION, COPYRIGHT, GOOGLE_ATTRIBUTION, GOOGLE_TERMS, TILE};
-use super::Source;
-use crate::icons;
-use crate::tr;
+use super::tiles::{tiles, TileId, ATTRIBUTION, COPYRIGHT, MAX_ZOOM, TILE};
+use crate::{icons, theme, tr};
 
 /// The furthest north and south Web Mercator draws: the world is square.
 const MAX_LAT: f64 = 85.051_128_78;
 const MIN_ZOOM: f64 = 1.0;
 /// Coarser tiles stand in for one not yet here, up to this many zooms out.
 const STAND_IN: u8 = 6;
-/// The ground tiles are drawn on, OpenStreetMap's own and Google's.
+/// The ground tiles are drawn on, OpenStreetMap's own.
 const LAND: Color32 = Color32::from_rgb(0xf2, 0xef, 0xe9);
-const GOOGLE_LAND: Color32 = Color32::from_rgb(0xf5, 0xf5, 0xf5);
 const PIN: Color32 = Color32::from_rgb(0xe5, 0x48, 0x4d);
 /// How far above its point the middle of the pin's head is.
 const PIN_HEAD: f32 = 17.0;
@@ -57,10 +54,11 @@ impl MapView {
         let (x, y) = world(self.center.0, self.center.1, self.zoom);
         self.center = spot(x - dx, y - dy, self.zoom);
     }
-    /// Zooms by `dz` steps, no closer than `max`, keeping the spot `off`
-    /// points from the middle where it is: under the pointer, for a scroll.
-    pub fn zoom_by(&mut self, dz: f64, off: (f64, f64), max: u8) {
-        let z = (self.zoom + dz).clamp(MIN_ZOOM, (max as f64).max(MIN_ZOOM));
+    /// Zooms by `dz` steps, no closer than the tiles go, keeping the spot
+    /// `off` points from the middle where it is: under the pointer, for a
+    /// scroll.
+    pub fn zoom_by(&mut self, dz: f64, off: (f64, f64)) {
+        let z = (self.zoom + dz).clamp(MIN_ZOOM, MAX_ZOOM as f64);
         let (x, y) = world(self.center.0, self.center.1, self.zoom);
         let f = (z - self.zoom).exp2();
         self.center = spot((x + off.0) * f - off.0, (y + off.1) * f - off.1, z);
@@ -75,28 +73,26 @@ pub struct MapResponse {
     pub pin_moved: Option<(f64, f64)>,
 }
 
-/// Draws the map from `src` in `size`, with `pin` on it. A drag moves
+/// Draws the map in `size`, with `pin` on it. A drag moves
 /// it; scrolling, a double click and the buttons zoom.
 pub fn show(
     ui: &mut egui::Ui,
-    src: Source,
     view: &mut MapView,
     pin: Option<(f64, f64)>,
     size: egui::Vec2,
 ) -> MapResponse {
-    draw(ui, src, view, pin, size, false)
+    draw(ui, view, pin, size, false)
 }
 
 /// A map as [`show`] draws it, whose pin can be picked up and put down
 /// somewhere else.
 pub fn pick(
     ui: &mut egui::Ui,
-    src: Source,
     view: &mut MapView,
     pin: Option<(f64, f64)>,
     size: egui::Vec2,
 ) -> MapResponse {
-    draw(ui, src, view, pin, size, true)
+    draw(ui, view, pin, size, true)
 }
 
 /// Where on the screen a spot is, on a map whose middle is at `mid`:
@@ -121,18 +117,12 @@ fn at_point(view: &MapView, mid: Pos2, p: Pos2) -> (f64, f64) {
 
 fn draw(
     ui: &mut egui::Ui,
-    src: Source,
     view: &mut MapView,
     pin: Option<(f64, f64)>,
     size: egui::Vec2,
     movable: bool,
 ) -> MapResponse {
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
-    let max = src.max_zoom();
-    // a view from a closer map, when the map in use has changed
-    if view.zoom > max as f64 {
-        view.zoom_by(max as f64 - view.zoom, (0.0, 0.0), max);
-    }
     let mid = rect.center();
     let off = |p: Pos2| ((p.x - mid.x) as f64, (p.y - mid.y) as f64);
     // a pin being dragged: how far its point is from the pointer
@@ -177,12 +167,12 @@ fn draw(
         let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta.y, i.zoom_delta()));
         let dz = scroll as f64 / 120.0 + (pinch as f64).log2();
         if dz != 0.0 {
-            view.zoom_by(dz, off(p), max);
+            view.zoom_by(dz, off(p));
             // the scroll zoomed the map, so the window around it stays put
             ui.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
         }
         if resp.double_clicked() {
-            view.zoom_by(1.0, off(p), max);
+            view.zoom_by(1.0, off(p));
         }
         if movable
             && held.is_none()
@@ -198,16 +188,19 @@ fn draw(
         .map(|p| at_point(view, mid, p));
 
     let painter = ui.painter_at(rect);
-    painter.rect_filled(
-        rect,
-        0.0,
-        if src == Source::Google {
-            GOOGLE_LAND
-        } else {
-            LAND
-        },
-    );
-    let area = draw_tiles(ui.ctx(), &painter, rect, view, src);
+    painter.rect_filled(rect, 0.0, LAND);
+    if !draw_tiles(ui.ctx(), &painter, rect, view) {
+        let ink = Color32::from_gray(80);
+        let font = egui::FontId::proportional(theme::size::SMALL);
+        let words = tr("The map can’t be loaded. Check the internet connection.");
+        let wrap = rect.width() - 24.0;
+        let mut job = egui::text::LayoutJob::simple(words.into(), font, ink, wrap);
+        job.halign = egui::Align::Center;
+        let galley = painter.layout_job(job);
+        // under the pin
+        let at = rect.center() + vec2(0.0, 10.0);
+        painter.galley(at, galley, ink);
+    }
     if let Some(tip) = pin_at {
         draw_pin(&painter, tip);
     }
@@ -229,10 +222,10 @@ fn draw(
             .clicked()
     };
     if button(ui, icons::PLUS, tr("Zoom in")) {
-        view.zoom_by(view.zoom.floor() + 1.0 - view.zoom, (0.0, 0.0), max);
+        view.zoom_by(view.zoom.floor() + 1.0 - view.zoom, (0.0, 0.0));
     }
     if button(ui, icons::MINUS, tr("Zoom out")) {
-        view.zoom_by(view.zoom.ceil() - 1.0 - view.zoom, (0.0, 0.0), max);
+        view.zoom_by(view.zoom.ceil() - 1.0 - view.zoom, (0.0, 0.0));
     }
     if let Some(p) = pin.filter(|p| {
         let (a, b) = (
@@ -245,34 +238,17 @@ fn draw(
             view.center = p;
         }
     }
-    let words = match src {
-        Source::Osm => ATTRIBUTION.to_string(),
-        Source::Google => match tiles(ui.ctx()).credit(area) {
-            Some(c) => format!("{GOOGLE_ATTRIBUTION} · {c}"),
-            None => GOOGLE_ATTRIBUTION.to_string(),
-        },
-    };
-    let link = if src == Source::Google {
-        GOOGLE_TERMS
-    } else {
-        COPYRIGHT
-    };
-    credit(ui, &painter, rect, resp.id, &words, link);
+    credit(ui, &painter, rect, resp.id);
     MapResponse { clicked, pin_moved }
 }
 
 /// The tiles under the view. Each is asked for nearest the middle last,
 /// so it comes first; while one is on its way a coarser one already here
-/// is drawn enlarged in its place. Gives back the tiles it covers.
-fn draw_tiles(
-    ctx: &egui::Context,
-    painter: &egui::Painter,
-    rect: Rect,
-    view: &MapView,
-    src: Source,
-) -> super::tiles::Area {
+/// is drawn enlarged in its place. False when nothing could be drawn, as
+/// without a connection.
+fn draw_tiles(ctx: &egui::Context, painter: &egui::Painter, rect: Rect, view: &MapView) -> bool {
     let tiles = tiles(ctx);
-    let z = view.zoom.round().clamp(0.0, src.max_zoom() as f64) as u8;
+    let z = view.zoom.round().clamp(0.0, MAX_ZOOM as f64) as u8;
     let scale = (view.zoom - z as f64).exp2();
     let (cx, cy) = world(view.center.0, view.center.1, z as f64);
     let n = 1i64 << z;
@@ -282,15 +258,6 @@ fn draw_tiles(
     );
     let range = |c: f64, h: f64| ((c - h) / TILE).floor() as i64..=((c + h) / TILE).floor() as i64;
     let mid = rect.center();
-    let (xs, ys) = (range(cx, half.0), range(cy, half.1));
-    let edge = |v: i64| v.clamp(0, n - 1) as u32;
-    // past the date line the whole width is shown
-    let (w, e) = if xs.end() - xs.start() + 1 >= n || *xs.start() < 0 || *xs.end() >= n {
-        (0, n as u32 - 1)
-    } else {
-        (edge(*xs.start()), edge(*xs.end()))
-    };
-    let area = (z, [w, edge(*ys.start()), e, edge(*ys.end())]);
     let mut wanted = Vec::new();
     for ty in range(cy, half.1) {
         if !(0..n).contains(&ty) {
@@ -303,7 +270,6 @@ fn draw_tiles(
             );
             let r = Rect::from_min_size(min, egui::Vec2::splat((TILE * scale) as f32));
             let id = TileId {
-                src,
                 z,
                 x: tx.rem_euclid(n) as u32,
                 y: ty as u32,
@@ -313,11 +279,14 @@ fn draw_tiles(
     }
     wanted.sort_by(|a, b| b.0.total_cmp(&a.0));
     let full = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+    let (mut drawn, mut failed) = (false, false);
     for (_, id, r) in wanted {
         if let Some(tex) = tiles.get(id) {
             painter.image(tex, r, full, Color32::WHITE);
+            drawn = true;
             continue;
         }
+        failed |= tiles.failed(id);
         let mut up = id;
         for k in 1..=STAND_IN.min(z) {
             up = up.parent().unwrap_or(up);
@@ -333,11 +302,12 @@ fn draw_tiles(
                     Rect::from_min_size(at, egui::Vec2::splat(1.0 / parts)),
                     Color32::WHITE,
                 );
+                drawn = true;
                 break;
             }
         }
     }
-    area
+    drawn || !failed
 }
 
 /// A pin with its point on `tip`.
@@ -370,18 +340,11 @@ fn draw_pin(painter: &egui::Painter, tip: Pos2) {
     painter.circle_filled(head, 3.0, Color32::WHITE);
 }
 
-/// Who the map is from, "© OpenStreetMap contributors" or "Google Maps"
-/// and its data's copyright, in the bottom right corner; it opens `link`.
-fn credit(
-    ui: &mut egui::Ui,
-    painter: &egui::Painter,
-    rect: Rect,
-    id: egui::Id,
-    words: &str,
-    link: &str,
-) {
+/// Who the map is from, in the bottom right corner; it opens the page
+/// that explains it.
+fn credit(ui: &mut egui::Ui, painter: &egui::Painter, rect: Rect, id: egui::Id) {
     let ink = Color32::from_gray(50);
-    let galley = painter.layout_no_wrap(words.into(), egui::FontId::proportional(10.0), ink);
+    let galley = painter.layout_no_wrap(ATTRIBUTION.into(), egui::FontId::proportional(10.0), ink);
     let pad = vec2(4.0, 1.0);
     let r = Rect::from_min_max(
         rect.right_bottom() - galley.size() - pad * 2.0,
@@ -393,9 +356,9 @@ fn credit(
     let resp = ui
         .interact(r, id.with("credit"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(link);
+        .on_hover_text(COPYRIGHT);
     if resp.clicked() {
-        crate::platform::open_url(link);
+        crate::platform::open_url(COPYRIGHT);
     }
 }
 
@@ -454,13 +417,7 @@ mod tests {
                 ..Default::default()
             };
             let mut out = ctx.run_ui(input, |ui| {
-                show(
-                    ui,
-                    Source::Osm,
-                    &mut view,
-                    Some((51.5, -0.12)),
-                    vec2(300.0, 160.0),
-                );
+                show(ui, &mut view, Some((51.5, -0.12)), vec2(300.0, 160.0));
             });
             // there is no painter to take the font textures
             out.textures_delta.clear();
@@ -528,13 +485,7 @@ mod tests {
                 ..Default::default()
             };
             let mut out = ctx.run_ui(input, |ui| {
-                let r = pick(
-                    ui,
-                    Source::Osm,
-                    &mut view,
-                    Some((51.5, -0.12)),
-                    vec2(300.0, 160.0),
-                );
+                let r = pick(ui, &mut view, Some((51.5, -0.12)), vec2(300.0, 160.0));
                 moved = moved.or(r.pin_moved);
             });
             out.textures_delta.clear();
@@ -589,14 +540,12 @@ mod tests {
             spot(x + off.0, y + off.1, v.zoom)
         };
         let before = under(&v);
-        v.zoom_by(1.5, off, 19);
+        v.zoom_by(1.5, off);
         assert_eq!(v.zoom, 13.5);
         let after = under(&v);
         assert!((before.0 - after.0).abs() < 1e-9 && (before.1 - after.1).abs() < 1e-9);
-        v.zoom_by(40.0, (0.0, 0.0), Source::Osm.max_zoom());
+        v.zoom_by(40.0, (0.0, 0.0));
         assert_eq!(v.zoom, 19.0, "no closer than the server draws");
-        v.zoom_by(40.0, (0.0, 0.0), Source::Google.max_zoom());
-        assert_eq!(v.zoom, 21.0);
         let mut w = MapView {
             center: (0.0, 0.0),
             zoom: 2.0,

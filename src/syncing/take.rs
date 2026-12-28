@@ -7,7 +7,10 @@ impl App {
     /// Takes in whatever the background work has finished.
     pub fn poll_sync(&mut self, ctx: &egui::Context) {
         let time = ctx.input(|i| i.time);
-        while let Ok(done) = self.sync_rx.try_recv() {
+        // not in the middle of a drag: the block would be taken for the
+        // server's where it is just then, and its move never be sent
+        let dragging = self.drag.is_some() && ctx.input(|i| i.pointer.any_down());
+        while let Some(done) = (!dragging).then(|| self.sync_rx.try_recv().ok()).flatten() {
             let before = self.data.clone();
             match done {
                 SyncDone::Update { res } => self.take_update(res),
@@ -192,9 +195,9 @@ impl App {
                     }
                 }
                 SyncDone::LinkKept { cal, res } => {
-                    // without a keyring the link stays in data.json, as before
-                    if let (Ok(()), Some(c)) = (res, self.data.calendar_mut(cal)) {
-                        c.url_secret = true;
+                    // without a keyring the link stays in data.json
+                    if let Some(c) = self.data.calendar_mut(cal) {
+                        c.url_secret = res.is_ok();
                     }
                 }
             }
@@ -240,7 +243,7 @@ impl App {
     pub fn take_report(&mut self, ctx: &egui::Context, report: sync::Report, time: f64) -> bool {
         let taken = self.sync.take(&mut self.data, report, Self::now(), time);
         if let Some(text) = taken.message() {
-            self.say(ctx, text, false);
+            self.say_later(ctx, text);
         }
         match taken {
             sync::Taken::Gone => return false,

@@ -421,6 +421,7 @@ impl App {
         heading(ui, tr("Manage integrations"));
         let mut refresh: Option<u64> = None;
         let mut remove: Option<u64> = None;
+        let mut ask: Option<Option<u64>> = None;
         let subs: Vec<(u64, Calendar)> = self
             .data
             .calendars
@@ -437,51 +438,60 @@ impl App {
         }
         for (i, c) in subs {
             let url = c.url.clone().unwrap_or_default();
+            let asked = self.confirm_remove == Some(i);
             ui.allocate_ui_with_layout(
                 vec2(ui.available_width(), 70.0),
                 Layout::right_to_left(Align::Center),
                 |ui| {
-                    ui.menu_button(
-                        RichText::new(icons::ELLIPSIS)
-                            .size(theme::size::TITLE)
-                            .color(muted),
-                        |ui| {
-                            let mut m = Menu::start(ui);
-                            if m.item(ui, icons::REFRESH, tr("Refresh"), false).clicked() {
-                                refresh = Some(i);
-                                ui.close();
-                            }
-                            m.line(ui);
-                            if m.item(ui, icons::TRASH, tr("Unsubscribe"), true).clicked() {
-                                remove = Some(i);
-                                ui.close();
-                            }
-                            m.end(ui);
-                        },
-                    );
-                    ui.add_space(theme::space::INSET);
-                    if self.sync.syncing.contains(&i) {
-                        ui.label(
-                            RichText::new(tr("Refreshing…"))
-                                .size(theme::size::UI)
-                                .color(muted),
-                        );
-                        ui.spinner();
-                    } else if let Some(e) = &c.error {
-                        ui.label(
-                            RichText::new(tr("Not connected"))
-                                .size(theme::size::UI)
-                                .color(theme::danger(ui.visuals().dark_mode)),
-                        )
-                        .on_hover_text(e);
-                    } else if c.last_sync.is_some() {
-                        ok_status(ui, tr("Connected"), theme::size::UI, muted);
+                    if asked {
+                        match row_question(ui, tr("Unsubscribe")) {
+                            Some(true) => remove = Some(i),
+                            Some(false) => ask = Some(None),
+                            None => {}
+                        }
                     } else {
-                        ui.label(
-                            RichText::new(tr("Waiting"))
-                                .size(theme::size::UI)
+                        ui.menu_button(
+                            RichText::new(icons::ELLIPSIS)
+                                .size(theme::size::TITLE)
                                 .color(muted),
+                            |ui| {
+                                let mut m = Menu::start(ui);
+                                if m.item(ui, icons::REFRESH, tr("Refresh"), false).clicked() {
+                                    refresh = Some(i);
+                                    ui.close();
+                                }
+                                m.line(ui);
+                                if m.item(ui, icons::TRASH, tr("Unsubscribe"), true).clicked() {
+                                    ask = Some(Some(i));
+                                    ui.close();
+                                }
+                                m.end(ui);
+                            },
                         );
+                        ui.add_space(theme::space::INSET);
+                        if self.sync.syncing.contains(&i) {
+                            ui.label(
+                                RichText::new(tr("Refreshing…"))
+                                    .size(theme::size::UI)
+                                    .color(muted),
+                            );
+                            ui.spinner();
+                        } else if let Some(e) = &c.error {
+                            ui.label(
+                                RichText::new(tr("Not connected"))
+                                    .size(theme::size::UI)
+                                    .color(theme::danger(ui.visuals().dark_mode)),
+                            )
+                            .on_hover_text(e);
+                        } else if c.last_sync.is_some() {
+                            ok_status(ui, tr("Connected"), theme::size::UI, muted);
+                        } else {
+                            ui.label(
+                                RichText::new(tr("Waiting"))
+                                    .size(theme::size::UI)
+                                    .color(muted),
+                            );
+                        }
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         let (r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
@@ -519,7 +529,10 @@ impl App {
                     });
                 },
             );
-            if let Some(e) = &c.error {
+            if asked {
+                leaving_note(ui, &self.data.leaves_with_calendar(i));
+                ui.add_space(theme::space::SNUG);
+            } else if let Some(e) = &c.error {
                 ui.add(
                     egui::Label::new(
                         RichText::new(e)
@@ -535,8 +548,11 @@ impl App {
         if let Some(id) = refresh {
             self.sync_feed(ctx, id);
         }
+        if let Some(a) = ask {
+            self.confirm_remove = a;
+        }
         if let Some(i) = remove {
-            let _ = self.drop_calendar(i);
+            self.drop_calendar(ctx, i);
         }
         self.accounts_section(ui, ctx);
     }
@@ -546,6 +562,7 @@ impl App {
         let (muted, border) = (self.pal.muted, self.pal.border);
         let mut sync_now: Option<u64> = None;
         let mut remove: Option<u64> = None;
+        let mut ask: Option<Option<u64>> = None;
         let mut changed = false;
         // a calendar whose tasks are to be brought in, or no longer
         let mut tasks_toggle: Option<(u64, bool)> = None;
@@ -565,13 +582,20 @@ impl App {
             .cloned()
             .collect();
         for a in &accounts {
+            let asked = self.confirm_remove == Some(a.id);
             ui.add_space(theme::space::SNUG);
             // the status and menu first; the name takes what is left
             ui.allocate_ui_with_layout(
                 vec2(ui.available_width(), 64.0),
                 Layout::right_to_left(Align::Center),
                 |ui| {
-                    {
+                    if asked {
+                        match row_question(ui, tr("Sign out and remove")) {
+                            Some(true) => remove = Some(a.id),
+                            Some(false) => ask = Some(None),
+                            None => {}
+                        }
+                    } else {
                         ui.menu_button(
                             RichText::new(icons::ELLIPSIS)
                                 .size(theme::size::TITLE)
@@ -586,7 +610,7 @@ impl App {
                                 if m.item(ui, icons::TRASH, tr("Sign out and remove"), true)
                                     .clicked()
                                 {
-                                    remove = Some(a.id);
+                                    ask = Some(Some(a.id));
                                     ui.close();
                                 }
                                 m.end(ui);
@@ -657,7 +681,10 @@ impl App {
                     });
                 },
             );
-            if let Some(e) = &a.error {
+            if asked {
+                leaving_note(ui, &self.data.leaves_with_account(a.id));
+                ui.add_space(theme::space::SNUG);
+            } else if let Some(e) = &a.error {
                 ui.add(
                     egui::Label::new(
                         RichText::new(e)
@@ -769,8 +796,11 @@ impl App {
             self.sync.backoff.remove(&id);
             self.sync_account(ctx, id, None);
         }
+        if let Some(a) = ask {
+            self.confirm_remove = a;
+        }
         if let Some(id) = remove {
-            self.remove_account(id);
+            self.remove_account(ctx, id);
         }
         ui.add_space(theme::space::INSET);
         crate::controls::checkbox(ui, &mut self.data.prefs.plaintext_secrets, RichText::new(tr("Keep passwords in a file when no keyring is running")).size(theme::size::BODY))
@@ -802,15 +832,8 @@ mod tests {
     use super::*;
     use egui_kittest::{kittest::Queryable, Harness};
 
-    #[test]
-    fn an_accounts_menu_ends_with_the_removing_row() {
-        let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
-        app.data.accounts.push(Account {
-            id: 900,
-            home: Some("https://cloud.example.org/".into()),
-            ..Default::default()
-        });
-        let mut h = Harness::builder()
+    fn page(app: App) -> Harness<'static, App> {
+        Harness::builder()
             .with_size(vec2(1100.0, 900.0))
             .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
             .with_accessibility_check(false)
@@ -820,7 +843,29 @@ mod tests {
                     app.page_calendars(ui, &ctx);
                 },
                 app,
-            );
+            )
+    }
+
+    #[test]
+    fn an_accounts_menu_ends_with_the_removing_row_which_asks() {
+        let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
+        app.data.accounts.push(Account {
+            id: 900,
+            username: "sam".into(),
+            server: "https://cloud.example.org".into(),
+            home: Some("https://cloud.example.org/".into()),
+            ..Default::default()
+        });
+        app.data.calendars.push(Calendar {
+            id: 901,
+            account: Some(900),
+            ..Default::default()
+        });
+        let e = app.data.events.iter_mut().find(|e| e.task_id.is_none());
+        let e = e.unwrap();
+        (e.calendar, e.dirty) = (901, true);
+        app.reshadow();
+        let mut h = page(app);
         h.run_steps(3);
         h.get_by_label("Calendars");
         h.get_by_label(icons::ELLIPSIS).click();
@@ -830,6 +875,83 @@ mod tests {
         assert!(sync.max.y < remove.min.y);
         h.get_by_label_contains("Sign out and remove").click();
         h.run_steps(3);
-        assert!(h.state().data.accounts.is_empty());
+        assert_eq!(h.state().data.accounts.len(), 1, "it asks first");
+        h.get_by_label_contains("1 calendar with 1 event");
+        h.get_by_label("1 change was not sent yet and will be lost.");
+        h.get_by_label("Cancel").click();
+        h.run_steps(3);
+        assert_eq!(h.state().data.accounts.len(), 1);
+        assert!(h.query_by_label("Cancel").is_none());
+
+        h.get_by_label(icons::ELLIPSIS).click();
+        h.run_steps(3);
+        h.get_by_label_contains("Sign out and remove").click();
+        h.run_steps(3);
+        h.get_by_label("Sign out and remove").click();
+        h.run_steps(3);
+        let app = h.state();
+        assert!(app.data.accounts.is_empty() && app.data.calendar(901).is_none());
+        let told = app.toast.as_ref().expect("a message");
+        assert_eq!(told.text, "Signed out of sam @ cloud.example.org");
+        assert!(!told.undo, "its password is gone, so there is no undo");
+        assert!(app.data.outbox.is_empty(), "nothing is deleted there");
+    }
+
+    /// The same question on both pages that can unsubscribe.
+    #[test]
+    fn unsubscribing_asks_alike_on_both_pages_and_can_be_undone() {
+        for active in [false, true] {
+            let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
+            app.data.calendars.push(Calendar {
+                id: 940,
+                name: "Football".into(),
+                url: Some("https://example.org/f.ics".into()),
+                read_only: true,
+                ..Default::default()
+            });
+            app.data.events[0].calendar = 940;
+            let events = app.data.events.len();
+            app.commit();
+            let mut h = if active {
+                app.confirm_remove = Some(940);
+                Harness::builder()
+                    .with_size(vec2(1100.0, 900.0))
+                    .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+                    .with_accessibility_check(false)
+                    .build_ui_state(|ui, app: &mut App| app.page_active(ui), app)
+            } else {
+                page(app)
+            };
+            h.run_steps(3);
+            if !active {
+                h.get_by_label(icons::ELLIPSIS).click();
+                h.run_steps(3);
+                h.get_by_label_contains("Unsubscribe").click();
+                h.run_steps(3);
+            }
+            assert!(h.state().data.calendar(940).is_some(), "it asks first");
+            h.get_by_label(
+                "This removes its 1 event from Katlendar. The calendar itself stays where it is.",
+            );
+            let (no, yes) = ("Cancel", "Unsubscribe");
+            // the row's own buttons, beside each other
+            let cancel = h.get_by_label(no).rect();
+            let all = h.get_all_by_label(yes);
+            let danger = all
+                .into_iter()
+                .find(|n| (n.rect().center().y - cancel.center().y).abs() < 2.0)
+                .expect("the question's button");
+            assert!(danger.rect().max.x <= cancel.min.x);
+            danger.click();
+            h.run_steps(3);
+            let app = h.state_mut();
+            assert!(app.data.calendar(940).is_none());
+            let told = app.toast.as_ref().expect("a message");
+            assert_eq!(told.text, "Calendar “Football” removed");
+            assert!(told.undo);
+            app.do_undo(&egui::Context::default());
+            assert!(app.data.calendar(940).is_some());
+            assert_eq!(app.data.events.len(), events);
+        }
     }
 }

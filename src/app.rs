@@ -273,6 +273,10 @@ impl Editor {
             Editor::Frame => "frame_editor",
         }
     }
+    /// The window of its own it has where the system can open one.
+    pub fn window_id(self) -> egui::ViewportId {
+        egui::ViewportId::from_hash_of(self.name())
+    }
 }
 
 impl Opening {
@@ -370,6 +374,11 @@ pub struct Toast {
     pub warn: bool,
     /// when it appeared (set on first draw), for the fade
     pub born: f64,
+    /// the window it shows in: the one the person acted in. While that one
+    /// is not there, the main window shows it.
+    pub at: egui::ViewportId,
+    /// whether that window has drawn it in this pass
+    pub drawn: bool,
 }
 
 pub struct App {
@@ -427,8 +436,10 @@ pub struct App {
     /// files that could not be read at the start and were set aside; told
     /// in a notice until it is closed
     pub set_aside: Vec<crate::model::SetAside>,
-    /// one of them could not be copied, so nothing is written over it
-    hands_off: bool,
+    /// the data, or the settings, could not be set aside, so nothing is
+    /// written over that file
+    keep_data: bool,
+    keep_settings: bool,
     pub toast: Option<Toast>,
     pub feedback: Option<crate::feedback::State>,
     pub show_prefs: bool,
@@ -438,6 +449,9 @@ pub struct App {
     pub sub_kind: u8,
     pub new_cal_name: String,
     pub confirm_remove: Option<u64>,
+    /// whether the settings, in a window of their own, are what the person
+    /// is using
+    pub prefs_focused: bool,
     pub command_bar: Option<String>,
     pub command_focus: bool,
     pub new_task_text: String,
@@ -571,7 +585,16 @@ impl App {
             Data::load_or_sample(today)
         };
         if let Some(what) = shot.as_ref().and(testaid::get().unreadable.as_deref()) {
-            set_aside.push(crate::model::SetAside::example(what == "settings"));
+            use crate::model::Why;
+            for one in what.split(',') {
+                let (file, why) = one.split_once('-').unwrap_or((one, ""));
+                let why = match why {
+                    "shut" => Why::Shut,
+                    "unknown" => Why::Unknown,
+                    _ => Why::Damaged,
+                };
+                set_aside.push(crate::model::SetAside::example(file == "settings", why));
+            }
         }
         // for screenshots of a map: the sample places at a spot
         if let Some(geo) = testaid::get().geo.filter(|_| shot.is_some()) {
@@ -697,6 +720,36 @@ impl App {
                 });
             }
         }
+        // for a picture of the question before signing out or unsubscribing
+        if let Some(what) = testaid::get()
+            .ask_remove
+            .as_ref()
+            .filter(|_| shot.is_some())
+        {
+            let to = if what == "feed" { 940 } else { 901 };
+            if to == 940 {
+                data.calendars.push(Calendar {
+                    id: to,
+                    name: tr("Football").into(),
+                    color: EVENT_COLORS[3].0,
+                    visible: true,
+                    read_only: true,
+                    url: Some("https://example.org/football.ics".into()),
+                    last_sync: Some(tr("Wed, Nov 11, 10:28").into()),
+                    ..Default::default()
+                });
+            } else {
+                let planned = data.events.iter().find_map(|e| e.task_id);
+                if let Some(t) = planned.and_then(|t| data.task_mut(t)) {
+                    (t.list, t.dirty) = (910, true);
+                }
+            }
+            let free = data.events.iter_mut().filter(|e| e.task_id.is_none());
+            for (i, e) in free.take(5).enumerate() {
+                e.calendar = to;
+                e.dirty = to == 901 && i == 0;
+            }
+        }
         if let (Some(_), Some((color, name))) = (&shot, &testaid::get().label) {
             if let Some(e) = data
                 .events
@@ -721,9 +774,8 @@ impl App {
         if shot.is_some() && testaid::get().maps_google {
             data.prefs.map_provider = crate::model::MapProvider::Google;
         }
-        // Google's spots are let go after 30 days, as its terms ask
-        data.expire_places(today);
         if shot.is_none() {
+            crate::maps::tidy();
             crate::maps::google::load_key(data.prefs.plaintext_secrets);
         }
         crate::maps::osm::set_server(&data.prefs.photon_server);
@@ -782,7 +834,8 @@ impl App {
             undo: vec![],
             in_step: false,
             settled,
-            hands_off: set_aside.iter().any(|a| a.copy.is_none()),
+            keep_data: set_aside.iter().any(|a| !a.settings && a.copy.is_none()),
+            keep_settings: set_aside.iter().any(|a| a.settings && a.copy.is_none()),
             set_aside,
             toast: None,
             feedback: None,
@@ -793,6 +846,7 @@ impl App {
             sub_kind: 0,
             new_cal_name: String::new(),
             confirm_remove: None,
+            prefs_focused: false,
             command_bar: None,
             command_focus: false,
             new_task_text: String::new(),
@@ -1162,7 +1216,7 @@ impl App {
     /// left it: open or folded to the rail (not as a narrow window forced
     /// it), and which of its lists are folded.
     pub fn save(&mut self) {
-        if self.shot.is_some() || self.hands_off {
+        if self.shot.is_some() || self.keep_data {
             return;
         }
         let mut folded: Vec<String> = self
@@ -1180,11 +1234,15 @@ impl App {
         if let Some((open, _)) = self.compact {
             self.data.prefs.sidebar_open = open;
         }
-        self.data.save();
+        if self.keep_settings {
+            let _ = self.data.save_data(&crate::model::data_path());
+        } else {
+            self.data.save();
+        }
         self.data.prefs.sidebar_open = now;
     }
 
-    pub fn say(&mut self, _ctx: &egui::Context, text: impl Into<String>, undo: bool) {
+    pub fn say(&mut self, ctx: &egui::Context, text: impl Into<String>, undo: bool) {
         let grace = self.data.prefs.undo_grace_s as f64;
         let undo = undo && grace > 0.0;
         self.toast = Some(Toast {
@@ -1195,11 +1253,29 @@ impl App {
             move_due: None,
             warn: false,
             born: -1.0,
+            at: ctx.viewport_id(),
+            drawn: false,
         });
     }
 
+    /// Says what came of something that ran in the background: in the
+    /// settings while the person is using those, else in the main window.
+    pub fn say_later(&mut self, ctx: &egui::Context, text: impl Into<String>) {
+        self.say(ctx, text, false);
+        if self.prefs_focused {
+            self.show_message_in(crate::settings::window_id());
+        }
+    }
+
+    /// The message just made shows in that window instead.
+    pub fn show_message_in(&mut self, window: egui::ViewportId) {
+        if let Some(t) = self.toast.as_mut().filter(|t| t.born < 0.0) {
+            t.at = window;
+        }
+    }
+
     /// A toast for something refused or wrong, that should catch the eye.
-    pub fn warn(&mut self, _ctx: &egui::Context, text: impl Into<String>) {
+    pub fn warn(&mut self, ctx: &egui::Context, text: impl Into<String>) {
         self.toast = Some(Toast {
             text: text.into(),
             life: 5.0,
@@ -1208,6 +1284,8 @@ impl App {
             move_due: None,
             warn: true,
             born: -1.0,
+            at: ctx.viewport_id(),
+            drawn: false,
         });
     }
 
@@ -1221,15 +1299,27 @@ impl App {
             let open = self.data.prefs.sidebar_open;
             let now = std::mem::replace(&mut self.data, d);
             self.data.prefs.sidebar_open = open;
-            // what still has to be deleted on a server is not the step's: an
-            // event that comes back does so as a new one, see `Shadow::note`
+            // what still has to be deleted on a server is not the step's,
+            // but for what the step brings back
             self.data.outbox = now.outbox;
+            if self.shadow.take_back(&mut self.data, &self.sync.syncing) {
+                self.outbox_changed = Some(f64::NAN);
+            }
             self.data.dropped = now.dropped;
             self.data.next_id = self.data.next_id.max(now.next_id);
             // the steps before this one know nothing of it
             self.settled = self.data.clone();
             self.selected = None;
             self.commit();
+            // the private link of a calendar that is back was forgotten
+            let back: Vec<u64> = self
+                .data
+                .calendars
+                .iter()
+                .filter(|c| c.url_secret && !now.calendars.iter().any(|n| n.id == c.id))
+                .map(|c| c.id)
+                .collect();
+            self.keep_links_of(ctx, &back);
             self.say(ctx, tr("Undone"), false);
         }
     }
@@ -1938,7 +2028,7 @@ impl App {
     }
 
     /// Asks whether a task's due date moves to the later day it was put on.
-    fn ask_due(&mut self, _ctx: &egui::Context, task_id: u64, day: Option<NaiveDate>) {
+    fn ask_due(&mut self, ctx: &egui::Context, task_id: u64, day: Option<NaiveDate>) {
         let Some(day) = day else { return };
         self.toast = Some(Toast {
             text: tr("Scheduled after its due date.").into(),
@@ -1948,6 +2038,8 @@ impl App {
             move_due: Some((task_id, day)),
             warn: true,
             born: -1.0,
+            at: ctx.viewport_id(),
+            drawn: false,
         });
     }
 
