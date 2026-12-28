@@ -50,6 +50,7 @@ impl Box_ {
         fs::read_to_string(self.dir.join("vault").join(rel)).unwrap()
     }
     /// All that is in the copies of the clock's day.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn kept(&self) -> String {
         let day = self.dir.join("backups/2027-01-10");
         fs::read_dir(day)
@@ -473,6 +474,7 @@ fn a_note_changed_in_the_last_moment_is_not_written_over() {
 }
 
 /// The same between the last look and the change, where no look helps.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn what_is_written_after_the_last_look_is_put_back() {
     let b = Box_::new(VaultLines::All, false);
@@ -503,8 +505,38 @@ fn what_is_written_after_the_last_look_is_put_back() {
     assert_eq!(b.kept(), "new words\n");
 }
 
+/// On Windows nobody can write into the note from the last look on.
+#[cfg(windows)]
+#[test]
+fn a_note_is_held_from_the_last_look_on() {
+    let b = Box_::new(VaultLines::All, false);
+    b.put("A.md", "old words\n");
+    let path = b.dir.join("vault/A.md");
+    let held = files::hold(&path).unwrap();
+    assert!(fs::write(&path, "x").is_err());
+    let temp = path.with_extension("t");
+    fs::write(&temp, "ours\n").unwrap();
+    fs::rename(&temp, &path).unwrap();
+    drop(held);
+    assert_eq!(b.text("A.md"), "ours\n");
+    // and it is not taken while somebody is writing
+    let writing = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    let v = b.vault();
+    let change = || {
+        v.files
+            .replace("A.md", "ours\n", "new\n", day("2027-01-10"))
+    };
+    assert_eq!(change(), Err(Trouble::Changed));
+    drop(writing);
+    assert!(change().is_ok());
+    assert_eq!(b.text("A.md"), "new\n");
+}
+
 /// Another program keeps adding lines while tasks are ticked here: every
-/// line it wrote has to be there in the end.
+/// line it wrote has to be there in the end. Not on Windows, where files
+/// can't swap places, and one put in the note's place in the very moment of
+/// a change is still lost.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn nothing_is_lost_while_another_program_writes() {
     let mut b = Box_::new(VaultLines::All, false);

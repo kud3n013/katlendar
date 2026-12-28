@@ -244,14 +244,18 @@ impl Files {
             // time it is in place
             fs::symlink_metadata(&temp).map(|m| stamp(&m))
         })();
-        let ours = written.map_err(later).and_then(|ours| {
-            if fs::read(&path).map_err(|_| Trouble::Changed)? != old.as_bytes() {
+        let looked = written.map_err(later).and_then(|ours| {
+            let mut held = hold(&path).map_err(|_| Trouble::Changed)?;
+            let mut now = vec![];
+            io::Read::read_to_end(&mut held, &mut now).map_err(|_| Trouble::Changed)?;
+            if now != old.as_bytes() {
                 return Err(Trouble::Changed);
             }
-            Ok(ours)
+            Ok((ours, held))
         });
-        match ours {
-            Ok(ours) => self.swap_in(rel, &path, &temp, old, today).map(|()| ours),
+        match looked {
+            // held until the new text is in place
+            Ok((ours, _held)) => self.swap_in(rel, &path, &temp, old, today).map(|()| ours),
             Err(e) => {
                 let _ = fs::remove_file(&temp);
                 Err(e)
@@ -275,7 +279,7 @@ impl Files {
         let new = fs::read(temp).map_err(later)?;
         let swapped = swap(path, temp).and_then(|done| match done {
             true => Ok(true),
-            // this disk can't; then the look right before has to do
+            // not on this disk or system; the look right before has to do
             false => fs::rename(temp, path).map(|()| false),
         });
         match swapped {
@@ -396,41 +400,26 @@ fn swap(note: &Path, temp: &Path) -> io::Result<bool> {
     }
 }
 
-#[cfg(windows)]
-fn swap(note: &Path, temp: &Path) -> io::Result<bool> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::{ReplaceFileW, REPLACEFILE_IGNORE_MERGE_ERRORS};
-    const INVALID_FUNCTION: i32 = 1;
-    const NOT_SUPPORTED: i32 = 50;
-    let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain(Some(0)).collect() };
-    let was = temp.with_extension("was");
-    let done = unsafe {
-        ReplaceFileW(
-            wide(note).as_ptr(),
-            wide(temp).as_ptr(),
-            wide(&was).as_ptr(),
-            REPLACEFILE_IGNORE_MERGE_ERRORS,
-            std::ptr::null(),
-            std::ptr::null(),
-        )
-    };
-    if done != 0 {
-        return fs::rename(&was, temp).map(|()| true);
-    }
-    let e = io::Error::last_os_error();
-    // it can stop half way, with the note under its other name
-    if was.exists() && !note.exists() {
-        fs::rename(&was, note)?;
-    }
-    match e.raw_os_error() {
-        Some(INVALID_FUNCTION | NOT_SUPPORTED) => Ok(false),
-        _ => Err(e),
-    }
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+/// Windows has none: `ReplaceFileW` takes the note away for a moment, which
+/// other programs see as deleted. [`hold`] does its part there.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn swap(_note: &Path, _temp: &Path) -> io::Result<bool> {
     Ok(false)
+}
+
+/// Opens a note for the last look. On Windows nobody else can write into it
+/// while it is open, only put another file in its place, as is done here;
+/// and it can't be opened while somebody is writing.
+pub(super) fn hold(note: &Path) -> io::Result<fs::File> {
+    let mut how = fs::OpenOptions::new();
+    how.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
+        how.share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
+    }
+    how.open(note)
 }
 
 /// Words for a folder that can't be read.
