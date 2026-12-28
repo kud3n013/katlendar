@@ -123,8 +123,9 @@ pub struct Aids {
     pub show_feedback: bool,
     /// `KATLENDAR_GO_TO`: the small month of the header's date title open *(picture)*
     pub go_to: bool,
-    /// `KATLENDAR_UNREADABLE=data|settings`: the notice that that file could
-    /// not be read *(picture)*
+    /// `KATLENDAR_UNREADABLE=data|settings`, or both with a comma, each with
+    /// `-shut` or `-unknown` for another reason: the notice that that file
+    /// could not be read *(picture)*
     pub unreadable: Option<String>,
     /// `KATLENDAR_UPDATE=<version>`: the notice that that version is out *(picture)*
     pub update: Option<String>,

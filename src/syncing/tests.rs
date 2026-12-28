@@ -798,3 +798,19 @@ fn undo_brings_back_no_spot_from_google() {
     let p = e.place.as_ref().unwrap();
     assert_eq!((p.google_id.as_deref(), p.geo), (Some("PID"), None));
 }
+
+/// Started over with an empty calendar, nothing tells a server to delete
+/// what is no longer here, and a calendar signed in to again fills up.
+#[test]
+fn an_empty_start_after_an_unreadable_file_deletes_nothing_on_a_server() {
+    let ctx = egui::Context::default();
+    let mut app = synced_app();
+    let old = std::mem::replace(&mut app.data, crate::model::Data::blank());
+    app.synced_on_start = false;
+    app.poll_sync(&ctx);
+    app.commit();
+    assert!(app.data.outbox.is_empty() && app.outbox_changed.is_none());
+    let ids: Vec<u64> = old.accounts.iter().map(|a| a.id).collect();
+    let id = app.data.new_id();
+    assert!(!ids.contains(&id), "its password is kept under a new name");
+}

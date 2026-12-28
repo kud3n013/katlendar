@@ -595,3 +595,44 @@ fn an_account_or_list_removed_by_hand_takes_all_its_blocks() {
         assert_eq!(dav.events("Report"), 1, "the server keeps its copy");
     }
 }
+
+/// The data file is cut off: the app starts empty. The server must not
+/// take that for deletions, and signed in to again it gives all back.
+#[test]
+fn an_empty_start_after_a_damaged_file_leaves_the_server_as_it_is() {
+    let mut app = App::new(&[TODO], &["Report", "Taxes"]);
+    let there = app.dav.lock().unwrap().objects.clone();
+    let dir = std::env::temp_dir().join(format!("katlendar-blank-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (data_file, config_file) = (dir.join("data.json"), dir.join("config.json"));
+    app.d.save_to(&data_file, &config_file);
+    let text = std::fs::read_to_string(&data_file).unwrap();
+    std::fs::write(&data_file, &text[..text.len() / 2]).unwrap();
+
+    let old = app.d.accounts[0].clone();
+    let (blank, aside) = Data::start(&data_file, &config_file, app.now.date());
+    assert_eq!(aside.len(), 1);
+    app.d = blank;
+    // whether the window noted its changes against the old data or the new
+    app.sync();
+    app.shadow = Shadow::of(&app.d);
+    app.sync();
+    assert!(app.d.outbox.is_empty());
+    assert_eq!(app.dav.lock().unwrap().objects, there);
+
+    let id = app.d.new_id();
+    assert_ne!(id, old.id, "the old password keeps its name");
+    app.account = id;
+    app.d.accounts.push(Account {
+        id,
+        server: old.server,
+        username: old.username,
+        ..Default::default()
+    });
+    app.sync();
+    app.sync();
+    assert!(app.task("Report").is_some() && app.task("Taxes").is_some());
+    assert_eq!(app.dav.lock().unwrap().objects, there);
+    let _ = std::fs::remove_dir_all(&dir);
+}
