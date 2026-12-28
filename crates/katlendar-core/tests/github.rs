@@ -523,6 +523,51 @@ fn an_issue_moved_to_another_repository_stays_one_task() {
     }
 }
 
+/// While GitHub does not say where the old issue went, the moved one is here
+/// a second time. Once it does, nothing worked on either is lost.
+#[test]
+fn an_issue_here_twice_becomes_one_with_the_time_worked_on_both() {
+    use chrono::Utc;
+    use katlendar_core::focus::{FocusAction, What};
+    // the timer runs on the copy that goes, or on the one that stays
+    for on_the_new in [true, false] {
+        let mut a = two();
+        let old = a.plan("One");
+        a.change(1, |i| (i.id, i.number, i.repo) = (91, 40, "o/other".into()));
+        a.fake.lock().unwrap().moved.insert(
+            "/repos/o/r/issues/1".into(),
+            "/repos/o/other/issues/40".into(),
+        );
+        a.fault("/repos/o/r/issues/1", Fault::Status(403, &[]));
+        a.sync();
+        assert_eq!(a.titles(), ["One", "One", "Two"]);
+        let new = (a.tasks().iter())
+            .find(|t| t.title == "One" && t.id != old)
+            .unwrap()
+            .id;
+        a.d.focus.worked = [(old, 600), (new, 300)].into();
+        let task = if on_the_new { new } else { old };
+        a.d.place_task(task, a.now).unwrap();
+        let now = a.now.and_utc();
+        let start = FocusAction::Start { task: Some(task) };
+        a.d.focus_act_in(start, now, &Utc).unwrap();
+
+        a.sync();
+        assert_eq!(a.titles(), ["One", "Two"]);
+        assert_eq!((a.task("One").id, a.blocks(old)), (old, 3));
+        let later = now + Duration::minutes(5);
+        let seen = a.d.focus_settle_in(later, &Utc, true);
+        assert!(seen.is_empty(), "the timer goes on: {seen:?}");
+        let state = a.d.focus_state_in(later, &Utc);
+        assert_eq!(state.task, Some(old));
+        assert_eq!(state.worked_s, 600 + 300 + 300);
+        a.restart();
+        let end = a.d.focus_settle_in(now + Duration::minutes(25), &Utc, true);
+        assert!(matches!(end[0].what, What::Break { .. }), "{end:?}");
+        assert_eq!(a.d.focus.worked, [(old, 600 + 300 + 1500)].into());
+    }
+}
+
 #[test]
 fn an_issue_moved_and_closed_or_given_away_is_not_a_second_one() {
     let mut a = two();
