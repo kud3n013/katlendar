@@ -408,16 +408,7 @@ impl crate::App {
             return;
         }
         if std::mem::take(&mut self.fresh_window) {
-            // a window opened again has a new context: the font and the
-            // maps' textures are set up for it
-            self.font_applied = None;
-            crate::maps::rebind(ctx);
-            if let Some(t) = &self.tray {
-                t.wake(ctx);
-            }
-            if let Some(cmd) = self.after_open.take() {
-                self.run(ctx, cmd);
-            }
+            self.window_opened(ctx);
         }
         // Windows and macOS want the tray made on the thread of the window's
         // event loop, once it runs
@@ -503,6 +494,22 @@ impl crate::App {
         }
     }
 
+    /// Sets up what a window opened again from the tray has lost, as it
+    /// comes with a new context: the font, the maps' textures, and how far
+    /// the hours were scrolled.
+    fn window_opened(&mut self, ctx: &egui::Context) {
+        self.font_applied = None;
+        crate::maps::rebind(ctx);
+        // the first window of all has a place to start at already
+        self.scroll_to.get_or_insert(self.grid_scroll.0);
+        if let Some(t) = &self.tray {
+            t.wake(ctx);
+        }
+        if let Some(cmd) = self.after_open.take() {
+            self.run(ctx, cmd);
+        }
+    }
+
     /// Brings the window back from the tray, or to the front.
     pub fn show_window(&mut self, ctx: &egui::Context) {
         self.hidden = false;
@@ -519,5 +526,51 @@ impl crate::App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         // a hidden window runs no pass of its own to see the close
         ctx.request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::App;
+    use eframe::egui;
+
+    fn draw(app: &mut App, ctx: &egui::Context) {
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 700.0),
+            )),
+            ..Default::default()
+        };
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(raw.clone(), |ui| app.ui_time_grid(ui));
+            out.textures_delta.clear();
+        }
+    }
+
+    /// Closed to the tray, a window goes with its context, which knew how
+    /// far the hours were scrolled.
+    #[test]
+    fn a_window_opened_again_shows_the_same_hours_and_day() {
+        let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
+        let first = egui::Context::default();
+        // a first window goes where the app starts
+        app.scroll_to = Some(90.0);
+        app.window_opened(&first);
+        draw(&mut app, &first);
+        assert_eq!(app.grid_scroll.0, 90.0);
+
+        // scrolled by the person, and on another week
+        app.scroll_to = Some(210.0);
+        app.anchor += chrono::Duration::days(14);
+        draw(&mut app, &first);
+        assert_eq!(app.grid_scroll.0, 210.0);
+        let day = app.anchor;
+
+        let again = egui::Context::default();
+        app.window_opened(&again);
+        draw(&mut app, &again);
+        assert_eq!(app.grid_scroll.0, 210.0);
+        assert_eq!(app.anchor, day);
     }
 }

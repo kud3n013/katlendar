@@ -54,6 +54,9 @@ pub struct Aids {
     /// `KATLENDAR_BUFFERS`: 30 minutes before and 15 after each Work event, and
     /// the first lunch has its own buffer, 30 minutes after
     pub buffers: bool,
+    /// `KATLENDAR_PLAN`: scheduled tasks are flexible, a new event is on top of
+    /// the next one, and Plan my tasks has just run *(picture)*
+    pub plan: bool,
     /// `KATLENDAR_BLOCKS=dynamic`: blocks painted as gradients of their colours *(picture)*
     pub blocks_dynamic: bool,
     /// `KATLENDAR_SHOW_MENU=<name>`: a menu, shown in a window: a block's
@@ -126,6 +129,8 @@ pub struct Aids {
     pub focus: Option<String>,
     /// `KATLENDAR_UPDATE=<version>`: the notice that that version is out *(picture)*
     pub update: Option<String>,
+    /// `KATLENDAR_PACMAN=1` with it: as a copy pacman installed words it *(picture)*
+    pub pacman: bool,
     /// `KATLENDAR_GEO=<lat>,<lon>`: every sample place with a text is at that spot *(picture)*
     pub geo: Option<(f64, f64)>,
     /// `KATLENDAR_PICK[=<words>]`: the first place field drawn opens its
@@ -180,6 +185,7 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         }),
         grey: on("GREY"),
         buffers: on("BUFFERS"),
+        plan: on("PLAN"),
         blocks_dynamic: set("BLOCKS").is_some_and(|v| v.eq_ignore_ascii_case("dynamic")),
         show_menu: set("SHOW_MENU"),
         show_settings: set("SHOW_SETTINGS"),
@@ -215,6 +221,7 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         go_to: on("GO_TO"),
         focus: set("FOCUS"),
         update: set("UPDATE"),
+        pacman: set("PACMAN").is_some(),
         repeat: set("REPEAT"),
         own_colour: on("OWN_COLOUR"),
         label: set("LABEL").and_then(|v| {

@@ -523,3 +523,34 @@ fn off_and_on_again_counts_no_moment_twice() {
     d.focus_settle_in(at(10, 5), Z, true);
     assert_eq!(d.focus_state_in(at(10, 5), Z).left_s, 25 * 60);
 }
+
+/// Planning again moves the sessions still to come, not the one the timer
+/// runs for, and the timer starts for a moved one at its new time.
+#[test]
+fn planning_again_leaves_the_running_block_alone() {
+    let mut d = data(&[(1, (10, 0), (11, 0)), (2, (15, 0), (15, 30))]);
+    d.frames.clear();
+    for t in &mut d.tasks {
+        t.flexible = true;
+    }
+    let later = Event {
+        id: 103,
+        start: local(14, 0),
+        end: local(14, 30),
+        ..d.events[0].clone()
+    };
+    d.events.push(later);
+    tick(&mut d, at(10, 0));
+    let before = d.focus.clone();
+    d.plan_tasks_in(local(10, 10), None);
+    let times = |d: &Data, id| d.event(id).map(|e| (e.start, e.end));
+    assert_eq!(times(&d, 101), Some((local(10, 0), local(11, 0))));
+    assert_eq!(times(&d, 103), Some((local(11, 0), local(11, 30))));
+    assert_eq!(times(&d, 102), Some((local(11, 30), local(12, 0))));
+    assert_eq!(tick(&mut d, at(10, 10)), []);
+    assert_eq!(d.focus, before);
+    tick(&mut d, at(11, 0));
+    assert_eq!(see(&d, at(11, 0)).block, Some(103));
+    tick(&mut d, at(11, 30));
+    assert_eq!(see(&d, at(11, 30)).block, Some(102));
+}

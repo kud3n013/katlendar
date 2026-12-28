@@ -450,6 +450,8 @@ pub struct App {
     pub update_at: Option<f64>,
     /// the notice of a newer version was closed for this session
     pub update_hidden: bool,
+    /// pacman installed this copy, so it brings the updates
+    pub from_pacman: bool,
     pub was_focused: bool,
     /// the "connect an account" form
     pub acct_server: String,
@@ -763,6 +765,7 @@ impl App {
             update: Default::default(),
             update_at: None,
             update_hidden: false,
+            from_pacman: crate::platform::from_pacman(),
             last_auto_sync: 0.0,
             was_focused: true,
             acct_server: String::new(),
@@ -955,6 +958,25 @@ impl App {
         if let Some(what) = aid.focus.as_ref().filter(|_| app.shot.is_some()) {
             app.focus_demo(what);
         }
+        if app.shot.is_some() && aid.plan {
+            let now = App::now();
+            let ahead = |e: &&Event| e.task_id.is_some() && e.start > now;
+            if let Some(e) = app.data.events.iter().filter(ahead).min_by_key(|e| e.start) {
+                let (start, end) = (e.start, e.end);
+                let id = app.data.new_id();
+                app.data.events.push(Event {
+                    id,
+                    title: "Team call".into(),
+                    start,
+                    end,
+                    ..Default::default()
+                });
+            }
+            for t in app.data.tasks.iter_mut() {
+                t.flexible = true;
+            }
+            app.plan(&egui::Context::default(), None);
+        }
         app.click_new_list = app.shot.is_some() && aid.new_list;
         app.quick_nav = app.shot.is_some() && aid.go_to;
         if let Some((v, name)) = aid.flyer.as_ref().filter(|_| app.shot.is_some()) {
@@ -1026,6 +1048,7 @@ impl App {
                 version: v.clone(),
                 url: crate::update::RELEASES_PAGE.into(),
             });
+            app.from_pacman |= aid.pacman;
         }
         if app.shot.is_some() && aid.show_feedback {
             app.open_feedback();

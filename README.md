@@ -17,6 +17,7 @@ Builds for every release are on the
 | System | File |
 | --- | --- |
 | Debian, Ubuntu, Mint | `katlendar_<version>_amd64.deb` |
+| Arch, CachyOS and relatives | the [pacman repository](https://katlendar.date/guide/install/#arch-linux) |
 | Other Linux (x86_64) | `katlendar-<version>-linux-x86_64.tar.gz` |
 | Windows 10 and 11 | `katlendar-<version>-windows-x86_64.zip` |
 | macOS 11+ (Apple silicon and Intel) | `katlendar-<version>-macos-universal.dmg` |
