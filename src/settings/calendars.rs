@@ -707,6 +707,16 @@ impl App {
                     .wrap(),
                 );
             }
+            if let Some(why) = self.sync.unsaved.get(&a.id).filter(|_| !asked) {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(why)
+                            .size(theme::size::LABEL)
+                            .color(theme::danger(ui.visuals().dark_mode)),
+                    )
+                    .wrap(),
+                );
+            }
             // its calendars: a tick brings one in and keeps it in step
             for c in self
                 .data

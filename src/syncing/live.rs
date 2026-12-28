@@ -13,7 +13,7 @@
 use crate::model::*;
 use crate::secrets;
 use crate::sync::{self, PushJob, PushResult};
-use crate::sync::{open_account, TokenCache};
+use crate::sync::{open_account, SignIns, TokenCache};
 use chrono::{Duration, Local, NaiveDateTime, Utc};
 
 const TITLE: &str = "katlendar map check (delete me)";
@@ -47,7 +47,8 @@ fn run(kind: &str, pick: impl Fn(&Account) -> bool) -> Vec<String> {
     let allow_file = prefs.plaintext_secrets;
     let secret = secrets::get(&secrets::account_key(a.id), allow_file).expect("keyring");
     let tokens = TokenCache::default();
-    let mut p = open_account(a, &secret, &tokens, allow_file).expect("sign-in");
+    let mut p =
+        open_account(a, &secret, &tokens, &SignIns::default(), allow_file).expect("sign-in");
     let cals = p.list_calendars().expect("list calendars");
     let cal = cals
         .iter()

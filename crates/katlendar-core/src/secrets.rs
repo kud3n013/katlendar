@@ -6,7 +6,7 @@ use crate::strings::{later, tr, trf};
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 const SERVICE: &str = "katlendar";
 /// The name secrets were kept under before the app was renamed.
@@ -29,21 +29,21 @@ const NOT_IN_FILE: &str = later("It is not in the password file, and no keyring 
 /// Connects to the system's keyring once: the Secret Service on Linux,
 /// Credential Manager on Windows, the Keychain on macOS.
 fn keyring() -> Result<(), String> {
-    static READY: OnceLock<Result<(), String>> = OnceLock::new();
-    READY
-        .get_or_init(|| {
-            #[cfg(windows)]
-            let store = windows_native_keyring_store::Store::new().map_err(|e| e.to_string())?;
-            #[cfg(target_os = "macos")]
-            let store =
-                apple_native_keyring_store::keychain::Store::new().map_err(|e| e.to_string())?;
-            #[cfg(not(any(windows, target_os = "macos")))]
-            let store =
-                zbus_secret_service_keyring_store::Store::new().map_err(|e| e.to_string())?;
-            keyring_core::set_default_store(store);
-            Ok(())
-        })
-        .clone()
+    // one that was started since is found the next time
+    static READY: Mutex<bool> = Mutex::new(false);
+    let mut ready = READY.lock().unwrap_or_else(|e| e.into_inner());
+    if *ready {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    let store = windows_native_keyring_store::Store::new().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "macos")]
+    let store = apple_native_keyring_store::keychain::Store::new().map_err(|e| e.to_string())?;
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let store = zbus_secret_service_keyring_store::Store::new().map_err(|e| e.to_string())?;
+    keyring_core::set_default_store(store);
+    *ready = true;
+    Ok(())
 }
 
 fn entry(key: &str) -> Result<keyring_core::Entry, String> {
@@ -166,7 +166,11 @@ pub fn set(key: &str, secret: &str, allow_file: bool) -> Result<(), String> {
             Ok(())
         }
         Err(_) if allow_file => file_set(&file_path(), key, Some(secret)),
-        Err(_) => Err(tr(NO_KEYRING).into()),
+        Err(e) => Err(if keyring().is_err() {
+            tr(NO_KEYRING).into()
+        } else {
+            trf("The keyring did not save it ({}).", &[&e])
+        }),
     }
 }
 

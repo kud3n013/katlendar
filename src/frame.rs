@@ -215,6 +215,13 @@ impl eframe::App for App {
             if let Some(what) = &aid.ask_remove {
                 self.confirm_remove = Some(if what == "feed" { 940 } else { 900 });
             }
+            if let (Some(_), true) = (&aid.unsaved, self.sync.unsaved.is_empty()) {
+                let report = crate::sync::Report::SignInKept {
+                    account: 900,
+                    unsaved: aid.unsaved.clone(),
+                };
+                self.take_report(ctx, report, 0.0);
+            }
             if let (Some(text), None) = (&aid.say, &self.toast) {
                 self.say(ctx, text.clone(), true);
             }
