@@ -199,7 +199,7 @@ impl Both {
 #[test]
 fn tasks_of_both_services_remind_and_are_ticked_off_from_there() {
     let mut s = Both::new();
-    assert_eq!(s.d.lists.len(), 3, "two of GitHub's and one for the vault");
+    assert_eq!(s.d.lists.len(), 2, "a list for each");
     for title in ["Crash on quit", "Paint the door"] {
         let mut r = Reminders::default();
         let (task, _) = s.block(title, 60);
@@ -379,14 +379,13 @@ fn both_outlive_a_restart_with_the_timer_on() {
 }
 
 #[test]
-fn the_timer_runs_on_while_a_review_changes_lists_and_ends_with_it() {
+fn the_timer_runs_on_while_a_review_is_assigned_too_and_ends_with_it() {
     let mut s = Both::new();
     let waits = (100, "Look at this", true, false);
     s.issues.lock().unwrap().push(waits);
     s.sync();
     let before = s.d.tasks.len();
     let (task, _) = s.block("Look at this", 0);
-    let reviews = s.d.task(task).unwrap().list;
     assert!(matches!(s.timer()[..], [What::Work { round: 1, .. }]));
     let mut r = Reminders::default();
     r.check(&s.d, &s.utc());
@@ -397,7 +396,7 @@ fn the_timer_runs_on_while_a_review_changes_lists_and_ends_with_it() {
         assert!(s.timer().is_empty(), "the timer goes on");
         let state = s.d.focus_state_in(s.utc(), &Utc);
         assert_eq!((state.task, state.worked_s), (Some(task), min * 60));
-        assert_eq!(s.d.task(task).unwrap().list != reviews, mine);
+        assert_eq!(s.d.task(task).unwrap().tags.is_empty(), mine);
         assert!(
             r.check(&s.d, &s.utc()).is_empty(),
             "and nothing is said twice"

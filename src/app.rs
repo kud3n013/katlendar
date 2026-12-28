@@ -710,8 +710,8 @@ impl App {
                 remote_id: Some("901234567890".into()),
                 ..Default::default()
             });
-            // and a GitHub one, with an issue and a pull request in its list,
-            // and one to review in the other
+            // and a GitHub one, with an issue, a pull request and one to
+            // review in its list
             data.accounts.push(Account {
                 id: 950,
                 server: crate::sync::github::API.into(),
@@ -729,25 +729,10 @@ impl App {
                 read_only: true,
                 ..Default::default()
             });
-            data.lists.push(TaskList {
-                id: 954,
-                name: tr("GitHub reviews").into(),
-                color: EVENT_COLORS[5].0,
-                account: Some(950),
-                remote_id: Some(crate::sync::github::REVIEWS.into()),
-                read_only: true,
-                ..Default::default()
-            });
-            for (id, list, title, tag, kind) in [
-                (
-                    952,
-                    951,
-                    tr("Crash when the window closes"),
-                    "bug",
-                    "issues",
-                ),
-                (953, 951, tr("Faster start"), "speed", "pull"),
-                (955, 954, tr("Smaller download"), "build", "pull"),
+            for (id, title, tag, kind) in [
+                (952, tr("Crash when the window closes"), "bug", "issues"),
+                (953, tr("Faster start"), "speed", "pull"),
+                (955, tr("Smaller download"), "review", "pull"),
             ] {
                 let link = format!("[sam/demo#{id}](https://github.com/sam/demo/{kind}/{id})");
                 data.tasks.push(Task {
@@ -755,7 +740,7 @@ impl App {
                     title: title.into(),
                     notes: link,
                     tags: vec![tag.into()],
-                    list,
+                    list: 951,
                     uid: Some(id.to_string()),
                     href: Some(format!("https://api.github.com/repos/sam/demo/issues/{id}")),
                     ..Default::default()

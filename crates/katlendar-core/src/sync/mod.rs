@@ -103,6 +103,8 @@ pub struct Delta {
     /// person set on them stays (`model::Seen`), and only `deletes`, by
     /// uid, takes any away.
     pub mirror: bool,
+    /// what could not be read, although the rest of this is good
+    pub trouble: Option<SyncError>,
     /// tasks that go by another uid now, as (old, new)
     pub renamed: Vec<(String, String)>,
     /// its event labels, where the service has them and could tell them

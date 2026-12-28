@@ -1,5 +1,5 @@
-//! GitHub, through its REST API, as two task lists: the open issues and
-//! pull requests assigned to the person, and the pull requests that wait for
+//! GitHub, through its REST API, as a task list: the open issues and pull
+//! requests assigned to the person, and the pull requests that wait for
 //! their review. GitHub is only read, never written to.
 //!
 //! The person signs in to katlendar's GitHub App ([`CLIENT_ID`]) and
@@ -17,10 +17,8 @@
 //! Reviews are found by a search, which can lag behind, leave things out
 //! and end at 1,000. So it only ever points at pull requests: one that is
 //! new here is looked at before it becomes a task, and one missing from the
-//! search is looked at before its task goes or is done. A pull request that
-//! is also assigned is in the first list only. When it changes from one to
-//! the other, the list it left says nothing, and the one it came to takes
-//! the task over with all that was planned (`Data::apply_mirrored`).
+//! search is looked at before its task goes or is done. The search can also
+//! fail or be at its limit alone; what is assigned is taken in all the same.
 //!
 //! An issue is known by GitHub's numeric id, which a renamed repository
 //! does not change. A moved issue is found through the redirect at its old
@@ -68,10 +66,10 @@ pub fn app() -> OAuthApp {
     }
 }
 
-/// The list of what is assigned to the person.
+/// The one list there is. Its id is from when it only had what is assigned.
 pub const ASSIGNED: &str = "assigned";
-/// The list of pull requests that wait for the person's review.
-pub const REVIEWS: &str = "reviews";
+/// The tag that tells a review to give from work of one's own.
+pub const REVIEW_TAG: &str = "review";
 
 const API_VERSION: &str = "2026-03-10";
 /// Pages of 100 read before giving up.
@@ -95,8 +93,6 @@ pub struct GitHub {
     token: String,
     /// the token is from a sign-in to the app, not one the person made
     app: bool,
-    /// what is open and assigned, once it was read: both lists go by it
-    mine: OnceCell<(Vec<Value>, bool)>,
     /// the person the token belongs to, once that was asked
     me: OnceCell<u64>,
 }
@@ -122,12 +118,14 @@ enum Fate {
     Unknown,
 }
 
-/// What a list does with something it had open and is no longer told of.
+/// What becomes of a task that was open and that no list names now.
 enum Say {
     Open,
+    /// open, and it is a review that is wanted
+    Review,
     Over,
     Goes,
-    /// it stays as it is: GitHub would not say, or the other list has it
+    /// GitHub would not say, so it stays as it is
     Stays,
 }
 
@@ -181,10 +179,13 @@ fn closed(v: &Value) -> Result<bool, SyncError> {
 }
 
 /// A task out of an issue or pull request; `over` when there is nothing
-/// left to do for it.
-fn task_of(v: &Value, over: bool) -> Result<FeedTask, SyncError> {
+/// left to do for it, and `review` when a review is wanted.
+fn task_of(v: &Value, over: bool, review: bool) -> Result<FeedTask, SyncError> {
     let text = |key: &str| v[key].as_str().map(str::to_string).ok_or_else(unread);
     let mut labels: Vec<String> = vec![];
+    if review {
+        labels.push(REVIEW_TAG.into());
+    }
     for l in v["labels"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
         // GitHub writes a label as an object or as its bare name
         let tag = tag_of(l.as_str().or(l["name"].as_str()).unwrap_or(""));
@@ -235,7 +236,6 @@ impl GitHub {
             base: base.trim_end_matches('/').to_string(),
             token: token.trim().to_string(),
             app: false,
-            mine: OnceCell::new(),
             me: OnceCell::new(),
         }
     }
@@ -461,10 +461,7 @@ impl GitHub {
 
     /// Everything open and assigned, and whether organisations were left
     /// out of it.
-    fn mine(&self) -> Result<&(Vec<Value>, bool), SyncError> {
-        if let Some(mine) = self.mine.get() {
-            return Ok(mine);
-        }
+    fn mine(&self) -> Result<(Vec<Value>, bool), SyncError> {
         // the oldest first: what is assigned while the pages are read goes
         // to the end and moves nothing to a page already read
         let mine = self.pages(format!(
@@ -477,7 +474,7 @@ impl GitHub {
                 tr("Katlendar can’t see any repository on GitHub. Choose some under Settings › Calendars › GitHub.").into(),
             ));
         }
-        Ok(self.mine.get_or_init(|| mine))
+        Ok(mine)
     }
 
     /// What the search finds waiting for the person's own review, and
@@ -500,14 +497,31 @@ impl GitHub {
         Ok((r.status == 200).then_some(r.body))
     }
 
-    /// Whether the search was right that `v` waits for a review, and it is
-    /// not in the other list.
+    /// Whether the search was right that `v` waits for a review.
     fn waits(&self, v: &Value) -> Result<bool, SyncError> {
         let Some(pull) = self.pull_request(v)? else {
             return Ok(false);
         };
-        let me = self.me()?;
-        Ok(!closed(&pull)? && wants_review(&pull, me)? && !assigned_to(&pull, me)?)
+        Ok(!closed(&pull)? && wants_review(&pull, self.me()?)?)
+    }
+
+    /// The reviews to give that are not in `named`, and whether
+    /// organisations were left out. One that is in `open`, the tasks open
+    /// here, is believed: at worst it stays until the search has caught up.
+    fn to_review(
+        &self,
+        named: &HashSet<String>,
+        open: &HashSet<&str>,
+    ) -> Result<(Vec<FeedTask>, bool), SyncError> {
+        let (found, partial) = self.found()?;
+        let mut out = vec![];
+        for v in &found {
+            let uid = uid_of(v).ok_or_else(unread)?;
+            if !named.contains(&uid) && (open.contains(uid.as_str()) || self.waits(v)?) {
+                out.push(task_of(v, closed(v)?, true)?);
+            }
+        }
+        Ok((out, partial))
     }
 
     /// Whether the person sent a review since they were last asked for one.
@@ -539,28 +553,24 @@ impl GitHub {
         Ok(sent >= asked)
     }
 
-    /// What the list of reviews, or of what is assigned, does with `v`,
-    /// which it had open and was not told of now.
-    fn judge(&self, v: &Value, reviews: bool) -> Result<Say, SyncError> {
+    /// What becomes of the task for `v`, which was open here and is not
+    /// named now.
+    fn judge(&self, v: &Value) -> Result<Say, SyncError> {
         if closed(v)? {
             return Ok(Say::Over);
         }
         let me = self.me()?;
         if assigned_to(v, me)? {
-            return Ok(if reviews { Say::Stays } else { Say::Open });
+            return Ok(Say::Open);
         }
         if v["pull_request"].is_null() {
             return Ok(Say::Goes);
         }
         Ok(match self.pull_request(v)? {
-            // that it is no longer assigned is known all the same
-            None if !reviews => Say::Goes,
             None => Say::Stays,
             Some(p) if closed(&p)? => Say::Over,
-            Some(p) if wants_review(&p, me)? && reviews => Say::Open,
-            // the other list takes it once the search names it
-            Some(p) if wants_review(&p, me)? => Say::Stays,
-            Some(_) if reviews && self.reviewed(v, me)? => Say::Over,
+            Some(p) if wants_review(&p, me)? => Say::Review,
+            Some(_) if self.reviewed(v, me)? => Say::Over,
             Some(_) => Say::Goes,
         })
     }
@@ -601,20 +611,16 @@ impl Provider for GitHub {
     }
 
     fn list_calendars(&mut self) -> Result<Vec<RemoteCalendar>, SyncError> {
-        // says whether the token is good; the lists are always there
+        // says whether the token is good; the list is always there
         self.me()?;
-        let list = |id: &str, name: &str| RemoteCalendar {
-            id: id.into(),
-            name: name.into(),
+        Ok(vec![RemoteCalendar {
+            id: ASSIGNED.into(),
+            name: "GitHub".into(),
             tasks: true,
             events: false,
             read_only: true,
             ..Default::default()
-        };
-        Ok(vec![
-            list(ASSIGNED, "GitHub"),
-            list(REVIEWS, tr("GitHub reviews")),
-        ])
+        }])
     }
 
     fn pull(
@@ -631,7 +637,7 @@ impl Provider for GitHub {
     /// `state` is what [`state`] wrote: the tasks here that were open.
     fn pull_tasks(
         &mut self,
-        cal: &RemoteCalendar,
+        _cal: &RemoteCalendar,
         state: Option<&str>,
         _now: NaiveDateTime,
     ) -> Result<Delta, SyncError> {
@@ -643,41 +649,29 @@ impl Provider for GitHub {
             mirror: true,
             ..Default::default()
         };
-        let reviews = cal.id == REVIEWS;
-        let (mine, mut partial) = self.mine()?.clone();
+        let (mine, mut partial) = self.mine()?;
         let mut named: HashSet<String> = HashSet::new();
-        // what the list of reviews leaves to the other one
-        let mut others: HashSet<String> = HashSet::new();
-        if reviews {
-            for v in &mine {
-                others.insert(uid_of(v).ok_or_else(unread)?);
-            }
-            let open: HashSet<&String> = known.iter().map(|(u, _)| u).collect();
-            let (found, left_out) = self.found()?;
-            partial |= left_out;
-            for v in &found {
-                let uid = uid_of(v).ok_or_else(unread)?;
-                if others.contains(&uid) || named.contains(&uid) {
-                    continue;
-                }
-                // one that is open here already is believed: at worst it
-                // stays until the search has caught up
-                if open.contains(&uid) || self.waits(v)? {
-                    d.tasks.push(task_of(v, closed(v)?)?);
-                    named.insert(uid);
-                }
-            }
-        } else {
-            for v in &mine {
-                let t = task_of(v, closed(v)?)?;
-                // a page can repeat what the one before it had
-                if named.insert(t.uid.clone()) {
-                    d.tasks.push(t);
-                }
+        for v in &mine {
+            let t = task_of(v, closed(v)?, false)?;
+            // a page can repeat what the one before it had
+            if named.insert(t.uid.clone()) {
+                d.tasks.push(t);
             }
         }
+        let open = known.iter().map(|(u, _)| u.as_str()).collect();
+        match self.to_review(&named, &open) {
+            Ok((more, left_out)) => {
+                partial |= left_out;
+                for t in more {
+                    if named.insert(t.uid.clone()) {
+                        d.tasks.push(t);
+                    }
+                }
+            }
+            Err(e) => d.trouble = Some(e),
+        }
         for (uid, address) in &known {
-            if named.contains(uid) || others.contains(uid) {
+            if named.contains(uid) {
                 continue;
             }
             let now = match self.fate(uid, address, partial)? {
@@ -688,16 +682,22 @@ impl Provider for GitHub {
                 }
                 Fate::Unknown => continue,
             };
-            let over = match self.judge(&now, reviews)? {
-                Say::Open => false,
-                Say::Over => true,
-                Say::Goes => {
+            let (over, review) = match self.judge(&now) {
+                Ok(Say::Open) => (false, false),
+                Ok(Say::Review) => (false, true),
+                Ok(Say::Over) => (true, false),
+                Ok(Say::Goes) => {
                     d.deletes.push(RemoteKey::Uid(uid.clone(), None));
                     continue;
                 }
-                Say::Stays => continue,
+                Ok(Say::Stays) => continue,
+                // it stays, and does not hold up the others
+                Err(e) => {
+                    d.trouble = Some(e);
+                    continue;
+                }
             };
-            let t = task_of(&now, over)?;
+            let t = task_of(&now, over, review)?;
             if t.uid != *uid {
                 d.renamed.push((uid.clone(), t.uid.clone()));
             }
