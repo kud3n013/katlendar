@@ -25,6 +25,7 @@ mod planner;
 mod quick_add;
 mod shortcuts;
 mod tags;
+mod vault;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {

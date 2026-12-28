@@ -728,6 +728,11 @@ impl Data {
                 a.clickup = true;
             } else if server == todoist::API {
                 a.todoist = true;
+            } else if let Some(folder) = a.server.strip_prefix(crate::sync::vault::ADDRESS) {
+                a.vault = Some(VaultOptions {
+                    folder: folder.to_string(),
+                    ..Default::default()
+                });
             }
         }
     }
@@ -1034,7 +1039,8 @@ impl Data {
             t.raw = f.raw;
             if let Some(x) = f.extra {
                 t.tags = x.tags;
-                t.duration_min = x.duration_min;
+                t.duration_min = x.duration_min.unwrap_or(t.duration_min);
+                t.earliest = x.earliest.unwrap_or(t.earliest);
                 t.parent_href = x.parent;
             }
             let id = t.id;

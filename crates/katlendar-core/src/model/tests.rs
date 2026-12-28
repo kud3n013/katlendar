@@ -2876,6 +2876,7 @@ fn what_leaves_with_an_account_is_counted_as_it_goes() {
         going,
         Leaving {
             account: true,
+            vault: false,
             calendars: 2,
             events: 2,
             lists: 1,
