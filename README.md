@@ -119,9 +119,11 @@ opened just now is left alone, and nothing is saved over it.
 Passwords, sign-ins, API keys and the links of Proton Calendar feeds are kept
 in your system's keyring (Secret Service on Linux, Credential Manager on
 Windows, the Keychain on macOS). On a system with no keyring running you can
-allow a file, `secrets.json`, beside `data.json` instead. The links of other
-subscribed calendars are stored in `data.json` in plain text. Some providers
-put an access key in the link, so treat that file as private.
+allow a file, `secrets.json`, beside `data.json` instead. It is guarded in the
+same way: a damaged one is copied to `secrets.json.unreadable`, which may still
+hold passwords, before a new one is saved. The links of other subscribed
+calendars are stored in `data.json` in plain text. Some providers put an access
+key in the link, so treat that file as private.
 
 Katlendar has no server that sees your calendars or tasks, and it sends no
 usage statistics or crash reports. It connects to:

@@ -19,6 +19,7 @@ mod tray;
 pub use theme::{mix, rgb, Palette};
 mod dialogs;
 mod feedback;
+mod focus;
 mod fonts;
 mod guide;
 mod motion;
@@ -322,7 +323,10 @@ fn main() {
         }
         let (msg, token) = loop {
             // what came in (first: while the window was closing)
+            a.focus_tick(&ctx);
             a.poll_ipc(&ctx);
+            // a request may have made room for a timer
+            a.focus_tick(&ctx);
             a.poll_unseen(&ctx);
             // Katlendar was opened again: it made way, saved, for the new copy
             if a.quitting {
@@ -339,7 +343,7 @@ fn main() {
             let Some((msg, token)) = a.tray.as_ref().and_then(|t| t.recv()) else {
                 return;
             };
-            if msg != tray::Msg::Ipc {
+            if msg != tray::Msg::Ipc && !a.focus_from_tray(&ctx, msg) {
                 break (msg, token);
             }
         };
@@ -347,7 +351,7 @@ fn main() {
             tray::Msg::Quit => return,
             tray::Msg::NewEvent => a.after_open = Some(Cmd::NewEvent),
             tray::Msg::NewTask => a.after_open = Some(Cmd::NewTask),
-            tray::Msg::Toggle | tray::Msg::Open | tray::Msg::Lost | tray::Msg::Ipc => {}
+            _ => {}
         }
         // Wayland lets the new window come to the front with the click's token
         if let Some(t) = token {

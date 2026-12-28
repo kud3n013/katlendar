@@ -58,8 +58,7 @@ pub fn save_key(
     set_key(Some(key.clone()));
     crate::worker::spawn("maps-key", move || {
         if key.is_empty() {
-            crate::secrets::delete(SECRET);
-            done(Ok(()));
+            done(crate::secrets::delete(SECRET));
         } else {
             done(crate::secrets::set(SECRET, &key, allow_file));
         }

@@ -1947,6 +1947,7 @@ impl App {
                                                     },
                                                 );
                                             }
+                                            self.focus_sub(ui, &m, id);
                                             m.line(ui);
                                             if m.item(ui, icons::TRASH, tr("Delete task"), true)
                                                 .clicked()

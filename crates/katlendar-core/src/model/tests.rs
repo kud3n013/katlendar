@@ -2509,6 +2509,215 @@ fn the_blocks_of_a_task_moved_to_another_list_follow_it() {
     }
 }
 
+/// Closed and opened again.
+fn reopened(d: &Data) -> Data {
+    Data::from_json(&serde_json::to_string(d).unwrap()).unwrap()
+}
+
+/// So many minutes after nine on the day of [`noon`], in UTC.
+fn after_nine(minutes: i64) -> chrono::DateTime<chrono::Utc> {
+    ymd(11, 16).and_hms_opt(9, 0, 0).unwrap().and_utc() + Duration::minutes(minutes)
+}
+
+/// The task of [`scheduled_in_a_synced_list`], ten minutes worked on, never
+/// timed by itself, and with a timer that began at nine: for its block then,
+/// or by hand where it has no block at all.
+fn timed_in_a_synced_list(blocks: bool) -> Data {
+    let mut d = scheduled_in_a_synced_list();
+    if blocks {
+        let mut on = d.event(62).unwrap().clone();
+        on.id = 65;
+        on.start = after_nine(0).naive_utc();
+        on.end = after_nine(120).naive_utc();
+        d.events.push(on);
+    } else {
+        d.events.clear();
+    }
+    d.focus.worked.insert(61, 600);
+    d.focus.off.insert(61);
+    let start = crate::focus::FocusAction::Start { task: Some(61) };
+    let s = d.focus_act_in(start, after_nine(0), &chrono::Utc).unwrap();
+    assert_eq!(s.block, blocks.then_some(65));
+    d
+}
+
+#[test]
+fn the_time_worked_and_a_timer_follow_a_moved_task_with_blocks_or_without() {
+    use crate::focus::{FocusAction, Phase};
+    let zone = &chrono::Utc;
+    for (blocks, paused) in [(true, false), (true, true), (false, false), (false, true)] {
+        // whichever of the two lists is read first
+        for order in [[60, 70], [70, 60]] {
+            let case = format!("blocks {blocks}, paused {paused}, {order:?}");
+            let mut d = timed_in_a_synced_list(blocks);
+            if paused {
+                d.focus_act_in(FocusAction::Pause, after_nine(5), zone)
+                    .unwrap();
+            }
+            let rev = d.focus.rev;
+            for (i, list) in order.into_iter().enumerate() {
+                d.apply_tasks(list, pulled(if list == 70 { &["t"] } else { &[] }));
+                // what the window does after each of them, and the next start
+                let now = after_nine(5 + i as i64);
+                assert_eq!(d.focus_settle_in(now, zone, true), [], "{case}");
+                d = reopened(&d);
+                assert_eq!(d.focus_settle_in(now, zone, true), [], "{case}");
+                let s = d.focus_state_in(now, zone);
+                assert_eq!((s.state, s.paused), (Phase::Work, paused), "{case}");
+                assert_eq!(s.title.as_deref(), Some("Report"), "{case}");
+                assert_eq!(s.block, blocks.then_some(65), "{case}");
+                let part = if paused { 5 } else { 5 + i as i64 };
+                assert_eq!(s.worked_s, (10 + part) * 60, "{case}");
+            }
+            assert!(d.dropped.is_empty(), "{case}");
+            let [t] = &d.tasks[..] else {
+                panic!("one task: {case}")
+            };
+            assert_eq!((t.list, t.id == 61), (70, false), "{case}");
+            let id = t.id;
+            assert_eq!(d.focus.run.as_ref().unwrap().task, id, "{case}");
+            assert_eq!(d.focus_worked_s(61, after_nine(6)), 0, "nothing twice");
+            assert!(d.focus.off.contains(&id) && d.focus.off.len() == 1);
+            assert!(d.focus.rev > rev, "a reader that waits hears of it");
+            // and it can be stopped, with all of the time kept
+            let last = after_nine(20);
+            if paused {
+                d.focus_act_in(FocusAction::Continue, after_nine(15), zone)
+                    .unwrap();
+            }
+            d.focus_act_in(FocusAction::Stop, last, zone).unwrap();
+            let worked = if paused { 20 } else { 30 };
+            assert_eq!(d.focus_worked_s(id, last), worked * 60, "{case}");
+            assert_eq!(d.focus.worked.len(), 1, "{case}");
+        }
+    }
+}
+
+#[test]
+fn each_thing_kept_of_a_moved_task_without_a_block_is_enough_to_follow_it() {
+    for order in [[60, 70], [70, 60]] {
+        for what in ["worked", "off"] {
+            let mut d = scheduled_in_a_synced_list();
+            d.events.clear();
+            if what == "worked" {
+                d.focus.worked.insert(61, 600);
+            } else {
+                d.focus.off.insert(61);
+            }
+            for list in order {
+                d.apply_tasks(list, pulled(if list == 70 { &["t"] } else { &[] }));
+                d = reopened(&d);
+            }
+            let id = d.tasks[0].id;
+            let worked: Vec<_> = d.focus.worked.into_iter().collect();
+            let off: Vec<_> = d.focus.off.into_iter().collect();
+            if what == "worked" {
+                assert_eq!((worked, off), (vec![(id, 600)], vec![]), "{order:?}");
+            } else {
+                assert_eq!((worked, off), (vec![], vec![id]), "{order:?}");
+            }
+            assert!(d.dropped.is_empty());
+        }
+    }
+}
+
+#[test]
+fn the_time_worked_follows_a_task_whose_whole_list_went() {
+    for (blocks, edited) in [(true, false), (false, false), (false, true)] {
+        let mut d = timed_in_a_synced_list(blocks);
+        d.task_mut(61).unwrap().dirty = edited;
+        assert_eq!(d.drop_synced_list(50, 60), edited as usize);
+        d = reopened(&d);
+        assert_eq!(d.focus_settle_in(after_nine(5), &chrono::Utc, true), []);
+        d.apply_tasks(70, pulled(&["t"]));
+        d.settle_dropped(50, noon());
+        let id = d.tasks.iter().find(|t| t.list == 70).unwrap().id;
+        assert_eq!(d.focus_worked_s(id, after_nine(5)), 900);
+        assert!(d.focus.off.contains(&id));
+        // the edit kept in the Inbox begins anew
+        assert_eq!(d.focus_worked_s(61, after_nine(5)), 0);
+        assert!(d.dropped.is_empty());
+    }
+}
+
+#[test]
+fn a_kept_copy_without_a_block_has_the_time_worked() {
+    let mut d = timed_in_a_synced_list(false);
+    d.task_mut(61).unwrap().notes = "Written here".into();
+    d.take_push_results(60, vec![crate::sync::PushResult::TaskConflict { task: 61 }]);
+    d.apply_tasks(60, pulled(&[]));
+    d.settle_dropped(50, noon());
+    assert_eq!((d.tasks.len(), d.tasks[0].list), (1, 0), "the Inbox copy");
+    let id = d.tasks[0].id;
+    assert_eq!(d.focus_worked_s(id, after_nine(5)), 900);
+    assert!(d.focus.off.contains(&id) && d.dropped.is_empty());
+}
+
+#[test]
+fn a_timer_ends_and_its_time_goes_with_a_task_deleted_on_the_server() {
+    use crate::focus::{End, Phase, What};
+    let zone = &chrono::Utc;
+    for blocks in [true, false] {
+        let mut d = timed_in_a_synced_list(blocks);
+        d.focus.worked.insert(999, 60);
+        d.apply_tasks(60, pulled(&[]));
+        d = reopened(&d);
+        assert_eq!(d.dropped.len(), 1, "until the other list is read");
+        assert_eq!(d.focus_worked_s(61, after_nine(5)), 900);
+        d.apply_tasks(70, pulled(&[]));
+        let rev = d.focus.rev;
+        d.settle_dropped(50, noon());
+        assert!(d.dropped.is_empty() && d.tasks.is_empty());
+        let told: Vec<What> = d
+            .focus_settle_in(after_nine(5), zone, true)
+            .into_iter()
+            .map(|c| c.what)
+            .collect();
+        assert_eq!(told, [What::Ended(End::Gone)]);
+        let s = d.focus_state_in(after_nine(5), zone);
+        assert_eq!((s.state, s.title), (Phase::Off, None));
+        assert!(d.focus.rev > rev, "a reader that waits hears of it");
+        // later pulls bring nothing of it back
+        for list in [60, 70] {
+            d.apply_tasks(list, pulled(&[]));
+            d.settle_dropped(50, noon());
+        }
+        assert!(d.dropped.is_empty() && d.tasks.is_empty());
+        d = reopened(&d);
+        assert!(d.focus.worked.is_empty() && d.focus.off.is_empty());
+    }
+}
+
+#[test]
+fn a_task_with_nothing_to_hand_over_is_not_waited_for() {
+    let mut d = scheduled_in_a_synced_list();
+    d.events.clear();
+    d.focus.worked.insert(999, 600);
+    d.apply_tasks(60, pulled(&[]));
+    assert!(d.tasks.is_empty() && d.dropped.is_empty());
+}
+
+#[test]
+fn a_timer_can_be_stopped_while_its_task_is_looked_for() {
+    use crate::focus::{FocusAction, Phase};
+    let zone = &chrono::Utc;
+    let mut d = timed_in_a_synced_list(true);
+    d.focus.off.clear();
+    d.apply_tasks(60, pulled(&[]));
+    let pause = d.focus_act_in(FocusAction::Pause, after_nine(5), zone);
+    assert!(pause.unwrap().paused);
+    let on = d.focus_act_in(FocusAction::Start { task: None }, after_nine(5), zone);
+    assert!(!on.unwrap().paused);
+    d.focus_act_in(FocusAction::Stop, after_nine(5), zone)
+        .unwrap();
+    d.apply_tasks(70, pulled(&["t"]));
+    // its block is still on, but doesn't start the timer again
+    assert_eq!(d.focus_settle_in(after_nine(6), zone, true), []);
+    let s = d.focus_state_in(after_nine(6), zone);
+    assert_eq!(s.state, Phase::Off);
+    assert_eq!(d.focus_worked_s(d.tasks[0].id, after_nine(6)), 900);
+}
+
 #[test]
 fn the_kept_copy_of_an_edit_takes_the_blocks_of_the_task_deleted_there() {
     let mut d = scheduled_in_a_synced_list();

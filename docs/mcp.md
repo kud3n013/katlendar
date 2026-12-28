@@ -134,6 +134,49 @@ The JSON clients use the `mcpServers` object. Codex uses the TOML
 `mcp_servers.<name>` table and Hermes the YAML `mcp_servers` map. Keep the
 rest of an existing file and merge the `katlendar` entry into it.
 
+## The focus timer
+
+The focus timer counts work and breaks while the time planned for a task
+lasts. It starts by itself when the block begins, and an agent can read and
+control it:
+
+| Tool | What it does |
+| --- | --- |
+| `focus_timer` | reads it: the task, `work`, `break` or `off`, paused or not, the round, when this part ends, the seconds left |
+| `start_focus_timer` | starts it for `task`, or with no `task` for the one planned now |
+| `pause_focus_timer`, `continue_focus_timer` | |
+| `skip_break` | goes on with work at once; during work it is refused |
+| `stop_focus_timer` | ends it, and it does not start again for the blocks that are on now |
+| `set_task_focus_timer` | `on: false` keeps it from starting by itself for one task |
+
+Each answers with the timer as it then is. A block's start is only acted on
+by the window, open or closed to the tray: with no Katlendar running, an
+agent can start the timer itself, but nothing starts by the plan.
+
+The same is there for scripts as `katlendar-cli focus`, and to read as
+`GET /v1/focus` in the local HTTP API. Both can wait for a change instead of
+asking every second. This prints a line for each change and one every
+30 seconds, in the form Waybar's custom modules read:
+
+```sh
+katlendar-cli --json focus watch --every 30 | jq --unbuffered -c \
+  '{text: (if .state == "off" then "" else "\(.title) \((.left_s + 59) / 60 | floor)m" end), class: .state}'
+```
+
+And this runs a program whenever a round of work begins:
+
+```sh
+katlendar-cli --json focus watch | jq --unbuffered -r '"\(.state) \(.round)"' |
+while read -r state round; do
+  if [ "$state" = work ] && [ "$round" != "$last" ]; then ./work-begins.sh; fi
+  [ "$state" = work ] && last=$round || last=
+done
+```
+
+Over HTTP, `rev` counts the changes: `/v1/focus?rev=4&wait=60` answers as
+soon as it is no longer 4, or after 60 seconds (300 at most). Other requests
+are answered meanwhile.
+
 ## stdout and stderr
 
 `katlendar-mcp` reserves **stdout** for newline-delimited JSON-RPC protocol

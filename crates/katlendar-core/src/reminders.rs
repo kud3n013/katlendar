@@ -180,6 +180,10 @@ fn candidates<Tz: TimeZone>(data: &Data, now: &DateTime<Tz>) -> Vec<Candidate> {
             }
             None => cal.before.or(p.event_before),
         };
+        // the focus timer says itself that a task's time has come
+        let lead = lead.filter(|m| {
+            *m > 0 || task.is_none() || !data.prefs.focus_notify || !data.focus_starts(e.id)
+        });
         // a planned task is one's own: only its list says when it reminds
         let set: &[i64] = if p.event_alarms && task.is_none() {
             &e.alarms

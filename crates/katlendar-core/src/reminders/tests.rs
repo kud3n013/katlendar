@@ -33,6 +33,7 @@ fn data() -> Data {
         outbox: vec![],
         dropped: vec![],
         prefs: Prefs::default(),
+        focus: Default::default(),
         next_id: 100,
     }
 }
@@ -670,4 +671,35 @@ fn names_can_be_left_out() {
     }
     let v = r.check(&d, &at(t(17, 12, 55)));
     assert!(v.iter().all(|r| !format!("{r:?}").contains("Secret")));
+}
+
+/// The focus timer has a word of its own when a task's time comes, so a
+/// reminder at that very moment would say it twice.
+#[test]
+fn the_focus_timer_speaks_for_a_task_that_begins_now() {
+    let mut d = data();
+    d.tasks.push(task(20, "Write report", None));
+    d.events.push(Event {
+        task_id: Some(20),
+        ..event(10, "Write report", t(16, 14, 0))
+    });
+    d.prefs.notify.task_before = Some(0);
+    let shown = |d: &Data| {
+        let mut r = awake(d, t(16, 13, 0));
+        r.check(d, &at(t(16, 14, 0))).len()
+    };
+    assert_eq!(shown(&d), 0);
+    // unless the timer does not start by itself here, or says nothing
+    d.focus.off.insert(20);
+    assert_eq!(shown(&d), 1);
+    d.focus.off.clear();
+    d.prefs.focus_notify = false;
+    assert_eq!(shown(&d), 1);
+    d.prefs.focus_notify = true;
+    d.prefs.focus_timer = false;
+    assert_eq!(shown(&d), 1);
+    // one some minutes before stays, as the timer says nothing then
+    d.prefs.focus_timer = true;
+    d.prefs.notify.task_before = Some(10);
+    assert_eq!(shown(&d), 1);
 }
