@@ -293,3 +293,103 @@ fn a_page_link_is_opened_by_the_app() {
     }
     assert_eq!(*h.state(), 1);
 }
+
+/// The words drawn in the main window and in the others, in one frame of
+/// the app's windows, each in a window of its own as on a desktop.
+fn drawn(ctx: &egui::Context, app: &mut App) -> (String, String) {
+    use std::{cell::RefCell, rc::Rc};
+    fn words(shapes: &[egui::epaint::ClippedShape]) -> String {
+        fn of(s: &egui::Shape, out: &mut String) {
+            match s {
+                egui::Shape::Text(t) => *out += &format!("{}\n", t.galley.text()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| of(s, out)),
+                _ => {}
+            }
+        }
+        let mut out = String::new();
+        shapes.iter().for_each(|s| of(&s.shape, &mut out));
+        out
+    }
+    // one clock for all of them, as eframe has
+    let input = |id: egui::ViewportId, time: f64| {
+        let own = |id| (id, egui::ViewportInfo::default());
+        egui::RawInput {
+            viewport_id: id,
+            viewports: [own(egui::ViewportId::ROOT), own(id)].into_iter().collect(),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                vec2(1000.0, 800.0),
+            )),
+            time: Some(time),
+            focused: id != egui::ViewportId::ROOT,
+            ..Default::default()
+        }
+    };
+    ctx.set_embed_viewports(false);
+    let others = Rc::new(RefCell::new(String::new()));
+    let seen = others.clone();
+    egui::Context::set_immediate_viewport_renderer(move |ctx, mut v| {
+        let mut out = ctx.run_ui(input(v.ids.this, ctx.input(|i| i.time)), |ui| {
+            (v.viewport_ui_cb)(ui)
+        });
+        out.textures_delta.clear();
+        *seen.borrow_mut() += &words(&out.shapes);
+    });
+    let mut main = String::new();
+    // a new area is measured first and drawn in the next frame
+    for _ in 0..3 {
+        others.borrow_mut().clear();
+        let now = ctx.input(|i| i.time) + 0.3;
+        let root = input(egui::ViewportId::ROOT, now);
+        let mut out = ctx.run_ui(root, |ui| app.ui_dialogs(ui.ctx()));
+        out.textures_delta.clear();
+        main = words(&out.shapes);
+    }
+    let others = others.borrow().clone();
+    (main, others)
+}
+
+#[test]
+fn a_message_shows_in_the_window_the_person_acted_in_and_not_in_both() {
+    let ctx = egui::Context::default();
+    crate::fonts::apply(&ctx, "");
+    let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
+    app.show_prefs = true;
+    let (_, settings) = drawn(&ctx, &mut app);
+    assert!(settings.contains("Search settings"), "a window of its own");
+    assert!(app.prefs_focused);
+
+    // what a sync brought while the person is in the settings
+    app.say_later(&ctx, "From a sync");
+    let (main, settings) = drawn(&ctx, &mut app);
+    assert!(settings.contains("From a sync") && !main.contains("From a sync"));
+    // the settings closed: the main window takes it over
+    app.show_prefs = false;
+    let (main, settings) = drawn(&ctx, &mut app);
+    assert!(main.contains("From a sync") && settings.is_empty());
+    assert!(!app.prefs_focused);
+
+    // from the main window, with the settings open beside it
+    app.show_prefs = true;
+    app.say(&ctx, "From the main window", false);
+    let (main, settings) = drawn(&ctx, &mut app);
+    assert!(main.contains("From the main window"));
+    assert!(!settings.contains("From the main window"));
+}
+
+#[test]
+fn a_refused_save_says_so_in_the_editors_window() {
+    let ctx = egui::Context::default();
+    crate::fonts::apply(&ctx, "");
+    let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
+    let id = app.data.tasks[0].id;
+    app.edit_task(id);
+    drawn(&ctx, &mut app);
+    let mut ed = app.task_editor.take().unwrap();
+    ed.due_text = "soon".into();
+    let said = "The due date should look like 2026-11-30";
+    app.finish_task_edit(&ctx, ed, true, false, false);
+    let (main, editor) = drawn(&ctx, &mut app);
+    assert!(app.task_editor.is_some());
+    assert!(editor.contains(said) && !main.contains(said));
+}

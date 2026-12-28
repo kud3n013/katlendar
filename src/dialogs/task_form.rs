@@ -198,7 +198,7 @@ impl App {
         }
     }
 
-    fn finish_task_edit(
+    pub(crate) fn finish_task_edit(
         &mut self,
         ctx: &egui::Context,
         mut ed: TaskEdit,
@@ -210,6 +210,7 @@ impl App {
         if save {
             if ed.read_text().is_err() {
                 self.warn(ctx, tr("The due date should look like 2026-11-30"));
+                self.show_message_in(crate::Editor::Task.window_id());
                 self.task_editor = Some(ed);
                 return;
             }

@@ -104,6 +104,11 @@ impl App {
             .collect();
         let mut remove: Option<u64> = None;
         let mut ask: Option<Option<u64>> = None;
+        let feed = |id: &u64| self.data.calendar(*id).is_some_and(|c| c.url.is_some());
+        let going = self
+            .confirm_remove
+            .filter(feed)
+            .map(|id| self.data.leaves_with_calendar(id));
         for (i, c) in self.data.calendars.iter_mut().enumerate() {
             let subscribed = !c.is_local();
             let synced = c.account.is_some();
@@ -123,12 +128,11 @@ impl App {
             ui.allocate_ui_with_layout(vec2(ui.available_width(), ROW_H), Layout::right_to_left(Align::Center), |ui| {
                 {
                     if asked {
-                        if ui.add(controls::compact(ui, Btn::Secondary, tr("Cancel"))).clicked() {
-                            ask = Some(None);
-                        }
                         let label = if subscribed { tr("Unsubscribe").to_string() } else { trn(counts[i], "Remove with its event", "Remove with its {} events", &[&counts[i]]) };
-                        if ui.add(controls::compact(ui, Btn::Danger, label)).clicked() {
-                            remove = Some(cid);
+                        match row_question(ui, &label) {
+                            Some(true) => remove = Some(cid),
+                            Some(false) => ask = Some(None),
+                            None => {}
                         }
                     } else {
                         // an account's calendar goes when the account is signed out
@@ -170,16 +174,15 @@ impl App {
                     );
                 });
             });
+            if let Some(going) = going.as_ref().filter(|_| asked) {
+                leaving_note(ui, going);
+            }
         }
         if let Some(a) = ask {
             self.confirm_remove = a;
         }
         if let Some(id) = remove {
-            let r = self.drop_calendar(id);
-            self.confirm_remove = None;
-            self.selected = None;
-            self.editor = None;
-            self.tell(&ctx, &r);
+            self.drop_calendar(&ctx, id);
         }
     }
 

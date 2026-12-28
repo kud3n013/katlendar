@@ -222,7 +222,7 @@ impl App {
     pub fn take_report(&mut self, ctx: &egui::Context, report: sync::Report, time: f64) -> bool {
         let taken = self.sync.take(&mut self.data, report, Self::now(), time);
         if let Some(text) = taken.message() {
-            self.say(ctx, text, false);
+            self.say_later(ctx, text);
         }
         match taken {
             sync::Taken::Gone => return false,

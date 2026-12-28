@@ -273,6 +273,10 @@ impl Editor {
             Editor::Frame => "frame_editor",
         }
     }
+    /// The window of its own it has where the system can open one.
+    pub fn window_id(self) -> egui::ViewportId {
+        egui::ViewportId::from_hash_of(self.name())
+    }
 }
 
 impl Opening {
@@ -370,6 +374,11 @@ pub struct Toast {
     pub warn: bool,
     /// when it appeared (set on first draw), for the fade
     pub born: f64,
+    /// the window it shows in: the one the person acted in. While that one
+    /// is not there, the main window shows it.
+    pub at: egui::ViewportId,
+    /// whether that window has drawn it in this pass
+    pub drawn: bool,
 }
 
 pub struct App {
@@ -440,6 +449,9 @@ pub struct App {
     pub sub_kind: u8,
     pub new_cal_name: String,
     pub confirm_remove: Option<u64>,
+    /// whether the settings, in a window of their own, are what the person
+    /// is using
+    pub prefs_focused: bool,
     pub command_bar: Option<String>,
     pub command_focus: bool,
     pub new_task_text: String,
@@ -672,6 +684,36 @@ impl App {
                 ..Default::default()
             });
         }
+        // for a picture of the question before signing out or unsubscribing
+        if let Some(what) = testaid::get()
+            .ask_remove
+            .as_ref()
+            .filter(|_| shot.is_some())
+        {
+            let to = if what == "feed" { 940 } else { 901 };
+            if to == 940 {
+                data.calendars.push(Calendar {
+                    id: to,
+                    name: tr("Football").into(),
+                    color: EVENT_COLORS[3].0,
+                    visible: true,
+                    read_only: true,
+                    url: Some("https://example.org/football.ics".into()),
+                    last_sync: Some(tr("Wed, Nov 11, 10:28").into()),
+                    ..Default::default()
+                });
+            } else {
+                let planned = data.events.iter().find_map(|e| e.task_id);
+                if let Some(t) = planned.and_then(|t| data.task_mut(t)) {
+                    (t.list, t.dirty) = (910, true);
+                }
+            }
+            let free = data.events.iter_mut().filter(|e| e.task_id.is_none());
+            for (i, e) in free.take(5).enumerate() {
+                e.calendar = to;
+                e.dirty = to == 901 && i == 0;
+            }
+        }
         if let (Some(_), Some((color, name))) = (&shot, &testaid::get().label) {
             if let Some(e) = data
                 .events
@@ -768,6 +810,7 @@ impl App {
             sub_kind: 0,
             new_cal_name: String::new(),
             confirm_remove: None,
+            prefs_focused: false,
             command_bar: None,
             command_focus: false,
             new_task_text: String::new(),
@@ -1162,7 +1205,7 @@ impl App {
         self.data.prefs.sidebar_open = now;
     }
 
-    pub fn say(&mut self, _ctx: &egui::Context, text: impl Into<String>, undo: bool) {
+    pub fn say(&mut self, ctx: &egui::Context, text: impl Into<String>, undo: bool) {
         let grace = self.data.prefs.undo_grace_s as f64;
         let undo = undo && grace > 0.0;
         self.toast = Some(Toast {
@@ -1173,11 +1216,29 @@ impl App {
             move_due: None,
             warn: false,
             born: -1.0,
+            at: ctx.viewport_id(),
+            drawn: false,
         });
     }
 
+    /// Says what came of something that ran in the background: in the
+    /// settings while the person is using those, else in the main window.
+    pub fn say_later(&mut self, ctx: &egui::Context, text: impl Into<String>) {
+        self.say(ctx, text, false);
+        if self.prefs_focused {
+            self.show_message_in(crate::settings::window_id());
+        }
+    }
+
+    /// The message just made shows in that window instead.
+    pub fn show_message_in(&mut self, window: egui::ViewportId) {
+        if let Some(t) = self.toast.as_mut().filter(|t| t.born < 0.0) {
+            t.at = window;
+        }
+    }
+
     /// A toast for something refused or wrong, that should catch the eye.
-    pub fn warn(&mut self, _ctx: &egui::Context, text: impl Into<String>) {
+    pub fn warn(&mut self, ctx: &egui::Context, text: impl Into<String>) {
         self.toast = Some(Toast {
             text: text.into(),
             life: 5.0,
@@ -1186,6 +1247,8 @@ impl App {
             move_due: None,
             warn: true,
             born: -1.0,
+            at: ctx.viewport_id(),
+            drawn: false,
         });
     }
 
@@ -1928,7 +1991,7 @@ impl App {
     }
 
     /// Asks whether a task's due date moves to the later day it was put on.
-    fn ask_due(&mut self, _ctx: &egui::Context, task_id: u64, day: Option<NaiveDate>) {
+    fn ask_due(&mut self, ctx: &egui::Context, task_id: u64, day: Option<NaiveDate>) {
         let Some(day) = day else { return };
         self.toast = Some(Toast {
             text: tr("Scheduled after its due date.").into(),
@@ -1938,6 +2001,8 @@ impl App {
             move_due: Some((task_id, day)),
             warn: true,
             born: -1.0,
+            at: ctx.viewport_id(),
+            drawn: false,
         });
     }
 
