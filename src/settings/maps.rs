@@ -4,13 +4,13 @@ use super::*;
 
 impl App {
     pub(super) fn page_maps(&mut self, ui: &mut egui::Ui) {
-        page_top(ui, tr("Maps"), tr("Searching for a place sends what you type, and the part of the world the map shows, to Photon (komoot’s, unless you set your own) or to Google. A map under a place is fetched from OpenStreetMap or Google when it is shown. Spots found with Google stay on this computer for 30 days and are never sent to your calendar servers."));
+        page_top(ui, tr("Maps"), tr("“Find a place” sends what you type, and the part of the world its map shows, to Photon (komoot’s, unless you set your own). With Google Maps it sends what you type to Google instead, and lists the places without a map. Maps are fetched from OpenStreetMap when they are shown."));
         let p = &mut self.data.prefs;
-        row(ui, tr("Open places in"), tr("The map the button beside a place opens it on: Google Maps, Apple Maps, OpenStreetMap or the map app. Also for directions."), |ui| {
+        row(ui, tr("Open places in"), tr("The map the button beside a place opens it on: Google Maps, Apple Maps, OpenStreetMap or the map app. A place found with Google always opens on Google Maps."), |ui| {
             let opts: Vec<(OpenIn, String)> = OpenIn::all().into_iter().map(|o| (o, o.name().to_string())).collect();
             combo(ui, "op", &mut p.open_places_in, &opts);
         });
-        row(ui, tr("Find places with"), tr("Where places are looked up and the map under a place comes from: OpenStreetMap, or Google Maps with an API key of your own. Location, address, search."), |ui| {
+        row(ui, tr("Find places with"), tr("Where places are looked up: OpenStreetMap, with a map, or Google Maps, as a list, with an API key of your own. Location, address, search."), |ui| {
             let opts: Vec<(MapProvider, String)> = [MapProvider::OpenStreetMap, MapProvider::Google].into_iter().map(|m| (m, m.name().to_string())).collect();
             combo(ui, "mp", &mut p.map_provider, &opts);
         });

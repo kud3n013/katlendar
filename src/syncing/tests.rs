@@ -738,6 +738,34 @@ fn undo_leaves_settings_and_accounts() {
 }
 
 #[test]
+fn undo_leaves_the_focus_timer() {
+    use katlendar_core::focus::FocusAction;
+    let ctx = egui::Context::default();
+    let mut app = synced_app();
+    let task = app.data.tasks.iter().find(|t| !t.done).unwrap().id;
+    let focus = |focus| Command::Focus { focus };
+    app.act(Command::AddList { name: "Own".into() }).unwrap();
+    app.act(focus(FocusAction::Start { task: Some(task) }))
+        .unwrap();
+    app.act(Command::AddList {
+        name: "Other".into(),
+    })
+    .unwrap();
+    app.act(focus(FocusAction::Pause)).unwrap();
+    // a setting of the timer is no step either
+    app.data.prefs.focus_work_min = 50;
+    app.commit();
+    let now = app.data.focus.clone();
+    assert!(now.run.is_some());
+    app.do_undo(&ctx);
+    app.do_undo(&ctx);
+    assert!(app.undo.is_empty(), "the timer made no step");
+    assert!(app.data.lists.iter().all(|l| l.name != "Own"));
+    assert!(app.data.focus == now, "it goes on");
+    assert_eq!(app.data.prefs.focus_work_min, 50);
+}
+
+#[test]
 fn undo_steps_come_back_one_by_one() {
     let ctx = egui::Context::default();
     let mut app = synced_app();
@@ -799,29 +827,29 @@ fn an_edit_saved_as_it_is_typed_is_one_step() {
 }
 
 #[test]
-fn undo_leaves_the_focus_timer() {
-    use katlendar_core::focus::FocusAction;
+fn undo_brings_back_no_spot_from_google() {
     let ctx = egui::Context::default();
     let mut app = synced_app();
-    let task = app.data.tasks.iter().find(|t| !t.done).unwrap().id;
-    let focus = |focus| Command::Focus { focus };
-    app.act(Command::AddList { name: "Own".into() }).unwrap();
-    app.act(focus(FocusAction::Start { task: Some(task) }))
-        .unwrap();
-    app.act(Command::AddList {
-        name: "Other".into(),
-    })
-    .unwrap();
-    app.act(focus(FocusAction::Pause)).unwrap();
-    // a setting of the timer is no step either
-    app.data.prefs.focus_work_min = 50;
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 17).unwrap();
+    // a data file from before spots from Google were let go
+    let mut old = app.data.clone();
+    old.event_mut(500).unwrap().place = Some(crate::model::Place {
+        text: "Corner café".into(),
+        geo: Some((48.8566, 2.3522)),
+        google_id: Some("PID".into()),
+        geo_from_google: Some(day),
+    });
+    app.data = crate::model::Data::from_json(&serde_json::to_string(&old).unwrap()).unwrap();
     app.commit();
-    let now = app.data.focus.clone();
-    assert!(now.run.is_some());
+    app.snapshot();
+    app.data.event_mut(500).unwrap().place = None;
+    app.commit();
+    from_server(&mut app, |d| {
+        d.event_mut(500).unwrap().title = "Renamed there".into();
+    });
     app.do_undo(&ctx);
-    app.do_undo(&ctx);
-    assert!(app.undo.is_empty(), "the timer made no step");
-    assert!(app.data.lists.iter().all(|l| l.name != "Own"));
-    assert!(app.data.focus == now, "it goes on");
-    assert_eq!(app.data.prefs.focus_work_min, 50);
+    let e = app.data.event(500).unwrap();
+    assert_eq!(e.title, "Renamed there");
+    let p = e.place.as_ref().unwrap();
+    assert_eq!((p.google_id.as_deref(), p.geo), (Some("PID"), None));
 }

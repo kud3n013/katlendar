@@ -536,7 +536,7 @@ fn google_key_row(ui: &mut egui::Ui, allow_file: bool) {
     let id = ids::maps_key("field");
     let mut f = ui.data(|d| d.get_temp::<KeyField>(id)).unwrap_or_default();
     let has_key = crate::maps::google::key().is_some();
-    let tip = tr("A key from the Google Cloud console with the Places API (New), Geocoding API and Map Tiles API turned on. It is kept in the keyring and is billed to its project.");
+    let tip = tr("A key from the Google Cloud console with the Places API (New) turned on. It is kept in the keyring and is billed to its project.");
     row(ui, tr("Google API key"), tip, |ui| {
         let save = |f: &mut KeyField, key: String| {
             f.text.clear();
@@ -560,7 +560,6 @@ fn google_key_row(ui: &mut egui::Ui, allow_file: bool) {
             {
                 f.changing = true;
             }
-            ui.label(RichText::new(tr("Saved in the keyring")).weak());
         } else {
             let can = !f.text.trim().is_empty();
             let w = (ui.available_width() - 90.0).max(80.0);
@@ -583,13 +582,12 @@ fn google_key_row(ui: &mut egui::Ui, allow_file: bool) {
     });
     let kept = f.kept.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let line = match kept {
-        Some(Err(e)) => Some(trf("The key couldn’t be kept: {}", &[&e])),
-        _ if !has_key => {
-            Some(tr("Until a key is saved, places come from OpenStreetMap.").to_string())
-        }
-        _ => None,
+        Some(Err(e)) => trf("The key couldn’t be kept: {}", &[&e]),
+        _ if !has_key => tr("Until a key is saved, places come from OpenStreetMap.").to_string(),
+        // under the row: beside the buttons it would widen a narrow page
+        _ => tr("Saved in the keyring").to_string(),
     };
-    if let Some(line) = line.filter(|_| !finding(ui)) {
+    if !finding(ui) {
         ui.label(RichText::new(line).size(theme::size::LABEL).weak());
     }
     ui.data_mut(|d| d.insert_temp(id, f));
