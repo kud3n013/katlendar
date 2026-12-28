@@ -20,6 +20,8 @@ struct Issue {
     repo: String,
     number: u64,
     title: String,
+    /// when its milestone is due, and whether that is open
+    milestone: Option<(&'static str, bool)>,
     labels: Vec<&'static str>,
     open: bool,
     mine: bool,
@@ -64,6 +66,11 @@ impl Fake {
         let kind = if i.pull { "pull" } else { "issues" };
         let mut v = json!({
             "id": i.id, "number": i.number, "title": i.title,
+            "milestone": i.milestone.map(|(at, open)| json!({
+                "title": "1.0",
+                "state": if open { "open" } else { "closed" },
+                "due_on": (!at.is_empty()).then_some(at),
+            })),
             "state": if i.open { "open" } else { "closed" },
             "url": format!("{base}/repos/{}/issues/{}", i.repo, i.number),
             "html_url": format!("https://github.com/{}/{kind}/{}", i.repo, i.number),
@@ -355,6 +362,7 @@ fn issue(id: u64, title: &str) -> Issue {
         repo: "o/r".into(),
         number: id,
         title: title.into(),
+        milestone: None,
         labels: vec![],
         open: true,
         mine: true,
@@ -429,6 +437,119 @@ fn what_the_person_set_outlives_every_sync() {
     a.d.task_mut(id).unwrap().title = "Mine".into();
     a.sync();
     a.planned("Mine", id);
+}
+
+fn day(m: u32, d: u32) -> Option<NaiveDate> {
+    NaiveDate::from_ymd_opt(2027, m, d)
+}
+
+#[test]
+fn a_milestones_date_is_the_due_date_and_moves_with_it() {
+    let mut a = App::new(vec![
+        Issue {
+            milestone: Some(("2027-01-10T00:00:00Z", true)),
+            ..issue(1, "One")
+        },
+        // one without a date, and one that is over
+        Issue {
+            milestone: Some(("", true)),
+            ..issue(2, "Two")
+        },
+        Issue {
+            milestone: Some(("2020-01-10T00:00:00Z", false)),
+            pull: true,
+            ..issue(3, "Three")
+        },
+    ]);
+    assert_eq!(a.task("One").due, day(1, 10));
+    assert_eq!((a.task("Two").due, a.task("Three").due), (None, None));
+    // the milestone moves, the issue goes to another, whose stamp is an old
+    // one, leaves it, and comes back
+    for (at, due) in [
+        (Some(("2027-01-12T00:00:00Z", true)), day(1, 12)),
+        (Some(("2027-03-31T07:00:00Z", true)), day(3, 31)),
+        (None, None),
+        (Some(("2027-01-12T00:00:00Z", true)), day(1, 12)),
+        (Some(("2027-01-12T00:00:00Z", false)), None),
+        (Some(("2027-01-12T00:00:00Z", true)), day(1, 12)),
+        (Some(("", true)), None),
+    ] {
+        a.change(1, |i| i.milestone = at);
+        a.sync();
+        assert_eq!(a.task("One").due, due, "{at:?}");
+        a.restart();
+        a.sync();
+        assert_eq!(a.task("One").due, due, "{at:?} once more");
+    }
+}
+
+#[test]
+fn a_due_date_of_ones_own_outlives_the_milestone() {
+    // set, moved to another day and removed
+    for own in [day(2, 1), day(1, 5), None] {
+        let mut a = App::new(vec![Issue {
+            milestone: Some(("2027-01-10T00:00:00Z", true)),
+            ..issue(1, "One")
+        }]);
+        let task = a.task("One").id;
+        a.run(Command::SetDue { task, due: own }).unwrap();
+        // the last but one happens to be the person's day
+        for at in [
+            "2027-01-10T00:00:00Z",
+            "2027-01-12T00:00:00Z",
+            "2027-02-01T00:00:00Z",
+            "2027-02-20T00:00:00Z",
+        ] {
+            a.change(1, |i| i.milestone = Some((at, true)));
+            a.sync();
+            a.restart();
+            assert_eq!(a.task("One").due, own, "{at}");
+        }
+        a.change(1, |i| i.milestone = None);
+        a.sync();
+        assert_eq!(a.task("One").due, own);
+    }
+}
+
+#[test]
+fn tasks_from_before_milestones_take_the_date_unless_they_have_one() {
+    let mut a = App::new((1..=3).map(|n| issue(n, &format!("T{n}"))).collect());
+    let (own, same) = (a.task("T2").id, a.task("T3").id);
+    a.run(Command::SetDue {
+        task: own,
+        due: day(2, 1),
+    })
+    .unwrap();
+    a.run(Command::SetDue {
+        task: same,
+        due: day(1, 10),
+    })
+    .unwrap();
+    for t in &a.d.tasks {
+        let raw = t.raw.as_deref().unwrap_or("");
+        assert!(!raw.contains("due"), "as an older Katlendar wrote it");
+    }
+    for at in ["2027-01-10T00:00:00Z", "2027-01-20T00:00:00Z"] {
+        for id in 1..=3 {
+            a.change(id, |i| i.milestone = Some((at, true)));
+        }
+        a.sync();
+        a.restart();
+        assert_eq!(a.task("T2").due, day(2, 1));
+        assert_eq!(a.task("T3").due, day(1, 10), "theirs, although the same");
+    }
+    assert_eq!(a.task("T1").due, day(1, 20));
+}
+
+#[test]
+fn an_odd_milestone_changes_nothing() {
+    let mut a = two();
+    let id = a.plan("One");
+    a.change(1, |i| i.milestone = Some(("soon", true)));
+    a.change(2, |i| i.open = false);
+    a.sync();
+    a.planned("One", id);
+    assert!(!a.task("Two").done && a.d.accounts[0].error.is_some());
 }
 
 #[test]

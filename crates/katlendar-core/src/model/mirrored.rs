@@ -15,6 +15,13 @@ use std::collections::HashSet;
 #[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
 #[serde(default)]
 pub struct Seen {
+    /// the day it is due there: the date of its milestone
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due: Option<chrono::NaiveDate>,
+    /// the person set, changed or removed the task's due date, so it no
+    /// longer follows `due`
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub own_due: bool,
     pub title: String,
     /// its labels, each written as a tag
     pub labels: Vec<String>,
@@ -90,8 +97,8 @@ impl Data {
             let known = |t: &Task| t.list == list && t.uid.as_deref() == Some(f.uid.as_str());
             let id = match self.tasks.iter_mut().find(|t| known(t)) {
                 Some(t) => {
-                    take_changes(t, &Seen::of(t.raw.as_deref()), &now);
-                    (t.href, t.etag, t.raw) = (f.href, f.etag, f.raw);
+                    let seen = take_changes(t, &Seen::of(t.raw.as_deref()), &now);
+                    (t.href, t.etag, t.raw) = (f.href, f.etag, seen);
                     t.id
                 }
                 None => {
@@ -102,6 +109,7 @@ impl Data {
                         title: now.title,
                         notes: now.link,
                         tags: now.labels,
+                        due: now.due,
                         done: now.closed,
                         uid: Some(f.uid),
                         href: f.href,
@@ -147,8 +155,17 @@ impl Data {
     }
 }
 
-/// Brings a task what changed on the service between `was` and `now`.
-fn take_changes(t: &mut Task, was: &Seen, now: &Seen) {
+/// Brings a task what changed on the service between `was` and `now`, and
+/// gives what is to be kept of it in `Task.raw`.
+fn take_changes(t: &mut Task, was: &Seen, now: &Seen) -> Option<String> {
+    // A due date is not taken over like a title, where the service's change
+    // wins: once it is the person's it stays theirs, also when it is the
+    // same day as the milestone's. With no date on either side there is
+    // nothing to keep, and a later milestone's is taken.
+    let own_due = (was.own_due || t.due != was.due) && (t.due.is_some() || now.due.is_some());
+    if !own_due {
+        t.due = now.due;
+    }
     if was.title != now.title {
         t.title = now.title.clone();
     }
@@ -168,4 +185,6 @@ fn take_changes(t: &mut Task, was: &Seen, now: &Seen) {
     if was.link != now.link && !was.link.is_empty() {
         t.notes = t.notes.replace(&was.link, &now.link);
     }
+    let now = now.clone();
+    serde_json::to_string(&Seen { own_due, ..now }).ok()
 }

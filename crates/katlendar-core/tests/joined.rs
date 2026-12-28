@@ -32,6 +32,8 @@ fn serve(issues: Issues) -> String {
                     "url": format!("{own}/repos/sam/demo/issues/{}", i.0),
                     "html_url": format!("https://github.com/sam/demo/issues/{}", i.0),
                     "labels": [],
+                    // an old milestone, for those far up
+                    "milestone": (50..100).contains(&i.0).then(|| json!({"state": "open", "due_on": "2027-01-12T00:00:00Z"})),
                     "assignees": if i.3 { json!([{"id": 7}]) } else { json!([]) },
                 })
             };
@@ -231,6 +233,46 @@ fn due_tasks_of_both_come_in_one_notification() {
     let shown = r.check(&s.d, &s.utc());
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].items.len(), 2);
+}
+
+#[test]
+fn a_whole_milestone_overdue_at_once_is_one_notification() {
+    let mut s = Both::new();
+    let day = s.now.date();
+    let mut r = Reminders::default();
+    let mut shown = vec![];
+    for n in 50..90 {
+        s.issues
+            .lock()
+            .unwrap()
+            .push((n, "In the milestone", true, true));
+    }
+    s.sync();
+    let due = |s: &Both| s.d.tasks.iter().filter(|t| t.due == Some(day)).count();
+    assert_eq!(due(&s), 40);
+    // looked at every hour, over three days
+    s.now = day.and_hms_opt(0, 30, 0).unwrap();
+    for _ in 0..72 {
+        shown.extend(r.check(&s.d, &s.utc()).into_iter().map(|x| x.items.len()));
+        s.sync();
+        s.now += Duration::hours(1);
+    }
+    assert_eq!(shown, [40, 40], "one on the day and one when it is over");
+    // and none for a milestone that was over long before it came in
+    let mut s = Both::new();
+    s.now = (day + Duration::days(60)).and_hms_opt(9, 0, 0).unwrap();
+    let mut r = Reminders::default();
+    r.check(&s.d, &s.utc());
+    for n in 50..90 {
+        s.issues
+            .lock()
+            .unwrap()
+            .push((n, "In the milestone", true, true));
+    }
+    s.sync();
+    assert_eq!(due(&s), 40);
+    s.now += Duration::hours(30);
+    assert!(r.check(&s.d, &s.utc()).is_empty());
 }
 
 #[test]
