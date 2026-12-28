@@ -67,7 +67,6 @@ pub struct Found {
     /// the one line the place is saved as: "Name, street, postcode city, country"
     pub text: String,
     /// latitude and longitude; a place from a Google search has none
-    /// until its details are looked up
     pub geo: Option<(f64, f64)>,
     /// the area a town or a country covers: south, west, north, east
     pub extent: Option<[f64; 4]>,
@@ -79,9 +78,7 @@ pub struct Found {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Kind {
     Photon,
-    GoogleSuggest,
-    GoogleDetails,
-    GoogleReverse,
+    Google,
 }
 
 /// A question to a server: what is asked, never the key it is asked with.
@@ -108,7 +105,19 @@ impl Ask {
 pub enum Answer {
     Waiting,
     Found(Vec<Found>),
+    /// the server gave no answer: there is no connection, or it is down
+    Unreachable,
+    /// the server answered with something else, and this is why
     Failed(String),
+}
+
+/// The answer to a question that `e` came back for.
+pub fn unanswered(e: ureq::Error) -> Answer {
+    use ureq::Error as E;
+    match e {
+        E::Io(_) | E::HostNotFound | E::ConnectionFailed | E::Timeout(_) => Answer::Unreachable,
+        other => Answer::Failed(other.to_string()),
+    }
 }
 
 /// The search for `q`, with places near `near` (a spot and a map zoom)
@@ -261,7 +270,8 @@ impl Book {
     /// ask next, `wait` from now; a question asked again keeps its place.
     fn want(&mut self, url: &Ask, now: Instant, wait: Duration) -> Answer {
         match self.answers.get(url) {
-            Some((Answer::Failed(_), at)) if now.duration_since(*at) >= RETRY => {}
+            Some((Answer::Failed(_) | Answer::Unreachable, at))
+                if now.duration_since(*at) >= RETRY => {}
             Some((a, _)) => return a.clone(),
             None => {}
         }
@@ -416,17 +426,12 @@ impl Lookups {
 }
 
 fn fetch(agent: &ureq::Agent, ask: &Ask) -> Answer {
-    if ask.kind != Kind::Photon {
-        return match super::google::fetch(agent, ask)
-            .and_then(|body| super::google::parse(ask.kind, &body))
-        {
-            Ok(found) => Answer::Found(found),
-            Err(e) => Answer::Failed(e),
-        };
+    if ask.kind == Kind::Google {
+        return super::google::fetch(agent, ask);
     }
     let mut resp = match agent.get(&ask.url).header("User-Agent", USER_AGENT).call() {
         Ok(r) => r,
-        Err(e) => return Answer::Failed(e.to_string()),
+        Err(e) => return unanswered(e),
     };
     if !resp.status().is_success() {
         return Answer::Failed(format!("the server answered {}", resp.status()));
@@ -438,7 +443,7 @@ fn fetch(agent: &ureq::Agent, ask: &Ask) -> Answer {
         .read_to_string()
     {
         Ok(body) => parse(&body).map_or_else(Answer::Failed, Answer::Found),
-        Err(e) => Answer::Failed(e.to_string()),
+        Err(e) => unanswered(e),
     }
 }
 

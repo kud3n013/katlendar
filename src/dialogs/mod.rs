@@ -743,8 +743,9 @@ fn swatch_grid(
 
 /// The place of an event or task, as one line of text. Typing a new
 /// text forgets the spot on the map the old one had.
-/// Beside it, a button that finds the place on a map, and one that shows
-/// it on the map `open` names. `salt` tells the editors' pickers apart.
+/// Beside it, a button that finds the place, and one that shows it on the
+/// map `open` names, or on Google's when it was found there. `salt` tells
+/// the editors' pickers apart.
 fn place_field(
     ui: &mut egui::Ui,
     salt: &str,
@@ -753,6 +754,7 @@ fn place_field(
     provider: MapProvider,
 ) {
     let picker = crate::ids::place_picker(salt);
+    let open = open.for_place(place.as_ref());
     // test aid: the first field drawn opens its picker
     if let Some(words) = &crate::testaid::get().pick {
         static ONCE: std::sync::Once = std::sync::Once::new();
@@ -784,7 +786,7 @@ fn place_field(
             0.0
         };
         let buttons = ui.data(|d| d.get_temp::<f32>(room_id)).unwrap_or(guess);
-        let mut text = place_text(place).to_string();
+        let mut text = one_line(place_text(place));
         let w = (ui.available_width() - buttons).max(80.0);
         let field = ui.add(
             egui::TextEdit::singleline(&mut text)
@@ -796,9 +798,12 @@ fn place_field(
         }
         let mut right = field.rect.right();
         if find {
-            let b = ui
-                .button(icons::MAP_PIN)
-                .on_hover_text(tr("Find on the map"));
+            // Google's places are a list, with no map
+            let what = match crate::maps::Source::of(provider) {
+                crate::maps::Source::Osm => tr("Find on the map"),
+                crate::maps::Source::Google => tr("Find a place"),
+            };
+            let b = ui.button(icons::MAP_PIN).on_hover_text(what);
             right = b.rect.right();
             if b.clicked() {
                 crate::maps::picker::open(ui.ctx(), picker, place, provider);
@@ -850,8 +855,7 @@ fn icon_button_w(ui: &egui::Ui, icon: &str) -> f32 {
 
 /// The map under a place whose spot is known, which can be dragged and
 /// zoomed. It starts on the spot, and goes back there when the spot changes.
-/// The map comes from `provider`.
-fn place_map(ui: &mut egui::Ui, salt: &str, spot: (f64, f64), provider: MapProvider) {
+fn place_map(ui: &mut egui::Ui, salt: &str, spot: (f64, f64)) {
     let id = crate::ids::place_map(salt);
     let kept = ui.data(|d| d.get_temp::<(crate::maps::MapView, (f64, f64))>(id));
     let mut view = kept
@@ -862,13 +866,7 @@ fn place_map(ui: &mut egui::Ui, salt: &str, spot: (f64, f64), provider: MapProvi
             zoom: 16.0,
         });
     let size = egui::vec2(ui.available_width().max(160.0), 160.0);
-    crate::maps::show(
-        ui,
-        crate::maps::Source::of(provider),
-        &mut view,
-        Some(spot),
-        size,
-    );
+    crate::maps::show(ui, &mut view, Some(spot), size);
     ui.data_mut(|d| d.insert_temp(id, (view, spot)));
 }
 

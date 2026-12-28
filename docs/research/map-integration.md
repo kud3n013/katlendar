@@ -126,6 +126,14 @@ terms can tie these together, so katlendar should pick them as a bundle.
   - Stored coordinates from a Google search need a refresh rule, or store only the place id and
     the text.
 
+  **Changed on 2026-12-28.** The terms load now and were read, those
+  [for keys billed in the EEA](https://cloud.google.com/terms/maps-platform/eea/maps-service-terms)
+  (section 15.1) and [elsewhere](https://cloud.google.com/maps-platform/terms/maps-service-terms)
+  (section 15). In the EEA the names and addresses of places may stand beside no map at all, not even
+  Google's. So Google's places are now a list with no map, kept as words and a place id, and always
+  opened on Google Maps. Place Details, the Geocoding API and the Map Tiles API are no longer used,
+  and no spot from Google is kept. What follows is how it was before.
+
   **As built in phase 5.** The Service Specific Terms page still would not load, so the code
   follows the rules above, which match Google's caching guidance in the Places API docs:
   - The place id is kept for good (`Place::google_id`); "Open in Google Maps" uses it as

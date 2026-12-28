@@ -43,8 +43,8 @@ Google, Outlook and iCloud or Nextcloud: no such accounts are set up here, so no
 
 1. **Does Google keep `GEO` and `X-APPLE-STRUCTURED-LOCATION` over CalDAV?**
    If it drops them, a spot found with OpenStreetMap is lost at the next sync: katlendar keeps its
-   own spot when the server sends the same words back only for places found on Google Maps
-   (`place::from_server`, in `crates/katlendar-core/src/model/place.rs`). A spot from Google Maps stays either way.
+   own place when the server sends the same words back only for places found on Google Maps
+   (`place::from_server`, in `crates/katlendar-core/src/model/place.rs`). Those have an id and no spot.
 2. **Does Proton keep them in the encrypted part?** We write them there; we don't know if Proton's
    web app keeps them when the event is edited there.
 3. **Does Outlook keep `coordinates`** when the event is edited in Outlook web, or does it replace
@@ -64,7 +64,8 @@ For each account (Google, Outlook, iCloud or Nextcloud, Proton):
 - [ ] Change only the title in katlendar and sync. Is the spot still there in the web app?
 - [ ] Change only the title in the web app, sync in katlendar. Is the spot still there here?
 - [ ] Clear the place in katlendar and sync. Is it gone everywhere, with no stale spot left?
-- [ ] For Google only: repeat with a place found with Google Maps.
+- [ ] For Google only: repeat with a place found with Google Maps. It has no spot anywhere; does
+      the button still open the right place after a sync?
 
 ## From the services in
 
