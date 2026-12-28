@@ -107,9 +107,11 @@ and shortcuts in `katlendar/config.json`, inside:
 Older versions kept settings inside `data.json`; they are read from there
 once and then saved to `config.json`.
 
-A file that can't be read at the start is copied to `data.json.unreadable` or
-`config.json.unreadable` beside it before anything is saved in its place, and
-the window says so. Settings that can still be read are kept.
+A damaged file, or one with something this version doesn't know, is copied to
+`data.json.unreadable` or `config.json.unreadable` beside it before anything
+is saved in its place, and the window says so. It then starts with an empty
+calendar; settings that can still be read are kept. A file that can't be
+opened just now is left alone, and nothing is saved over it.
 
 Passwords, sign-ins, API keys and the links of Proton Calendar feeds are kept
 in your system's keyring (Secret Service on Linux, Credential Manager on

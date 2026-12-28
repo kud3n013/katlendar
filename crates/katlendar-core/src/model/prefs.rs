@@ -80,7 +80,7 @@ pub enum PanelSide {
 /// The longest a part of the focus timer can be set to, in minutes.
 pub const FOCUS_MAX_MIN: i64 = 240;
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
     /// the calendar a block drawn on the calendar and a new event start

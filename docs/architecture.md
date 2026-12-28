@@ -174,10 +174,19 @@ its back would lose.
 - **Saves replace a file whole.** They write a temporary file and rename it
   over the old one, so a reader sees the old file or the new one, never
   half.
-- **What can't be read is never written over.** `Data::start` copies such a
-  file aside first (`SetAside`). Settings are then read one by one, so a
-  choice only a newer version knows costs that one setting. `Store` answers
-  `Unreadable` for the data and writes nothing.
+- **What can't be read is never written over.** `Data::open` says why a file
+  can't be read (`Why`). The window (`Data::start`) copies a damaged one, or
+  one with something this version doesn't know, to `<name>.unreadable`. One
+  that can't be opened just now may be whole: it is neither copied nor moved.
+  With no copy, nothing is written in its place, and the notice says so.
+- **Then the window starts with one empty calendar,** not with the sample,
+  which would look like the person's own. No last good copy is kept: it
+  would bring back old changes that were sent since. The ids go on from
+  the clock, so no account gets the keyring entry of one in the old file.
+- **Settings are read one by one,** and lists and maps entry by entry, so a
+  choice only a newer version knows costs that one entry.
+- **`Store` sets nothing aside.** It refuses data it can't read. Settings it
+  can't read stay as they are for the window, which can tell the person.
 
 An undo step is a copy of the whole `Data` from before it. What is no step
 (what a sync brought, a setting, a new account) goes into those copies too
