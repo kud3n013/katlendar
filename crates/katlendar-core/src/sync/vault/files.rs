@@ -46,6 +46,16 @@ pub enum Trouble {
     Later(String),
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What another program does between the last look and the change.
+    pub(super) static IN_THE_GAP: Moment = const { Moment::new(None) };
+    /// And after the look at what came out.
+    pub(super) static AFTER_IT: Moment = const { Moment::new(None) };
+}
+#[cfg(test)]
+type Moment = std::cell::RefCell<Option<Box<dyn FnOnce()>>>;
+
 /// One folder and what to keep to while writing in it.
 #[derive(Clone, Debug)]
 pub struct Files {
@@ -196,9 +206,9 @@ impl Files {
         Err(busy())
     }
 
-    /// Puts `new` in the place of a note that held `old`. The note is read
-    /// once more right before; when it is no longer `old`, nothing is
-    /// written.
+    /// Puts `new` in the place of a note that held `old`. When it is no
+    /// longer `old`, also when another program writes it in that very
+    /// moment, it is left as that program wrote it.
     pub fn replace(
         &self,
         rel: &str,
@@ -238,22 +248,129 @@ impl Files {
                 .truncate(true)
                 .open(&temp)?;
             io::Write::write_all(&mut f, new.as_bytes())?;
-            f.sync_all()
+            f.sync_all()?;
+            drop(f);
+            // of this file, as the note may be someone else's again by the
+            // time it is in place
+            fs::symlink_metadata(&temp).map(|m| stamp(&m))
         })();
-        let done = written.map_err(later).and_then(|()| {
-            // the last look, right before the new text takes its place
-            if fs::read(&path).map_err(|_| Trouble::Changed)? != old.as_bytes() {
+        let looked = written.map_err(later).and_then(|ours| {
+            let mut held = hold(&path).map_err(|_| Trouble::Changed)?;
+            let mut now = vec![];
+            io::Read::read_to_end(&mut held, &mut now).map_err(|_| Trouble::Changed)?;
+            if now != old.as_bytes() {
                 return Err(Trouble::Changed);
             }
-            fs::rename(&temp, &path).map_err(later)
+            Ok((ours, held))
         });
-        if let Err(e) = done {
-            let _ = fs::remove_file(&temp);
-            return Err(e);
+        match looked {
+            // held until the new text is in place
+            Ok((ours, _held)) => self.swap_in(rel, &path, &temp, old, today).map(|()| ours),
+            Err(e) => {
+                let _ = fs::remove_file(&temp);
+                Err(e)
+            }
         }
-        fs::symlink_metadata(&path)
-            .map(|m| stamp(&m))
-            .map_err(later)
+    }
+
+    /// The new text in `temp` takes the note's place. A look before that is
+    /// not enough: another program can write between the look and the
+    /// change. So the two swap places in one step, and what comes out is
+    /// looked at.
+    ///
+    /// A program that is writing into the open note has emptied it by then,
+    /// so it is put back and the program goes on in the note. What can still
+    /// be lost: text written through a file opened before the swap without
+    /// emptying it, when it comes after the look at what came out.
+    pub(super) fn swap_in(
+        &self,
+        rel: &str,
+        path: &Path,
+        temp: &Path,
+        old: &str,
+        today: NaiveDate,
+    ) -> Result<(), Trouble> {
+        let later = |e: io::Error| Trouble::Later(e.to_string());
+        let new = fs::read(temp).map_err(later)?;
+        #[cfg(test)]
+        if let Some(other) = IN_THE_GAP.take() {
+            other();
+        }
+        let swapped = swap(path, temp).and_then(|done| match done {
+            true => Ok(true),
+            // Not on this disk or system. The look right before has to do:
+            // what somebody writes after it is lost. Taking the note away
+            // first would save that, but others would see it deleted.
+            false => fs::rename(temp, path).map(|()| false),
+        });
+        match swapped {
+            Ok(false) => return Ok(()),
+            Ok(true) => {}
+            Err(e) => {
+                let _ = fs::remove_file(temp);
+                return Err(later(e));
+            }
+        }
+        if fs::read(temp).is_ok_and(|was| was == old.as_bytes()) {
+            #[cfg(test)]
+            if let Some(other) = AFTER_IT.take() {
+                other();
+            }
+            let _ = fs::remove_file(temp);
+            return Ok(());
+        }
+        self.put_back(rel, path, temp, &new, today)
+    }
+
+    /// Puts back what another program wrote, now in `temp`, where `ours`
+    /// has just been put. If somebody has written over ours as well, that
+    /// is the newest and stays, and the one before it is kept as a copy.
+    /// When that can't be done as it should, the message says where the
+    /// text is.
+    pub(super) fn put_back(
+        &self,
+        rel: &str,
+        path: &Path,
+        temp: &Path,
+        ours: &[u8],
+        today: NaiveDate,
+    ) -> Result<(), Trouble> {
+        let swapped = matches!(swap(path, temp), Ok(true));
+        if swapped && fs::read(temp).is_ok_and(|was| was == ours) {
+            let _ = fs::remove_file(temp);
+            return Err(Trouble::Changed);
+        }
+        if swapped {
+            let _ = swap(path, temp);
+        }
+        let kept = self.keep(rel, temp, today);
+        // not deleted unless there is a copy: it is nobody's to lose
+        if kept.is_ok() {
+            let _ = fs::remove_file(temp);
+            if swapped {
+                return Err(Trouble::Changed);
+            }
+        }
+        let at = kept.unwrap_or_else(|_| temp.to_path_buf());
+        let why = trf(
+            "Another program changed “{}” at the same moment. What it wrote is in {}.",
+            &[&rel, &at.display()],
+        );
+        // the message goes with the next sync that works; this stays
+        eprintln!("{why}");
+        Err(Trouble::Later(why))
+    }
+
+    /// A copy of `file` beside the day's copy of the note, and where it is.
+    fn keep(&self, rel: &str, file: &Path, today: NaiveDate) -> io::Result<PathBuf> {
+        let base = self.backups.as_ref().ok_or(io::ErrorKind::NotFound)?;
+        let day = base.join(today.format("%Y-%m-%d").to_string());
+        let stem = rel.get(..rel.len() - 3).unwrap_or(rel);
+        let to = day.join(format!("{stem} {}.md", crate::sync::new_uid()));
+        if let Some(dir) = to.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::copy(file, &to).map(|_| to)
     }
 
     /// Makes a new note; never writes over one that is there.
@@ -302,6 +419,45 @@ impl Files {
         }
         Ok(())
     }
+}
+
+/// Lets two files swap places in one step. False when this disk or system
+/// has no such step; then nothing was done.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn swap(note: &Path, temp: &Path) -> io::Result<bool> {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    use rustix::io::Errno;
+    // the note first: what watches the folder then hears of its new text
+    // last, and not that it left
+    match renameat_with(CWD, note, CWD, temp, RenameFlags::EXCHANGE) {
+        Ok(()) => Ok(true),
+        Err(e) if [Errno::INVAL, Errno::NOSYS, Errno::NOTSUP, Errno::OPNOTSUPP].contains(&e) => {
+            Ok(false)
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Windows has none: `ReplaceFileW` takes the note away for a moment, which
+/// other programs see as deleted. [`hold`] does its part there.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn swap(_note: &Path, _temp: &Path) -> io::Result<bool> {
+    Ok(false)
+}
+
+/// Opens a note for the last look. On Windows nobody else can write into it
+/// while it is open, only put another file in its place, as is done here;
+/// and it can't be opened while somebody is writing.
+pub(super) fn hold(note: &Path) -> io::Result<fs::File> {
+    let mut how = fs::OpenOptions::new();
+    how.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
+        how.share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
+    }
+    how.open(note)
 }
 
 /// Words for a folder that can't be read.
