@@ -28,6 +28,8 @@ pub enum SyncDone {
     },
     /// a private link was put into the keyring
     LinkKept { cal: u64, res: Result<(), String> },
+    /// a password or link may still be in the password file
+    NotForgotten,
     /// Nextcloud's sign-in page is open in the browser
     NextcloudOpened { login: String },
     /// the person signed in on Nextcloud's page, or it failed

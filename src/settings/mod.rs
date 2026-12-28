@@ -608,6 +608,7 @@ fn google_key_row(ui: &mut egui::Ui, allow_file: bool) {
     });
     let kept = f.kept.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let line = match kept {
+        Some(Err(e)) if !has_key => trf("The key couldn’t be removed: {}", &[&e]),
         Some(Err(e)) => trf("The key couldn’t be kept: {}", &[&e]),
         _ if !has_key => tr("Until a key is saved, places come from OpenStreetMap.").to_string(),
         // under the row: beside the buttons it would widen a narrow page
