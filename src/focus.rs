@@ -441,6 +441,9 @@ impl App {
         let mut done = false;
         if controls::task_check(ui, &mut done, &title).changed() {
             self.toggle_task(task);
+            // the bar goes with it, so the way back is in the message, as in
+            // the task panel
+            self.say(ctx, tr("Task completed"), true);
             self.focus_tick(ctx);
         }
     }

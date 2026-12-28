@@ -52,8 +52,6 @@ src/                    the egui app: window state and drawing
   views/                the calendar: time_grid, month, agenda, menu
   panel/                the task panel: toolbar, lists, rail
   focus.rs              the focus timer in the window, tray and notifications
-  reminding.rs, notify/ reminders as system notifications, and the clock that
-                        wakes the app for them with no window open
   subtasks.rs           a checklist's rows: fold, drag, type in place; the
                         panel, the editor and the card share them
   dialogs/              pop-ups: event_form beside task_form, create,
@@ -66,7 +64,8 @@ src/                    the egui app: window state and drawing
   notify/               shows a system notification and hears what was
                         pressed, a file for each system; knows nothing of
                         events
-  reminding.rs          the reminders that are due, as notifications
+  reminding.rs          the reminders that are due, as notifications; the
+                        core's reminders.rs says which and when
 crates/
   katlendar-core/
     src/

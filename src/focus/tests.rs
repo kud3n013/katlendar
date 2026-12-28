@@ -154,6 +154,14 @@ fn the_bar_pauses_continues_and_ticks_off() {
     assert!(h.state().data.task(800).unwrap().done);
     assert_eq!(h.state().focus_now().state, Phase::Off);
     assert!(h.query_by_label("Pause").is_none(), "the bar is gone");
+    // the message left in its place offers the way back
+    let said = h.state().toast.as_ref().map(|t| (t.text.as_str(), t.undo));
+    assert_eq!(said, Some(("Task completed", true)));
+    let ctx = h.ctx.clone();
+    h.state_mut().do_undo(&ctx);
+    h.state_mut().focus_tick(&ctx);
+    let s = h.state().focus_now();
+    assert_eq!((s.state, s.task), (Phase::Work, Some(800)));
 }
 
 #[test]
