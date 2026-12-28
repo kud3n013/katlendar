@@ -77,7 +77,7 @@ pub enum PanelSide {
     Right,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
     /// the calendar a block drawn on the calendar and a new event start

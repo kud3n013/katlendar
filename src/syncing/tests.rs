@@ -1,4 +1,5 @@
 use super::*;
+use crate::api::Command;
 use chrono::Duration;
 use std::path::PathBuf;
 
@@ -597,4 +598,246 @@ fn closed_to_the_tray_a_change_goes_out_without_notifications_too() {
     app.poll_unseen(&ctx);
     assert!(app.outbox_changed.is_none(), "sent");
     assert!(app.last_auto_sync < 0.0);
+}
+
+/// What a sync brings while the app is open, as the engine hands it over.
+fn from_server(app: &mut App, change: impl FnOnce(&mut crate::model::Data)) {
+    let before = app.data.clone();
+    change(&mut app.data);
+    app.commit_synced(&before);
+}
+
+#[test]
+fn undo_leaves_what_a_sync_brought() {
+    let ctx = egui::Context::default();
+    let mut app = synced_app();
+    let task = app.data.tasks[0].id;
+    let done = app.data.tasks[0].done;
+    app.act(Command::ToggleTask { id: task }).unwrap();
+    from_server(&mut app, |d| {
+        let mut e = d.event(500).unwrap().clone();
+        e.id = d.new_id();
+        e.title = "From a colleague".into();
+        e.uid = Some("u2".into());
+        e.href = Some("https://x.example/dav/c/u2.ics".into());
+        d.events.push(e);
+        d.event_mut(500).unwrap().title = "Renamed there".into();
+    });
+    app.do_undo(&ctx);
+    assert_eq!(
+        app.data.task(task).unwrap().done,
+        done,
+        "the step is undone"
+    );
+    assert!(app
+        .data
+        .events
+        .iter()
+        .any(|e| e.title == "From a colleague"));
+    let e = app.data.event(500).unwrap();
+    assert!(e.title == "Renamed there" && !e.dirty);
+    assert!(app.data.outbox.is_empty(), "nothing is deleted there");
+}
+
+#[test]
+fn undo_takes_back_an_edit_the_server_has_taken() {
+    let ctx = egui::Context::default();
+    let mut app = synced_app();
+    app.snapshot();
+    app.data.event_mut(500).unwrap().title = "Mine".into();
+    app.commit();
+    from_server(&mut app, |d| {
+        let e = d.event_mut(500).unwrap();
+        e.dirty = false;
+        e.etag = Some("\"2\"".into());
+    });
+    app.do_undo(&ctx);
+    let e = app.data.event(500).unwrap();
+    assert_eq!(e.title, "Synced");
+    assert!(e.dirty, "sent again");
+    assert_eq!(
+        e.etag.as_deref(),
+        Some("\"2\""),
+        "over the version there now"
+    );
+    assert!(app.data.outbox.is_empty());
+}
+
+#[test]
+fn undo_of_a_new_event_the_server_has_deletes_it_there() {
+    let ctx = egui::Context::default();
+    let mut app = synced_app();
+    app.snapshot();
+    let id = app.data.new_id();
+    app.data.events.push(Event {
+        id,
+        title: "New".into(),
+        calendar: 901,
+        ..Default::default()
+    });
+    app.commit();
+    from_server(&mut app, |d| {
+        let e = d.event_mut(id).unwrap();
+        e.dirty = false;
+        e.href = Some("https://x.example/dav/c/new.ics".into());
+    });
+    app.do_undo(&ctx);
+    assert!(app.data.event(id).is_none());
+    assert_eq!(app.data.outbox.len(), 1);
+    assert_ne!(app.data.new_id(), id, "its id is not given out again");
+}
+
+#[test]
+fn an_event_deleted_and_brought_back_is_there_once() {
+    let ctx = egui::Context::default();
+    let mut app = synced_app();
+    app.act(Command::DeleteEvent { id: 500 }).unwrap();
+    assert_eq!(app.data.outbox.len(), 1);
+    app.do_undo(&ctx);
+    // the deletion was not sent yet, so there is nothing to say
+    let e = app.data.event(500).unwrap();
+    assert!(!e.dirty && e.href.is_some());
+    assert!(app.data.outbox.is_empty());
+}
+
+#[test]
+fn undo_leaves_settings_and_accounts() {
+    let ctx = egui::Context::default();
+    let mut app = synced_app();
+    app.data.prefs.local_api = true;
+    app.commit();
+    let task = app.data.tasks[0].id;
+    let done = app.data.tasks[0].done;
+    app.act(Command::ToggleTask { id: task }).unwrap();
+    app.act(Command::AddList { name: "Own".into() }).unwrap();
+    // changed in the settings window, which takes no step
+    app.data.prefs.ui_scale = 1.25;
+    app.data.prefs.local_api = false;
+    app.data
+        .prefs
+        .keybinds
+        .insert("plan".into(), "Ctrl+P".into());
+    app.data.calendars[0].name = "Renamed".into();
+    app.commit();
+    app.data.accounts.push(Account {
+        id: 990,
+        ..Default::default()
+    });
+    // not saved yet when undo comes
+    app.data.prefs.theme = crate::model::Theme::Dark;
+    app.do_undo(&ctx);
+    app.do_undo(&ctx);
+    assert!(app.undo.is_empty());
+    assert_eq!(app.data.task(task).unwrap().done, done);
+    assert!(!app.data.lists.iter().any(|l| l.name == "Own"));
+    let p = &app.data.prefs;
+    assert!(p.theme == crate::model::Theme::Dark && p.ui_scale == 1.25);
+    assert!(!p.local_api && p.keybinds["plan"] == "Ctrl+P");
+    assert_eq!(app.data.calendars[0].name, "Renamed");
+    assert!(app.data.account(990).is_some());
+}
+
+#[test]
+fn undo_steps_come_back_one_by_one() {
+    let ctx = egui::Context::default();
+    let mut app = synced_app();
+    for title in ["One", "Two", "Three"] {
+        app.snapshot();
+        app.data.event_mut(500).unwrap().title = title.into();
+        app.commit();
+    }
+    for title in ["Two", "One", "Synced"] {
+        app.do_undo(&ctx);
+        assert_eq!(app.data.event(500).unwrap().title, title);
+    }
+}
+
+#[test]
+fn a_sync_during_a_drag_leaves_the_drag_one_step() {
+    let ctx = egui::Context::default();
+    let mut app = synced_app();
+    let own = app.data.first_own_calendar();
+    let start = App::now();
+    app.data.events.push(Event {
+        id: 600,
+        title: "Dragged".into(),
+        start,
+        end: start + Duration::hours(1),
+        calendar: own,
+        ..Default::default()
+    });
+    app.commit();
+    app.snapshot();
+    app.data.event_mut(600).unwrap().start = start - Duration::hours(2);
+    from_server(&mut app, |d| {
+        d.event_mut(500).unwrap().title = "Renamed there".into()
+    });
+    app.data.event_mut(600).unwrap().start = start - Duration::hours(3);
+    app.commit();
+    app.do_undo(&ctx);
+    assert_eq!(app.data.event(600).unwrap().start, start);
+    assert_eq!(app.data.event(500).unwrap().title, "Renamed there");
+}
+
+#[test]
+fn an_edit_saved_as_it_is_typed_is_one_step() {
+    let ctx = egui::Context::default();
+    let mut app = synced_app();
+    let was = app.data.lists[0].name.clone();
+    for (i, name) in ["G", "Ga", "Gar"].into_iter().enumerate() {
+        if i == 0 {
+            app.snapshot();
+        } else {
+            app.same_step();
+        }
+        app.data.lists[0].name = name.into();
+        app.commit();
+    }
+    app.do_undo(&ctx);
+    assert_eq!(app.data.lists[0].name, was);
+    assert!(app.undo.is_empty());
+}
+
+#[test]
+fn undo_brings_back_no_spot_from_google() {
+    let ctx = egui::Context::default();
+    let mut app = synced_app();
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 17).unwrap();
+    // a data file from before spots from Google were let go
+    let mut old = app.data.clone();
+    old.event_mut(500).unwrap().place = Some(crate::model::Place {
+        text: "Corner café".into(),
+        geo: Some((48.8566, 2.3522)),
+        google_id: Some("PID".into()),
+        geo_from_google: Some(day),
+    });
+    app.data = crate::model::Data::from_json(&serde_json::to_string(&old).unwrap()).unwrap();
+    app.commit();
+    app.snapshot();
+    app.data.event_mut(500).unwrap().place = None;
+    app.commit();
+    from_server(&mut app, |d| {
+        d.event_mut(500).unwrap().title = "Renamed there".into();
+    });
+    app.do_undo(&ctx);
+    let e = app.data.event(500).unwrap();
+    assert_eq!(e.title, "Renamed there");
+    let p = e.place.as_ref().unwrap();
+    assert_eq!((p.google_id.as_deref(), p.geo), (Some("PID"), None));
+}
+
+/// Started over with an empty calendar, nothing tells a server to delete
+/// what is no longer here, and a calendar signed in to again fills up.
+#[test]
+fn an_empty_start_after_an_unreadable_file_deletes_nothing_on_a_server() {
+    let ctx = egui::Context::default();
+    let mut app = synced_app();
+    let old = std::mem::replace(&mut app.data, crate::model::Data::blank());
+    app.synced_on_start = false;
+    app.poll_sync(&ctx);
+    app.commit();
+    assert!(app.data.outbox.is_empty() && app.outbox_changed.is_none());
+    let ids: Vec<u64> = old.accounts.iter().map(|a| a.id).collect();
+    let id = app.data.new_id();
+    assert!(!ids.contains(&id), "its password is kept under a new name");
 }

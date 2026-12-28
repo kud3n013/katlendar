@@ -2685,6 +2685,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "tiny_http",
  "tray-icon",
  "ureq",
  "windows",

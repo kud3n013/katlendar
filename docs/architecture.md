@@ -58,6 +58,7 @@ src/                    the egui app: window state and drawing
   settings/             mod.rs holds the row helpers; most pages have a file
                         of their own, and collections.rs holds Active
                         calendars beside Task lists
+  set_aside.rs          the notice that a file could not be read at the start
   maps/                 map pictures, the map, place search and the picker
   notify/               shows a system notification and hears what was
                         pressed, a file for each system; knows nothing of
@@ -75,6 +76,8 @@ crates/
                         the store
       http.rs           the read-only local HTTP API
       edits.rs          what changed since the last sync (the shadow)
+      carry.rs          puts what is no undo step (a sync, a setting) into
+                        the undo steps kept, so undo leaves it alone
       reminders.rs      which events and tasks to remind of, and when
       sync/             one Provider per service
         engine.rs       SyncEngine: what is due, backoff, taking in reports
@@ -167,6 +170,36 @@ its back would lose.
 - **Saves replace a file whole.** They write a temporary file and rename it
   over the old one, so a reader sees the old file or the new one, never
   half.
+- **What can't be read is never written over.** `Data::open` says why a file
+  can't be read (`Why`). The window (`Data::start`) copies a damaged one, or
+  one with something this version doesn't know, to `<name>.unreadable`. One
+  that can't be opened just now may be whole: it is neither copied nor moved.
+  With no copy, nothing is written in its place, and the notice says so.
+- **Then the window starts with one empty calendar,** not with the sample,
+  which would look like the person's own. No last good copy is kept: it
+  would bring back old changes that were sent since. The ids go on from
+  the clock, so no account gets the keyring entry of one in the old file.
+- **Settings are read one by one,** and lists and maps entry by entry, so a
+  choice only a newer version knows costs that one entry.
+- **`Store` sets nothing aside.** It refuses data it can't read. Settings it
+  can't read stay as they are for the window, which can tell the person.
+
+An undo step is a copy of the whole `Data` from before it. What is no step
+(what a sync brought, a setting, a new account) goes into those copies too
+(`carry.rs`), so undo takes back its own step only. Otherwise undo would drop
+an event a sync had brought, and the shadow would have it deleted on the
+server.
+
+- Where the person and the server changed the same field since, the server's
+  stands. Undo takes back the person's other fields and sends those. Start
+  and end count as one field.
+- What a sync removed is gone from the steps as well.
+- What was deleted here and is undone before the deletion was sent stays the
+  server's own (`Shadow::take_back`), and nothing is sent. Once it is sent,
+  or on its way, it goes to the server as a new one.
+- What a sync brought in waits until a drag is over.
+
+A change is a step when `App::snapshot` came before it.
 
 While the window is closed to the tray, Windows and macOS keep it hidden
 and still run `App::logic`. On Linux there is no window at all: `main`

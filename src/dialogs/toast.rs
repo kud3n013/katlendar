@@ -7,7 +7,27 @@ impl App {
         self.dlg_toast(ctx);
     }
 
+    /// The message in a window other than the main one, if it was made
+    /// there; `lift` keeps it above what is at that window's foot.
+    pub fn toast_in_window(&mut self, ctx: &egui::Context, lift: f32) {
+        let here = ctx.viewport_id();
+        if let Some(t) = self.toast.as_mut().filter(|t| t.at == here) {
+            t.drawn = true;
+            self.draw_toast(ctx, lift);
+        }
+    }
+
+    /// The message in the main window, drawn after the other windows: its
+    /// own ones, and those whose window is not there.
     pub(super) fn dlg_toast(&mut self, ctx: &egui::Context) {
+        if let Some(t) = &mut self.toast {
+            if !std::mem::take(&mut t.drawn) {
+                self.draw_toast(ctx, 0.0);
+            }
+        }
+    }
+
+    fn draw_toast(&mut self, ctx: &egui::Context, lift: f32) {
         let now = ctx.input(|i| i.time);
         let Some(t) = &mut self.toast else { return };
         // its time runs from when it is first seen: one made while the window
@@ -41,7 +61,10 @@ impl App {
         let accent = self.pal.accent;
         let left = (((until - now) / (until - born).max(0.001)) as f32).clamp(0.0, 1.0);
         egui::Area::new(ids::toast())
-            .anchor(Align2::CENTER_BOTTOM, [0.0, -24.0 + (1.0 - a_in) * 16.0])
+            .anchor(
+                Align2::CENTER_BOTTOM,
+                [0.0, -24.0 - lift + (1.0 - a_in) * 16.0],
+            )
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 ui.set_opacity(alpha);
@@ -108,6 +131,7 @@ impl App {
         } else if do_move {
             if let Some((task, day)) = move_due {
                 // part of the scheduling's undo step, so no step of its own
+                self.same_step();
                 let _ = self.data.run(
                     Command::SetDue {
                         task,

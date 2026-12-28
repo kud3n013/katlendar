@@ -20,7 +20,7 @@ fn old_data_file_moves_settings_to_config() {
     v["prefs"] = serde_json::to_value(&old.prefs).unwrap();
     write_json_result(&data_path(), v.to_string()).unwrap();
 
-    let d = Data::load_or_sample(today);
+    let (d, _) = Data::load_or_sample(today);
     assert_eq!(d.prefs.sidebar_side, PanelSide::Right);
     assert!(config_path().exists());
     let data_text = std::fs::read_to_string(data_path()).unwrap();
@@ -30,7 +30,7 @@ fn old_data_file_moves_settings_to_config() {
     );
 
     // and they come back from config.json alone
-    let again = Data::load_or_sample(today);
+    let (again, _) = Data::load_or_sample(today);
     assert_eq!(
         again.prefs.keybinds.get("settings").map(|s| s.as_str()),
         Some("Ctrl+P")
@@ -1057,7 +1057,7 @@ fn planning_one_list_leaves_the_others() {
     let a = add_task(&mut d, "Work", 60, &[]);
     d.task_mut(a).unwrap().list = 50;
     add_task(&mut d, "Home", 60, &[]);
-    assert_eq!(d.plan_tasks_in(monday_8(), Some(50)), (1, 0));
+    assert_eq!(d.plan_tasks_in(monday_8(), Some(50)).made, 1);
     assert_eq!(sessions(&d), ["Mon 08:00 09:00 Work c3"]);
 }
 
@@ -2545,4 +2545,328 @@ fn removing_a_list_leaves_blocks_that_wait_for_their_task() {
     assert_eq!(d.events.len(), 3);
     d.remove_account(50);
     assert!(d.events.is_empty() && d.dropped.is_empty());
+}
+
+/// A folder for one test's files, and the two files in it.
+fn files(name: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("katlendar-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (data, config) = (dir.join("data.json"), dir.join("config.json"));
+    (dir, data, config)
+}
+
+/// Writes the settings with one of them changed; gives the file's text.
+fn with_setting(file: &std::path::Path, key: &str, value: serde_json::Value) -> String {
+    let text = std::fs::read_to_string(file).unwrap();
+    let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    v[key] = value;
+    std::fs::write(file, v.to_string()).unwrap();
+    v.to_string()
+}
+
+fn set_aside_files(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .filter(|e| {
+            let name = e.as_ref().unwrap().file_name();
+            name.to_string_lossy().contains("unreadable")
+        })
+        .count()
+}
+
+#[test]
+fn one_unreadable_setting_costs_no_other() {
+    let (dir, data_file, config_file) = files("one-setting");
+    let mut d = empty();
+    d.prefs.hour12 = true;
+    d.prefs.ui_scale = 1.5;
+    d.prefs.keybinds.insert("plan".into(), "Ctrl+P".into());
+    d.prefs.unknown.insert("newer".into(), 7.into());
+    for (key, bad) in [
+        ("theme", serde_json::json!("HighContrast")),
+        ("open_places_in", serde_json::json!("Waze")),
+        ("day_max_events", serde_json::json!(-1)),
+    ] {
+        d.save_to(&data_file, &config_file);
+        let text = with_setting(&config_file, key, bad);
+        let (read, aside) = Data::start(&data_file, &config_file, ymd(11, 16));
+        assert!(read.prefs.hour12 && read.prefs.ui_scale == 1.5, "{key}");
+        assert_eq!(read.prefs.keybinds["plan"], "Ctrl+P");
+        assert_eq!(read.prefs.unknown["newer"], 7);
+        assert!(read.prefs.theme == Theme::System && read.prefs.day_max_events == 4);
+        assert_eq!(aside.len(), 1, "said");
+        assert!(aside[0].settings && aside[0].why == Why::Unknown);
+        let copy = aside[0].copy.clone().expect("a copy");
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), text);
+        // met again before it was saved over: no second copy
+        let again = Data::start(&data_file, &config_file, ymd(11, 16)).1;
+        assert_eq!(again[0].copy, Some(copy));
+    }
+    // three different files were met, and none was lost
+    assert_eq!(set_aside_files(&dir), 3);
+
+    // no settings file at all is nothing to speak of
+    std::fs::remove_file(&config_file).unwrap();
+    assert!(Data::open(&data_file, &config_file).unwrap().1.is_none());
+    // one that is no JSON gives the defaults
+    std::fs::write(&config_file, "{\"hour12\": tr").unwrap();
+    let (read, why) = Data::open(&data_file, &config_file).unwrap();
+    assert!(!read.prefs.hour12 && why == Some(Why::Damaged));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_bad_entry_in_a_list_or_map_costs_only_itself() {
+    let (dir, data_file, config_file) = files("bad-entry");
+    let mut d = empty();
+    d.prefs.hour12 = true;
+    d.save_to(&data_file, &config_file);
+    let json = |t: &str| serde_json::from_str::<serde_json::Value>(t).unwrap();
+    with_setting(
+        &config_file,
+        "keybinds",
+        json(r#"{"plan": "Ctrl+P", "focus": {"keys": ["F9"]}, "undo": "Ctrl+Z"}"#),
+    );
+    with_setting(
+        &config_file,
+        "color_order",
+        json(
+            r#"[{"source": "Tags", "on": true}, {"source": "Focus", "on": true}, {"source": "Calendars", "on": false}]"#,
+        ),
+    );
+    with_setting(
+        &config_file,
+        "tag_colors",
+        json(r#"{"home": [1, 2, 3], "work": "teal"}"#),
+    );
+    with_setting(
+        &config_file,
+        "calendar_maps",
+        json(
+            r#"[{"calendar": 1, "provider": "Petal", "open_in": "OpenStreetMap"}, {"calendar": 2}]"#,
+        ),
+    );
+    let p = Data::open(&data_file, &config_file).unwrap().0.prefs;
+    assert!(p.hour12);
+    assert_eq!(p.keybinds.len(), 2);
+    assert_eq!(p.keybinds["undo"], "Ctrl+Z");
+    let sources: Vec<_> = p.color_order.iter().map(|s| (s.source, s.on)).collect();
+    assert_eq!(
+        sources,
+        [(ColorSource::Tags, true), (ColorSource::Calendars, false)]
+    );
+    assert_eq!(p.tag_colors.len(), 1);
+    assert_eq!(p.calendar_maps.len(), 2);
+    assert!(p.calendar_maps[0].provider.is_none());
+    assert_eq!(p.calendar_maps[0].open_in, Some(OpenIn::OpenStreetMap));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The settings a later version adds, met by this one: new names are kept as
+/// they are, and a new choice under an old name costs that one only.
+#[test]
+fn settings_of_a_newer_version_are_kept() {
+    let (dir, data_file, config_file) = files("newer");
+    let mut d = empty();
+    d.prefs.hour12 = true;
+    d.save_to(&data_file, &config_file);
+    let json = |t: &str| serde_json::from_str::<serde_json::Value>(t).unwrap();
+    let new = json(
+        r#"{"on": true, "all_day": {"day_before": 1080}, "calendars": [{"id": 1, "on": true, "before": {"min": 15}}]}"#,
+    );
+    with_setting(&config_file, "from_later", new.clone());
+    with_setting(&config_file, "from_later_min", 25.into());
+    let (read, why) = Data::open(&data_file, &config_file).unwrap();
+    assert!(why.is_none(), "nothing to say");
+    read.save_to(&data_file, &config_file);
+    let p = Data::open(&data_file, &config_file).unwrap().0.prefs;
+    assert_eq!(p.unknown["from_later"], new);
+    assert_eq!(p.unknown["from_later_min"], 25);
+
+    with_setting(&config_file, "initial_view", "Year".into());
+    let (read, why) = Data::open(&data_file, &config_file).unwrap();
+    assert_eq!(why, Some(Why::Unknown));
+    assert!(read.prefs.hour12 && read.prefs.initial_view == View::Week);
+    assert_eq!(read.prefs.unknown["from_later"], new);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unreadable_data_is_set_aside_and_an_empty_calendar_shown() {
+    let (dir, data_file, config_file) = files("unreadable-data");
+    let mut d = empty();
+    d.prefs.hour12 = true;
+    d.save_to(&data_file, &config_file);
+    let text = std::fs::read_to_string(&data_file).unwrap();
+    let mut newer: serde_json::Value = serde_json::from_str(&text).unwrap();
+    newer["calendars"] = serde_json::json!([{"id": 1, "name": ["new"]}]);
+    for (bad, why) in [
+        (text[..text.len() - 5].to_string(), Why::Damaged),
+        (String::new(), Why::Damaged),
+        (newer.to_string(), Why::Unknown),
+    ] {
+        std::fs::write(&data_file, &bad).unwrap();
+        assert_eq!(
+            Data::open(&data_file, &config_file).err(),
+            Some(LoadError::Unreadable(why))
+        );
+        let (blank, aside) = Data::start(&data_file, &config_file, ymd(11, 16));
+        assert!(blank.prefs.hour12, "the settings are still read");
+        assert!(blank.events.is_empty() && blank.tasks.is_empty() && blank.lists.is_empty());
+        assert_eq!(blank.calendars.len(), 1);
+        assert!(blank.next_id > 1_000_000, "no id of the old data");
+        assert_eq!((aside.len(), aside[0].why), (1, why));
+        blank.save_to(&data_file, &config_file);
+        let copy = aside[0].copy.as_ref().expect("a copy");
+        assert_eq!(std::fs::read_to_string(copy).unwrap(), bad);
+    }
+    assert_eq!(set_aside_files(&dir), 3, "none took another's place");
+    // text in another encoding is damaged, not shut
+    std::fs::write(&data_file, [0xff, 0xfe, 0x00]).unwrap();
+    assert_eq!(
+        Data::open(&data_file, &config_file).err(),
+        Some(LoadError::Unreadable(Why::Damaged))
+    );
+
+    // the first start of all says nothing and shows the sample
+    std::fs::remove_file(&data_file).unwrap();
+    let (sample, aside) = Data::start(&data_file, &config_file, ymd(11, 16));
+    assert!(aside.is_empty() && !sample.events.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One that can't be opened may be whole: it is neither copied nor moved,
+/// and with no copy the window writes nothing.
+#[test]
+fn a_file_that_cannot_be_opened_is_left_alone() {
+    let (dir, data_file, config_file) = files("shut");
+    // a folder under its name can't be opened on any system, whoever asks
+    std::fs::create_dir(&data_file).unwrap();
+    std::fs::create_dir(&config_file).unwrap();
+    let (blank, aside) = Data::start(&data_file, &config_file, ymd(11, 16));
+    assert!(blank.events.is_empty());
+    assert_eq!(aside.len(), 2);
+    assert!(aside.iter().all(|a| a.why == Why::Shut && a.copy.is_none()));
+    assert!(data_file.is_dir() && config_file.is_dir());
+    assert_eq!(set_aside_files(&dir), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_copy_has_the_rights_of_the_file_and_a_failed_one_is_said() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, data_file, config_file) = files("rights");
+    let mode = |p: &std::path::Path, m| {
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap()
+    };
+    std::fs::write(&data_file, "{").unwrap();
+    mode(&data_file, 0o400);
+    // nothing can be made in a folder without the right to write
+    mode(&dir, 0o500);
+    let root = std::fs::write(dir.join("probe"), "").is_ok();
+    if !root {
+        let aside = Data::start(&data_file, &config_file, ymd(11, 16)).1;
+        assert!(aside[0].why == Why::Damaged && aside[0].copy.is_none());
+        assert_eq!(set_aside_files(&dir), 0, "no half copy");
+    }
+    mode(&dir, 0o700);
+    let aside = Data::start(&data_file, &config_file, ymd(11, 16)).1;
+    let copy = aside[0].copy.as_ref().expect("a copy");
+    let got = std::fs::metadata(copy).unwrap().permissions().mode();
+    assert_eq!(got & 0o777, 0o400);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn what_leaves_with_an_account_is_counted_as_it_goes() {
+    let mut d = Data::sample(noon().date());
+    let at = |cal: u64, id: u64| Event {
+        id,
+        calendar: cal,
+        ..Default::default()
+    };
+    d.accounts.push(Account {
+        id: 50,
+        ..Default::default()
+    });
+    for (id, account, url) in [
+        (51, Some(50), None),
+        (52, Some(50), None),
+        (53, None, Some("https://example.org/a.ics".to_string())),
+    ] {
+        d.calendars.push(Calendar {
+            id,
+            account,
+            url,
+            ..Default::default()
+        });
+    }
+    d.lists.push(TaskList {
+        id: 60,
+        account: Some(50),
+        ..Default::default()
+    });
+    d.tasks.push(Task {
+        id: 61,
+        list: 60,
+        dirty: true,
+        ..Default::default()
+    });
+    d.events.extend([
+        Event {
+            dirty: true,
+            ..at(51, 62)
+        },
+        at(51, 63),
+        // a block for its task in a calendar that stays
+        Event {
+            task_id: Some(61),
+            ..at(1, 64)
+        },
+        at(53, 65),
+    ]);
+    d.frames.push(Frame {
+        id: 66,
+        calendar: 51,
+        ..Default::default()
+    });
+    d.outbox.push(PendingDelete {
+        calendar: 51,
+        href: "/gone.ics".into(),
+        etag: None,
+    });
+    let going = d.leaves_with_account(50);
+    assert_eq!(
+        going,
+        Leaving {
+            account: true,
+            calendars: 2,
+            events: 2,
+            lists: 1,
+            tasks: 1,
+            blocks: 1,
+            frames: 1,
+            unsent: 3,
+        }
+    );
+    assert_eq!(
+        going.text(),
+        "This removes 2 calendars with 2 events and 1 task list with 1 task from Katlendar. \
+         They stay in your account. It also deletes 1 block planned for its tasks and 1 frame. \
+         You can’t undo this, but you can sign in again."
+    );
+    assert_eq!(
+        going.warning().unwrap(),
+        "3 changes were not sent yet and will be lost."
+    );
+    let feed = d.leaves_with_calendar(53);
+    assert_eq!(
+        feed.text(),
+        "This removes its 1 event from Katlendar. The calendar itself stays where it is."
+    );
+    assert_eq!(feed.warning(), None);
+    // asking changes nothing
+    assert!(d.account(50).is_some() && d.calendar(53).is_some());
 }

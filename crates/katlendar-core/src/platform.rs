@@ -87,6 +87,25 @@ fn mcp_executable_from(app_executable: &Path) -> Option<PathBuf> {
     above_deps.or(Some(direct))
 }
 
+/// Whether pacman installed this copy, so that its updates come from pacman
+/// and not from a download. The .deb puts the program in /usr/bin too, but
+/// leaves nothing in pacman's database.
+pub fn from_pacman() -> bool {
+    cfg!(target_os = "linux")
+        && std::env::current_exe()
+            .is_ok_and(|exe| from_pacman_at(&exe, Path::new("/var/lib/pacman/local")))
+}
+
+/// pacman's database has a folder for each package, named `name-version-release`.
+fn from_pacman_at(app_executable: &Path, database: &Path) -> bool {
+    app_executable.parent() == Some(Path::new("/usr/bin"))
+        && std::fs::read_dir(database).is_ok_and(|packages| {
+            packages
+                .flatten()
+                .any(|p| p.file_name().to_string_lossy().starts_with("katlendar-"))
+        })
+}
+
 /// Build the platform-specific config file path for an MCP client.
 pub fn mcp_config_path(client: McpClient) -> Option<PathBuf> {
     let home = home()?;
@@ -187,6 +206,28 @@ pub fn config_base() -> Option<PathBuf> {
         .or_else(|| native_base(".config"))
 }
 
+/// The same for what can be fetched again: `$XDG_CACHE_HOME`, else ~/.cache
+/// on Linux, %LOCALAPPDATA% on Windows and ~/Library/Caches on macOS.
+pub fn cache_base() -> Option<PathBuf> {
+    cache_base_on(
+        std::env::consts::OS,
+        |k| std::env::var_os(k).map(PathBuf::from),
+        home(),
+    )
+}
+
+fn cache_base_on(
+    os: &str,
+    var: impl Fn(&str) -> Option<PathBuf>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    var("XDG_CACHE_HOME").or_else(|| match os {
+        "windows" => var("LOCALAPPDATA"),
+        "macos" => home.map(|h| h.join("Library/Caches")),
+        _ => home.map(|h| h.join(".cache")),
+    })
+}
+
 #[cfg(windows)]
 fn native_base(_unix: &str) -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(PathBuf::from)
@@ -224,6 +265,23 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn each_system_has_its_cache_folder() {
+        let on = |os, set: &str| {
+            cache_base_on(
+                os,
+                |k| (k == set).then(|| PathBuf::from("/set")),
+                Some("/home/me".into()),
+            )
+        };
+        assert_eq!(on("linux", ""), Some("/home/me/.cache".into()));
+        assert_eq!(on("macos", ""), Some("/home/me/Library/Caches".into()));
+        assert_eq!(on("windows", "LOCALAPPDATA"), Some("/set".into()));
+        for os in ["linux", "macos", "windows"] {
+            assert_eq!(on(os, "XDG_CACHE_HOME"), Some("/set".into()));
+        }
+    }
+
+    #[test]
     fn a_web_address_reaches_the_opener_whole() {
         let url = "https://katlendar.date/issues/new#title=A%20b&body=1%0A2%23%26";
         let cmd = opener(url);
@@ -231,6 +289,20 @@ mod tests {
         assert_eq!(*args.last().unwrap(), url);
         let before = if cfg!(windows) { 1 } else { 0 };
         assert_eq!(args.len(), before + 1, "in one piece");
+    }
+
+    #[test]
+    fn a_copy_is_from_pacman_when_it_has_the_package_and_the_place() {
+        let root = tempfile_dir("pacman");
+        let database = root.join("local");
+        fs::create_dir_all(database.join("vim-9.1-1")).unwrap();
+        let installed = Path::new("/usr/bin/katlendar");
+        assert!(!from_pacman_at(installed, &database), "a .deb or a copy");
+        fs::create_dir_all(database.join("katlendar-0.1.0beta.12-1")).unwrap();
+        assert!(from_pacman_at(installed, &database));
+        let unpacked = Path::new("/home/a/Downloads/katlendar/katlendar");
+        assert!(!from_pacman_at(unpacked, &database), "a tarball beside it");
+        assert!(!from_pacman_at(installed, &root.join("none")));
     }
 
     #[test]
