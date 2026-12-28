@@ -54,6 +54,7 @@ fixed! {
     toast = "toast";
     /// the notice that a newer version is out
     update_notice = "update_notice";
+    set_aside = "set_aside";
     /// the question before a deadline dropped in the hours is planned there
     due_plan = "due_plan";
     /// a deadline flying back to its day, over everything
