@@ -696,9 +696,8 @@ impl App {
         if shot.is_some() && testaid::get().maps_google {
             data.prefs.map_provider = crate::model::MapProvider::Google;
         }
-        // Google's spots are let go after 30 days, as its terms ask
-        data.expire_places(today);
         if shot.is_none() {
+            crate::maps::tidy();
             crate::maps::google::load_key(data.prefs.plaintext_secrets);
         }
         crate::maps::osm::set_server(&data.prefs.photon_server);

@@ -105,7 +105,10 @@ impl App {
         } else {
             self.data.locked(&ed.ev)
         };
-        let open = self.data.open_in_of(ed.ev.calendar);
+        let open = self
+            .data
+            .open_in_of(ed.ev.calendar)
+            .for_place(ed.ev.place.as_ref());
         let provider = self.data.map_provider_of(ed.ev.calendar);
         if let Some(why) = locked {
             ui.label(RichText::new(why).size(theme::size::SMALL).color(muted));
@@ -188,11 +191,11 @@ impl App {
                         .ev
                         .place
                         .as_ref()
-                        .and_then(|p| p.geo)
+                        .and_then(|p| p.map_spot())
                         .filter(|_| locked.is_none())
                     {
                         ui.label("");
-                        place_map(ui, "event", spot, provider);
+                        place_map(ui, "event", spot);
                         ui.end_row();
                     }
                 }
@@ -212,9 +215,9 @@ impl App {
         }
         // the map of an event that can't be changed can still be moved
         if locked.is_some() && !is_task {
-            if let Some(spot) = ed.ev.place.as_ref().and_then(|p| p.geo) {
+            if let Some(spot) = ed.ev.place.as_ref().and_then(|p| p.map_spot()) {
                 ui.add_space(theme::space::TIGHT);
-                place_map(ui, "event", spot, provider);
+                place_map(ui, "event", spot);
             }
         }
         if !is_task && !ed.ev.all_day {

@@ -771,6 +771,34 @@ fn an_edit_saved_as_it_is_typed_is_one_step() {
     assert!(app.undo.is_empty());
 }
 
+#[test]
+fn undo_brings_back_no_spot_from_google() {
+    let ctx = egui::Context::default();
+    let mut app = synced_app();
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 17).unwrap();
+    // a data file from before spots from Google were let go
+    let mut old = app.data.clone();
+    old.event_mut(500).unwrap().place = Some(crate::model::Place {
+        text: "Corner café".into(),
+        geo: Some((48.8566, 2.3522)),
+        google_id: Some("PID".into()),
+        geo_from_google: Some(day),
+    });
+    app.data = crate::model::Data::from_json(&serde_json::to_string(&old).unwrap()).unwrap();
+    app.commit();
+    app.snapshot();
+    app.data.event_mut(500).unwrap().place = None;
+    app.commit();
+    from_server(&mut app, |d| {
+        d.event_mut(500).unwrap().title = "Renamed there".into();
+    });
+    app.do_undo(&ctx);
+    let e = app.data.event(500).unwrap();
+    assert_eq!(e.title, "Renamed there");
+    let p = e.place.as_ref().unwrap();
+    assert_eq!((p.google_id.as_deref(), p.geo), (Some("PID"), None));
+}
+
 /// Started over with an empty calendar, nothing tells a server to delete
 /// what is no longer here, and a calendar signed in to again fills up.
 #[test]

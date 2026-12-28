@@ -124,7 +124,7 @@ usage statistics or crash reports. It connects to:
 - **Maps**, when you use them: map pictures come from OpenStreetMap. What you
   type in a place search, roughly where the map is and a spot you pick on it go
   to komoot's Photon server, or to a Photon server you name. With a Google Maps
-  API key of your own, Google can be used for both instead.
+  API key of your own, the search can go to Google instead.
 - **The update check**: when it starts and every 12 hours after, Katlendar
   asks katlendar.date for the list of releases, or GitHub if the site can't be
   reached. The request holds the app's version and nothing about your data.
