@@ -1,9 +1,8 @@
-//! Map tiles from OpenStreetMap or Google. A tile is fetched on a worker
-//! thread the first time it is shown, and kept in memory as a texture
-//! while it is being looked at. One from OpenStreetMap is also kept on
-//! disk for as long as the server says (a week when it says nothing, as
-//! its tile policy asks); one from Google never is, as Google's terms
-//! ask. Nothing is fetched before it is needed on screen.
+//! Map tiles from OpenStreetMap. A tile is fetched on a worker thread the
+//! first time it is shown, and kept in memory as a texture while it is
+//! being looked at. It is also kept on disk for as long as the server says
+//! (a week when it says nothing, as its tile policy asks), and deleted
+//! some time after that. Nothing is fetched before it is needed on screen.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -12,27 +11,15 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use super::{google, Source, USER_AGENT};
+use super::USER_AGENT;
 
 /// The side of a tile, in pixels.
 pub const TILE: f64 = 256.0;
-/// Who to thank, under every map from OpenStreetMap, and where that is explained.
+/// Who to thank, under every map, and where that is explained.
 pub const ATTRIBUTION: &str = "© OpenStreetMap contributors";
 pub const COPYRIGHT: &str = "https://www.openstreetmap.org/copyright";
-/// What Google asks to be shown under its maps, before the data's copyright.
-pub const GOOGLE_ATTRIBUTION: &str = "Google Maps";
-pub const GOOGLE_TERMS: &str = "https://www.google.com/intl/en/help/terms_maps/";
-const GOOGLE_TILES: &str = "https://tile.googleapis.com";
-
-impl Source {
-    /// The closest zoom the tile server draws.
-    pub fn max_zoom(self) -> u8 {
-        match self {
-            Source::Osm => 19,
-            Source::Google => 21,
-        }
-    }
-}
+/// The closest zoom the tile server draws.
+pub const MAX_ZOOM: u8 = 19;
 
 /// Textures kept in memory; the ones looked at longest ago go first.
 const IN_MEMORY: usize = 256;
@@ -42,12 +29,14 @@ const QUEUE: usize = 64;
 const WORKERS: usize = 2;
 /// How long a tile is kept when the server says nothing: a week.
 const KEEP_SECS: i64 = 7 * 24 * 3600;
+/// How long a tile gone stale stays on disk, for when there is no
+/// connection, before it is deleted: 30 days.
+const STALE_SECS: i64 = 30 * 24 * 3600;
 /// How long a tile that could not be had is left before it is tried again.
 const RETRY: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct TileId {
-    pub src: Source,
     pub z: u8,
     pub x: u32,
     pub y: u32,
@@ -57,14 +46,13 @@ impl TileId {
     /// The tile one zoom out that covers this one.
     pub fn parent(self) -> Option<TileId> {
         (self.z > 0).then(|| TileId {
-            src: self.src,
             z: self.z - 1,
             x: self.x / 2,
             y: self.y / 2,
         })
     }
     fn valid(self) -> bool {
-        self.z <= self.src.max_zoom() && self.x < 1 << self.z && self.y < 1 << self.z
+        self.z <= MAX_ZOOM && self.x < 1 << self.z && self.y < 1 << self.z
     }
     fn url(self) -> String {
         format!(
@@ -90,29 +78,12 @@ enum Slot {
     Failed(Instant),
 }
 
-/// The part of the world a map shows, for Google's copyright: a zoom
-/// and the tiles at its corners, west, north, east, south.
-pub type Area = (u8, [u32; 4]);
-
 #[derive(Default)]
 struct State {
     slots: HashMap<TileId, Slot>,
     /// the last one in is fetched first: it is the one just asked for
     queue: Vec<TileId>,
     started: bool,
-    /// the copyright of Google's map data in the area last shown, and
-    /// the area it was asked for
-    credit: Option<(Area, Option<String>)>,
-    /// the area whose copyright is to be asked next
-    credit_wanted: Option<Area>,
-}
-
-/// Google's tile session: the key it was made with, its token, and when
-/// it runs out (seconds since 1970).
-struct Session {
-    key: String,
-    token: String,
-    expiry: i64,
 }
 
 pub struct Tiles {
@@ -121,7 +92,6 @@ pub struct Tiles {
     /// the window's context; a window opened again from the tray has a new one
     ctx: Mutex<egui::Context>,
     dir: PathBuf,
-    session: Mutex<Option<Session>>,
 }
 
 static TILES: OnceLock<Arc<Tiles>> = OnceLock::new();
@@ -135,7 +105,6 @@ pub fn tiles(ctx: &egui::Context) -> Arc<Tiles> {
                 wake: Condvar::new(),
                 ctx: Mutex::new(ctx.clone()),
                 dir: cache_dir(),
-                session: Mutex::new(None),
             })
         })
         .clone()
@@ -155,13 +124,55 @@ pub fn rebind(ctx: &egui::Context) {
 pub fn busy() -> bool {
     TILES.get().is_some_and(|t| {
         let s = t.lock();
-        s.credit_wanted.is_some() || s.slots.values().any(|s| matches!(s, Slot::Waiting))
+        s.slots.values().any(|s| matches!(s, Slot::Waiting))
     })
 }
 
-/// Beside the app's data: `…/katlendar/tiles`.
+/// With what can be fetched again: `…/katlendar/tiles`.
 fn cache_dir() -> PathBuf {
-    crate::model::data_path().with_file_name("tiles")
+    crate::model::cache_dir().join("tiles")
+}
+
+/// Deletes the tiles no longer needed, off the window's thread: those long
+/// stale, and those versions before 0.1.0-beta.13 kept beside the data.
+pub fn tidy() {
+    crate::worker::spawn("tiles-tidy", || {
+        let (old, dir) = (
+            crate::model::data_path().with_file_name("tiles"),
+            cache_dir(),
+        );
+        if old != dir {
+            let _ = std::fs::remove_dir_all(old.join("osm"));
+            // goes only when nothing else is in it
+            let _ = std::fs::remove_dir(&old);
+        }
+        delete_stale(&dir.join("osm"), chrono::Utc::now().timestamp());
+    });
+}
+
+/// Deletes the tiles under `dir` that went stale long before `now`, and
+/// the folders that leaves empty.
+fn delete_stale(dir: &Path, now: i64) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        // a link is not followed
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            delete_stale(&path, now);
+            let _ = std::fs::remove_dir(&path);
+        } else if path.extension().is_some_and(|e| e == "png") {
+            let meta = path.with_extension("meta");
+            // one with no note yet is just being written
+            let stale = std::fs::read_to_string(&meta)
+                .is_ok_and(|m| read_meta(&m).0.saturating_add(STALE_SECS) < now);
+            if stale {
+                let _ = std::fs::remove_file(&path);
+                let _ = std::fs::remove_file(&meta);
+            }
+        }
+    }
 }
 
 impl Tiles {
@@ -209,17 +220,9 @@ impl Tiles {
         self.wake.notify_one();
     }
 
-    /// The copyright of Google's map data in `area`: the one last known
-    /// while the new one is asked for.
-    pub fn credit(self: &Arc<Self>, area: Area) -> Option<String> {
-        let mut s = self.lock();
-        let known = s.credit.as_ref().and_then(|c| c.1.clone());
-        if s.credit.as_ref().is_some_and(|c| c.0 == area) || s.credit_wanted == Some(area) {
-            return known;
-        }
-        s.credit_wanted = Some(area);
-        self.start(s);
-        known
+    /// Whether the tile was asked for and could not be had.
+    pub fn failed(&self, id: TileId) -> bool {
+        matches!(self.lock().slots.get(&id), Some(Slot::Failed(_)))
     }
 
     /// The tile's texture when it is here, without asking for it.
@@ -241,37 +244,16 @@ impl Tiles {
             .build()
             .into();
         loop {
-            let job = {
+            let id = {
                 let mut s = self.lock();
                 loop {
                     if let Some(id) = s.queue.pop() {
-                        break Ok(id);
-                    }
-                    // the copyright once the tiles are here
-                    if let Some(area) = s.credit_wanted.take() {
-                        break Err(area);
+                        break id;
                     }
                     s = self.wake.wait(s).unwrap_or_else(|e| e.into_inner());
                 }
             };
-            let id = match job {
-                Ok(id) => id,
-                Err(area) => {
-                    let c = self.copyright(&agent, area);
-                    let mut s = self.lock();
-                    // a failure keeps what was known, and is asked again for another area
-                    let known = s.credit.as_ref().and_then(|c| c.1.clone());
-                    s.credit = Some((area, c.or(known)));
-                    drop(s);
-                    self.ctx().request_repaint();
-                    continue;
-                }
-            };
-            let got = match id.src {
-                Source::Osm => fetch(&agent, id, &self.dir),
-                Source::Google => self.fetch_google(&agent, id),
-            };
-            let slot = match got {
+            let slot = match fetch(&agent, id, &self.dir) {
                 Some(img) => {
                     let name = format!("tile {}/{}/{}", id.z, id.x, id.y);
                     let ctx = self.ctx();
@@ -288,91 +270,6 @@ impl Tiles {
             drop(s);
             self.ctx().request_repaint();
         }
-    }
-}
-
-impl Tiles {
-    /// Google's tile session, made when there is none, it has run out,
-    /// or the key has changed.
-    fn google_session(&self, agent: &ureq::Agent) -> Option<(String, String)> {
-        let key = google::key()?;
-        let mut s = self.session.lock().unwrap_or_else(|e| e.into_inner());
-        let now = chrono::Utc::now().timestamp();
-        if let Some(x) = s.as_ref().filter(|x| x.key == key && x.expiry > now + 60) {
-            return Some((key, x.token.clone()));
-        }
-        let mut resp = agent
-            .post(&format!(
-                "{GOOGLE_TILES}/v1/createSession?key={}",
-                crate::sync::oauth::url_encode(&key)
-            ))
-            .header("Content-Type", "application/json")
-            .send(google::session_request().to_string())
-            .ok()?;
-        let ok = resp.status().is_success();
-        let body = resp.body_mut().read_to_string().ok()?;
-        if !ok {
-            eprintln!(
-                "katlendar: no Google map session: {}",
-                google::error_of(&body).unwrap_or(body)
-            );
-            return None;
-        }
-        let (token, expiry) = google::parse_session(&body).ok()?;
-        // with no expiry given, a day is assumed
-        let expiry = if expiry > 0 { expiry } else { now + 24 * 3600 };
-        *s = Some(Session {
-            key: key.clone(),
-            token: token.clone(),
-            expiry,
-        });
-        Some((key, token))
-    }
-
-    /// A tile from Google, kept in memory only.
-    fn fetch_google(&self, agent: &ureq::Agent, id: TileId) -> Option<egui::ColorImage> {
-        let (key, token) = self.google_session(agent)?;
-        let url = format!(
-            "{GOOGLE_TILES}/v1/2dtiles/{}/{}/{}?session={}&key={}",
-            id.z,
-            id.x,
-            id.y,
-            token,
-            crate::sync::oauth::url_encode(&key)
-        );
-        let mut resp = agent.get(&url).call().ok()?;
-        match resp.status().as_u16() {
-            200 => decode(
-                &resp
-                    .body_mut()
-                    .with_config()
-                    .limit(4 << 20)
-                    .read_to_vec()
-                    .ok()?,
-            ),
-            // the session is no longer good: the next tile makes a new one
-            401 | 403 => {
-                *self.session.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                None
-            }
-            _ => None,
-        }
-    }
-
-    /// The copyright of Google's map data in `area`.
-    fn copyright(&self, agent: &ureq::Agent, (z, [w, n, e, s]): Area) -> Option<String> {
-        let (key, token) = self.google_session(agent)?;
-        let edge = |x: u32, y: u32| super::widget::spot(x as f64 * TILE, y as f64 * TILE, z as f64);
-        let (north, west) = edge(w, n);
-        let (south, east) = edge(e + 1, s + 1);
-        let url = format!(
-            "{GOOGLE_TILES}/tile/v1/viewport?session={token}&key={}&zoom={z}&north={north:.6}&south={south:.6}&east={east:.6}&west={west:.6}",
-            crate::sync::oauth::url_encode(&key)
-        );
-        let mut resp = agent.get(&url).call().ok()?;
-        let ok = resp.status().is_success();
-        let body = resp.body_mut().read_to_string().ok()?;
-        ok.then(|| google::parse_copyright(&body)).flatten()
     }
 }
 
@@ -562,62 +459,28 @@ mod tests {
 
     #[test]
     fn tiles_have_a_place() {
-        let t = TileId {
-            src: Source::Osm,
-            z: 3,
-            x: 5,
-            y: 2,
-        };
+        let t = TileId { z: 3, x: 5, y: 2 };
         assert_eq!(t.url(), "https://tile.openstreetmap.org/3/5/2.png");
         assert_eq!(t.path(Path::new("/c")), Path::new("/c/osm/3/5/2.png"));
-        assert_eq!(
-            t.parent(),
-            Some(TileId {
-                src: Source::Osm,
-                z: 2,
-                x: 2,
-                y: 1
-            })
-        );
-        assert_eq!(
-            TileId {
-                src: Source::Osm,
-                z: 0,
-                x: 0,
-                y: 0
-            }
-            .parent(),
-            None
-        );
-        assert!(!TileId {
-            src: Source::Osm,
-            z: 3,
-            x: 8,
-            y: 0
-        }
-        .valid());
-        assert!(!TileId {
-            src: Source::Osm,
-            z: 20,
-            x: 0,
-            y: 0
-        }
-        .valid());
-        // Google draws closer
-        assert!(TileId {
-            src: Source::Google,
-            z: 20,
-            x: 0,
-            y: 0
-        }
-        .valid());
-        assert!(!TileId {
-            src: Source::Google,
-            z: 22,
-            x: 0,
-            y: 0
-        }
-        .valid());
+        assert_eq!(t.parent(), Some(TileId { z: 2, x: 2, y: 1 }));
+        assert_eq!(TileId { z: 0, x: 0, y: 0 }.parent(), None);
+        assert!(!TileId { z: 3, x: 8, y: 0 }.valid());
+        assert!(!TileId { z: 20, x: 0, y: 0 }.valid());
         assert!(USER_AGENT.starts_with("katlendar/") && USER_AGENT.contains("github.com"));
+    }
+
+    #[test]
+    fn tiles_long_stale_are_deleted() {
+        let dir = std::env::temp_dir().join(format!("katlendar-tiles-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let now = 100 * 24 * 3600;
+        let tile = |x| TileId { z: 5, x, y: 2 }.path(&dir);
+        save(&tile(1), b"png", &write_meta(now - STALE_SECS - 1, None));
+        save(&tile(2), b"png", &write_meta(now - STALE_SECS + 1, None));
+        save(&tile(3), b"png", &write_meta(now + 60, None));
+        delete_stale(&dir.join("osm"), now);
+        assert!(!tile(1).exists() && !tile(1).parent().unwrap().exists());
+        assert!(tile(2).exists() && tile(3).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

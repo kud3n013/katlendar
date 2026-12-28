@@ -206,6 +206,22 @@ pub fn config_base() -> Option<PathBuf> {
         .or_else(|| native_base(".config"))
 }
 
+/// The same for what can be fetched again: `$XDG_CACHE_HOME`, else ~/.cache
+/// on Linux, %LOCALAPPDATA% on Windows and ~/Library/Caches on macOS.
+pub fn cache_base() -> Option<PathBuf> {
+    std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            if cfg!(windows) {
+                std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+            } else if cfg!(target_os = "macos") {
+                home().map(|h| h.join("Library/Caches"))
+            } else {
+                home().map(|h| h.join(".cache"))
+            }
+        })
+}
+
 #[cfg(windows)]
 fn native_base(_unix: &str) -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(PathBuf::from)

@@ -1,5 +1,7 @@
 //! The dialog that finds a place: a search that answers as you type, and
 //! a map whose pin can be put anywhere, which looks up the address there.
+//! With Google the places found are a list and there is no map, as
+//! Google's terms ask (see [`google`]).
 //!
 //! Keys: the arrows go through the results and Enter takes one; Enter
 //! again uses the place. Esc closes the results, then the dialog.
@@ -9,7 +11,7 @@ use eframe::egui::{self, vec2, Align, Key, Layout, Modifiers, RichText};
 use super::osm::{self, Answer, Ask, Found};
 use super::widget::{self, world, MapView};
 use super::{google, Source};
-use crate::model::{MapProvider, Place};
+use crate::model::{one_line, MapProvider, Place};
 use crate::{icons, theme, tr, trf};
 
 /// How the dialog was closed.
@@ -34,17 +36,12 @@ struct Picker {
     sel: usize,
     /// the address at the pin, being looked up
     reverse: Option<Ask>,
-    /// where places are looked up and the map comes from
+    /// why the address at the pin could not be had, until something else is asked
+    trouble: Option<String>,
+    /// where places are looked up
     src: Source,
-    /// Google's session token, shared by a search and the details of the
-    /// place it ends in
-    session: String,
-    /// the details of a place picked from Google's search, being looked up
-    details: Option<Ask>,
-    /// Google's id for the place
+    /// Google's id for the place, when places come from Google
     place_id: Option<String>,
-    /// the pin is where Google put it, not where it was put by hand
-    google_geo: bool,
     /// the words were there when the dialog opened, so they are looked up at once
     at_once: bool,
     focus: bool,
@@ -55,9 +52,21 @@ struct Picker {
 /// Opens the dialog `id` on `place`: on its pin when it has one, else
 /// looking up its words. Places come from `provider`.
 pub fn open(ctx: &egui::Context, id: egui::Id, place: &Option<Place>, provider: MapProvider) {
-    let text = place.as_ref().map(|p| p.text.clone()).unwrap_or_default();
-    let pin = place.as_ref().and_then(|p| p.geo);
+    let words = place
+        .as_ref()
+        .map(|p| one_line(&p.text))
+        .unwrap_or_default();
     let src = Source::of(provider);
+    let place_id = place
+        .as_ref()
+        .filter(|_| src == Source::Google)
+        .and_then(|p| p.google_id.clone());
+    let pin = place.as_ref().and_then(Place::map_spot);
+    // the words of a place from Google are not put beside another map
+    let text = match place {
+        Some(p) if src == Source::Osm && p.from_google() => String::new(),
+        _ => words.clone(),
+    };
     // with no pin, the map is where the last one was left
     let last = ctx.data(|d| d.get_temp::<MapView>(last_view()));
     let view = match pin {
@@ -70,9 +79,9 @@ pub fn open(ctx: &egui::Context, id: egui::Id, place: &Option<Place>, provider: 
             zoom: 2.0,
         }),
     };
-    let listing = pin.is_none() && !text.trim().is_empty();
+    let listing = pin.is_none() && place_id.is_none() && !words.trim().is_empty();
     let p = Picker {
-        query: text.clone(),
+        query: words,
         text,
         pin,
         view,
@@ -80,11 +89,9 @@ pub fn open(ctx: &egui::Context, id: egui::Id, place: &Option<Place>, provider: 
         results: Vec::new(),
         sel: 0,
         reverse: None,
+        trouble: None,
         src,
-        session: google::new_session(),
-        details: None,
-        place_id: place.as_ref().and_then(|p| p.google_id.clone()),
-        google_geo: place.as_ref().is_some_and(|p| p.geo_from_google.is_some()),
+        place_id,
         at_once: true,
         focus: true,
         seen: 0,
@@ -158,10 +165,9 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
     let mut note: Option<(String, bool)> = None;
     let q = p.query.trim().to_string();
     if p.listing && q.chars().count() >= 2 {
-        let near = Some((p.view.center, p.view.zoom));
         let url = match p.src {
-            Source::Osm => Ask::photon(osm::search_url(&q, near)),
-            Source::Google => google::suggest(&q, &p.session, near),
+            Source::Osm => Ask::photon(osm::search_url(&q, Some((p.view.center, p.view.zoom)))),
+            Source::Google => google::suggest(&q),
         };
         let wait = if p.at_once {
             std::time::Duration::ZERO
@@ -179,7 +185,13 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
                 }
             }
             Answer::Waiting => searching = true,
-            Answer::Failed(e) => note = Some((trf("The search can’t be reached: {}", &[&e]), true)),
+            Answer::Unreachable => {
+                note = Some((
+                    tr("The search can’t be reached. Check the internet connection.").to_string(),
+                    true,
+                ))
+            }
+            Answer::Failed(e) => note = Some((trf("The search failed: {}", &[&e]), true)),
         }
     }
     // the address where the pin was put
@@ -188,40 +200,29 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
             Answer::Found(r) => {
                 p.reverse = None;
                 match r.first() {
-                    Some(f) => {
-                        p.text = f.text.clone();
-                        p.place_id = f.place_id.clone();
-                    }
+                    Some(f) => p.text = f.text.clone(),
                     None => p.text.clear(),
                 }
             }
             Answer::Waiting => {}
+            // the address before belongs to another spot, so it goes too
+            Answer::Unreachable => {
+                p.reverse = None;
+                p.text.clear();
+                p.trouble = Some(
+                    tr("The address can’t be looked up without a connection. Name the place yourself.")
+                        .to_string(),
+                );
+            }
             Answer::Failed(e) => {
                 p.reverse = None;
-                note = Some((trf("The address can’t be looked up: {}", &[&e]), true));
+                p.text.clear();
+                p.trouble = Some(trf("The address can’t be looked up: {}", &[&e]));
             }
         }
     }
-    // the spot of a place picked from Google's search, which ends its session
-    if let Some(ask) = p.details.clone() {
-        match lookups.get(&ask, std::time::Duration::ZERO) {
-            Answer::Found(r) => {
-                p.details = None;
-                p.session = google::new_session();
-                if let Some((f, geo)) = r.first().and_then(|f| Some((f, f.geo?))) {
-                    p.pin = Some(geo);
-                    p.google_geo = true;
-                    p.view = fit(f, geo, map_size(ctx));
-                    p.place_id = f.place_id.clone().or(p.place_id.take());
-                }
-            }
-            Answer::Waiting => {}
-            Answer::Failed(e) => {
-                p.details = None;
-                p.session = google::new_session();
-                note = Some((trf("The place can’t be looked up: {}", &[&e]), true));
-            }
-        }
+    if let Some(t) = p.trouble.clone().filter(|_| note.is_none()) {
+        note = Some((t, true));
     }
     if p.pin.is_some() && p.reverse.is_none() && p.text.trim().is_empty() && note.is_none() {
         note = Some((
@@ -232,8 +233,11 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
 
     let map_size = map_size(ctx);
     let w = map_size.x;
-    let can_use =
-        p.pin.is_some() && !p.text.trim().is_empty() && p.reverse.is_none() && p.details.is_none();
+    let found = match p.src {
+        Source::Osm => p.pin.is_some() && p.reverse.is_none(),
+        Source::Google => p.place_id.is_some(),
+    };
+    let can_use = found && !p.text.trim().is_empty();
     let words = if p.text.trim().is_empty() {
         p.query.trim().to_string()
     } else {
@@ -244,13 +248,15 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
     // the keys, now that it is known what they act on
     let listed = p.listing && !p.results.is_empty();
     if down || up {
-        if listed {
+        // the list from Google stays in sight once a place is picked
+        if listed || (p.src == Source::Google && !p.results.is_empty()) {
             let n = p.results.len();
             p.sel = if down {
                 (p.sel + 1) % n
             } else {
                 (p.sel + n - 1) % n
             };
+            p.listing = true;
         } else if !p.results.is_empty() {
             p.listing = true;
         }
@@ -260,11 +266,11 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
         if listed {
             take = p.results.get(p.sel).cloned();
         } else if can_use {
-            closed = Some(Closed::Use(p.place(&p.text, p.pin)));
+            closed = Some(Closed::Use(p.place()));
         }
     }
     if esc {
-        if p.listing {
+        if p.listing && p.src == Source::Osm {
             p.listing = false;
         } else {
             closed = Some(Closed::Cancel);
@@ -295,21 +301,20 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
         if r.changed() {
             p.listing = true;
             p.at_once = false;
+            p.trouble = None;
         }
         ui.add_space(theme::space::TIGHT);
-        map_rect = egui::Rect::from_min_size(ui.cursor().min, map_size);
-        let m = widget::pick(ui, p.src, &mut p.view, p.pin, map_size);
-        if let Some(spot) = m.clicked.or(m.pin_moved) {
-            // a spot put down by hand is one's own, and so is the address there
-            p.pin = Some(spot);
-            p.google_geo = false;
-            p.place_id = None;
-            p.details = None;
-            p.reverse = Some(match p.src {
-                Source::Osm => Ask::photon(osm::reverse_url(spot)),
-                Source::Google => google::reverse(spot),
-            });
-            p.listing = false;
+        if p.src == Source::Google {
+            take = take.take().or(google_list(ui, &mut p, map_size));
+        } else {
+            map_rect = egui::Rect::from_min_size(ui.cursor().min, map_size);
+            let m = widget::pick(ui, &mut p.view, p.pin, map_size);
+            if let Some(spot) = m.clicked.or(m.pin_moved) {
+                p.pin = Some(spot);
+                p.reverse = Some(Ask::photon(osm::reverse_url(spot)));
+                p.trouble = None;
+                p.listing = false;
+            }
         }
         ui.add_space(theme::space::SNUG);
         ui.horizontal(|ui| {
@@ -320,32 +325,30 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
                     .desired_width(f32::INFINITY),
             );
         });
-        let line = if p.details.is_some() {
-            Some((tr("Looking up the place…").to_string(), false))
-        } else if p.reverse.is_some() {
-            Some((tr("Looking up the address…").to_string(), false))
+        let (t, bad) = if p.reverse.is_some() {
+            (tr("Looking up the address…").to_string(), false)
         } else if searching {
-            Some((tr("Searching…").to_string(), false))
-        } else if note.is_some() {
-            note.clone()
+            (tr("Searching…").to_string(), false)
+        } else if let Some(note) = note.clone() {
+            note
+        } else if p.src == Source::Google {
+            (
+                tr("Places found with Google open on Google Maps.").to_string(),
+                false,
+            )
         } else if p.pin.is_none() {
-            Some((
+            (
                 tr("Search, or click the map to put a pin down.").to_string(),
                 false,
-            ))
+            )
         } else {
-            Some((
+            (
                 tr("Drag the pin or click the map to move it.").to_string(),
                 false,
-            ))
+            )
         };
-        if let Some((t, bad)) = line {
-            ui.label(RichText::new(t).size(theme::size::SMALL).color(if bad {
-                warn
-            } else {
-                muted
-            }));
-        }
+        let ink = if bad { warn } else { muted };
+        ui.label(RichText::new(t).size(theme::size::SMALL).color(ink));
         ui.add_space(theme::space::SNUG);
         crate::controls::button_row(
             ui,
@@ -356,7 +359,7 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
                     .add_enabled(can_use, button(ui, Btn::Primary, tr("Use this place")))
                     .on_hover_text(tr("Enter"));
                 if use_it.clicked() {
-                    closed = Some(Closed::Use(p.place(&p.text, p.pin)));
+                    closed = Some(Closed::Use(p.place()));
                 }
                 if ui
                     .add(button(ui, Btn::Secondary, tr("Cancel")))
@@ -372,14 +375,14 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
                     )
                     .on_hover_text(tr("Keep the words, without a spot on the map"));
                 if words_only.clicked() {
-                    closed = Some(Closed::Use(p.place(&words, None)));
+                    closed = Some(Closed::Use(Place::named(&words)));
                 }
             },
         );
     });
 
     // the results, over the top of the map
-    if p.listing && !p.results.is_empty() && closed.is_none() {
+    if p.src == Source::Osm && p.listing && !p.results.is_empty() && closed.is_none() {
         egui::Area::new(id.with("results"))
             .order(egui::Order::Tooltip)
             .fixed_pos(map_rect.min + vec2(6.0, 6.0))
@@ -387,61 +390,24 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_width(map_rect.width() - 12.0 - 14.0);
                     ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
-                        for (i, f) in p.results.iter().enumerate() {
-                            // the picked one is on the accent, both its lines
-                            let (name, detail) = if i == p.sel {
-                                let ink = theme::on(crate::controls::accent(ui.ctx()));
-                                (ink, ink)
-                            } else {
-                                (ui.visuals().strong_text_color(), muted)
-                            };
-                            let mut job = egui::text::LayoutJob::default();
-                            let body = egui::FontId::proportional(theme::size::BODY);
-                            job.append(&f.name, 0.0, egui::TextFormat::simple(body, name));
-                            if !f.detail.is_empty() {
-                                job.append(
-                                    &format!("\n{}", f.detail),
-                                    0.0,
-                                    egui::TextFormat::simple(
-                                        egui::FontId::proportional(theme::size::SMALL),
-                                        detail,
-                                    ),
-                                );
-                            }
-                            job.wrap.max_rows = 2;
-                            job.wrap.break_anywhere = true;
-                            let r = ui.add(egui::Button::selectable(i == p.sel, job));
-                            if r.hovered() && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
-                                p.sel = i;
-                            }
-                            if r.clicked() {
-                                take = Some(f.clone());
-                            }
-                        }
+                        take = take
+                            .take()
+                            .or(result_rows(ui, &p.results, &mut p.sel, true));
                     });
                 });
             });
     }
     if let Some(f) = take {
-        match (f.geo, &f.place_id) {
-            (Some(geo), _) => {
-                p.view = fit(&f, geo, map_size);
-                p.pin = Some(geo);
-                p.google_geo = p.src == Source::Google;
-                p.details = None;
-            }
-            // Google's spot comes with the place's details
-            (None, Some(id)) => {
-                p.pin = None;
-                p.details = Some(google::details(id, &p.session));
-            }
-            (None, None) => {}
+        p.pin = f.geo;
+        if let Some(geo) = f.geo {
+            p.view = fit(&f, geo, map_size);
+            p.query = f.name.clone();
         }
         p.place_id = f.place_id.clone();
         p.text = f.text.clone();
-        p.query = f.name.clone();
         p.listing = false;
         p.reverse = None;
+        p.trouble = None;
         p.focus = true;
     }
 
@@ -457,16 +423,95 @@ pub fn show(ctx: &egui::Context, id: egui::Id) -> Option<Closed> {
 }
 
 impl Picker {
-    /// The place to use: `text` at `pin`, with Google's id, and when the
-    /// spot is Google's, the day it was had.
-    fn place(&self, text: &str, pin: Option<(f64, f64)>) -> Option<Place> {
-        let mut place = Place::of(text, pin)?;
-        place.google_id = self.place_id.clone();
-        if self.google_geo && place.geo.is_some() {
-            place.geo_from_google = Some(crate::app::App::now().date());
+    /// The place to use: the words with the pin, or with Google's id.
+    fn place(&self) -> Option<Place> {
+        match self.src {
+            Source::Osm => Place::of(&self.text, self.pin),
+            Source::Google => {
+                let mut place = Place::named(&self.text)?;
+                place.google_id = self.place_id.clone();
+                Some(place)
+            }
         }
-        Some(place)
     }
+}
+
+/// The places found with Google, where the map is for others: as tall as
+/// it, so the dialog keeps its size. Gives the one clicked.
+fn google_list(ui: &mut egui::Ui, p: &mut Picker, size: egui::Vec2) -> Option<Found> {
+    let mut took = None;
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let line = ui.visuals().widgets.noninteractive.bg_stroke;
+    ui.painter()
+        .rect_stroke(rect, 0.0, line, egui::StrokeKind::Inside);
+    let mut ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink(theme::space::TIGHT))
+            .layout(Layout::bottom_up(Align::Min)),
+    );
+    // Google's name in the size and the colours it asks for
+    let ink = if ui.visuals().dark_mode {
+        egui::Color32::WHITE
+    } else {
+        egui::Color32::from_gray(0x5e)
+    };
+    let name = RichText::new(google::ATTRIBUTION).size(13.0).color(ink);
+    ui.horizontal(|ui| {
+        // in line with the names over it
+        ui.add_space(ui.spacing().button_padding.x);
+        ui.add(egui::Label::new(name).extend());
+    });
+    ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
+        egui::ScrollArea::vertical()
+            .id_salt("google places")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                took = result_rows(ui, &p.results, &mut p.sel, p.listing)
+            });
+    });
+    took
+}
+
+/// The places found, one under the other, with `sel` on the accent: the
+/// one under the pointer when it is to `follow` it. Gives the one clicked.
+fn result_rows(
+    ui: &mut egui::Ui,
+    results: &[Found],
+    sel: &mut usize,
+    follow: bool,
+) -> Option<Found> {
+    let mut took = None;
+    let muted = ui.visuals().weak_text_color();
+    for (i, f) in results.iter().enumerate() {
+        // the picked one is on the accent, both its lines
+        let (name, detail) = if i == *sel {
+            let ink = theme::on(crate::controls::accent(ui.ctx()));
+            (ink, ink)
+        } else {
+            (ui.visuals().strong_text_color(), muted)
+        };
+        let mut job = egui::text::LayoutJob::default();
+        let body = egui::FontId::proportional(theme::size::BODY);
+        job.append(&f.name, 0.0, egui::TextFormat::simple(body, name));
+        if !f.detail.is_empty() {
+            job.append(
+                &format!("\n{}", f.detail),
+                0.0,
+                egui::TextFormat::simple(egui::FontId::proportional(theme::size::SMALL), detail),
+            );
+        }
+        job.wrap.max_rows = 2;
+        job.wrap.break_anywhere = true;
+        let r = ui.add(egui::Button::selectable(i == *sel, job));
+        if follow && r.hovered() && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
+            *sel = i;
+        }
+        if r.clicked() {
+            *sel = i;
+            took = Some(f.clone());
+        }
+    }
+    took
 }
 
 /// The size of the dialog's map in this window.
@@ -634,68 +679,82 @@ mod tests {
     }
 
     #[test]
-    fn a_place_from_google_gets_its_spot_from_its_details() {
+    fn a_place_from_google_is_words_and_an_id_with_no_map() {
         google::set_key(Some("test key".into()));
         let ctx = egui::Context::default();
         let id = egui::Id::unique("google picker");
-        open_searching(&ctx, id, &None, MapProvider::Google, "cafe lisboa");
+        // the spot this place had was found with another service
+        let old = Place::of("Old café", Some((38.0, -9.0)));
+        open(&ctx, id, &old, MapProvider::Google);
+        assert!(!state(&ctx, id).listing, "a place with a spot is not asked");
+        open_searching(&ctx, id, &old, MapProvider::Google, "cafe lisboa");
         frame(&ctx, id, vec![]);
-        let first = state(&ctx, id);
-        assert_eq!(first.src, Source::Google);
-        let lookups = osm::lookups(&ctx);
-        let search = google::suggest("cafe lisboa", &first.session, Some(((30.0, 10.0), 2.0)));
-        let suggestion = Found {
-            name: "Café Lisboa".into(),
+        assert_eq!(state(&ctx, id).src, Source::Google);
+        let found = |name: &str, pid: &str| Found {
+            name: name.into(),
             detail: "Lisbon".into(),
-            text: "Café Lisboa, Lisbon".into(),
+            text: format!("{name}, Lisbon"),
             geo: None,
             extent: None,
-            place_id: Some("PID".into()),
+            place_id: Some(pid.into()),
         };
-        lookups.answer(&search, Answer::Found(vec![suggestion]));
-        frame(&ctx, id, vec![]);
-        // Enter takes it: its details are asked in the same session
-        frame(&ctx, id, vec![key(Key::Enter)]);
-        let p = state(&ctx, id);
-        assert_eq!(p.details, Some(google::details("PID", &first.session)));
-        assert_eq!((p.pin, p.text.as_str()), (None, "Café Lisboa, Lisbon"));
-        assert!(
-            frame(&ctx, id, vec![key(Key::Enter)]).is_none(),
-            "nothing to use before the spot is here"
-        );
-        let spot = Found {
-            name: String::new(),
-            detail: String::new(),
-            text: "R. Augusta, Lisboa".into(),
-            geo: Some((38.71, -9.137)),
-            extent: None,
-            place_id: Some("PID".into()),
-        };
-        lookups.answer(
-            &google::details("PID", &first.session),
-            Answer::Found(vec![spot]),
+        osm::lookups(&ctx).answer(
+            &google::suggest("cafe lisboa"),
+            Answer::Found(vec![found("Café Lisboa", "P1"), found("Café Two", "P2")]),
         );
         frame(&ctx, id, vec![]);
+        // Enter takes the first; the arrows still go through the list
+        assert!(frame(&ctx, id, vec![key(Key::Enter)]).is_none());
         let p = state(&ctx, id);
         assert_eq!(
-            (p.pin, p.google_geo, p.details.is_none()),
-            (Some((38.71, -9.137)), true, true)
+            (p.text.as_str(), p.pin, p.place_id.as_deref()),
+            ("Café Lisboa, Lisbon", None, Some("P1"))
         );
-        assert_ne!(p.session, first.session, "the details end the session");
-        assert_eq!(p.text, "Café Lisboa, Lisbon", "the words picked stay");
-        match frame(&ctx, id, vec![key(Key::Enter)]) {
-            Some(Closed::Use(Some(place))) => {
-                assert_eq!(
-                    (place.text.as_str(), place.geo, place.google_id.as_deref()),
-                    ("Café Lisboa, Lisbon", Some((38.71, -9.137)), Some("PID"))
-                );
-                assert!(
-                    place.geo_from_google.is_some(),
-                    "Google's spot is marked so it is let go in time"
-                );
-                assert_eq!(place.shared_geo(), None);
+        frame(&ctx, id, vec![key(Key::ArrowDown)]);
+        assert!(frame(&ctx, id, vec![key(Key::Enter)]).is_none());
+        let Some(Closed::Use(Some(place))) = frame(&ctx, id, vec![key(Key::Enter)]) else {
+            panic!("Enter uses the place");
+        };
+        assert_eq!(
+            place,
+            Place {
+                text: "Café Two, Lisbon".into(),
+                google_id: Some("P2".into()),
+                ..Default::default()
             }
-            _ => panic!("Enter uses the place"),
+        );
+        // opened again it is there to use, and nothing is asked
+        open(&ctx, id, &Some(place.clone()), MapProvider::Google);
+        let p = state(&ctx, id);
+        assert!(!p.listing && p.place_id.is_some());
+        // on OpenStreetMap its words are looked up, not put beside the map
+        open(&ctx, id, &Some(place), MapProvider::OpenStreetMap);
+        let p = state(&ctx, id);
+        assert_eq!((p.text.as_str(), p.place_id, p.listing), ("", None, true));
+    }
+
+    #[test]
+    fn a_failed_address_drops_the_old_one_and_says_so() {
+        let ctx = egui::Context::default();
+        let id = egui::Id::unique("offline picker");
+        let place = Place::of("Brandenburger Tor, Berlin", Some((52.5163, 13.3777)));
+        open(&ctx, id, &place, MapProvider::OpenStreetMap);
+        frame(&ctx, id, vec![]);
+        // as a click on the map in Paris leaves it
+        let ask = Ask::photon(osm::reverse_url((48.8584, 2.2945)));
+        let mut p = state(&ctx, id);
+        (p.pin, p.reverse) = (Some((48.8584, 2.2945)), Some(ask.clone()));
+        ctx.data_mut(|d| d.insert_temp(id, p));
+        osm::lookups(&ctx).answer(&ask, Answer::Unreachable);
+        for _ in 0..3 {
+            assert!(frame(&ctx, id, vec![]).is_none());
+            let p = state(&ctx, id);
+            assert_eq!(p.text, "", "Berlin's address is not Paris's");
+            assert!(p.trouble.is_some(), "the message stays");
         }
+        assert!(
+            frame(&ctx, id, vec![key(Key::Enter)]).is_none(),
+            "nothing to use without a name"
+        );
     }
 }

@@ -2676,7 +2676,6 @@ dependencies = [
  "image",
  "katlendar-core",
  "ksni",
- "rand 0.8.8",
  "rfd",
  "semver",
  "serde",

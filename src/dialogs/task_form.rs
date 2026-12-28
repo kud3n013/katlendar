@@ -146,9 +146,9 @@ impl App {
                 self.data.prefs.map_provider,
             );
             ui.end_row();
-            if let Some(spot) = ed.task.place.as_ref().and_then(|p| p.geo) {
+            if let Some(spot) = ed.task.place.as_ref().and_then(|p| p.map_spot()) {
                 ui.label("");
-                place_map(ui, "task", spot, self.data.prefs.map_provider);
+                place_map(ui, "task", spot);
                 ui.end_row();
             }
             label(ui, tr("Duration"));

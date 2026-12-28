@@ -530,7 +530,7 @@ fn google_key_row(ui: &mut egui::Ui, allow_file: bool) {
     let id = ids::maps_key("field");
     let mut f = ui.data(|d| d.get_temp::<KeyField>(id)).unwrap_or_default();
     let has_key = crate::maps::google::key().is_some();
-    let tip = tr("A key from the Google Cloud console with the Places API (New), Geocoding API and Map Tiles API turned on. It is kept in the keyring and is billed to its project.");
+    let tip = tr("A key from the Google Cloud console with the Places API (New) turned on. It is kept in the keyring and is billed to its project.");
     row(ui, tr("Google API key"), tip, |ui| {
         let save = |f: &mut KeyField, key: String| {
             f.text.clear();

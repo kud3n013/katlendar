@@ -54,6 +54,17 @@ pub fn data_path() -> PathBuf {
     own_dir(&base).join("data.json")
 }
 
+/// Where what can be fetched again is kept: $XDG_CACHE_HOME/katlendar,
+/// usually ~/.cache/katlendar (%LOCALAPPDATA%\katlendar on Windows,
+/// ~/Library/Caches/katlendar on macOS).
+pub fn cache_dir() -> PathBuf {
+    portable_home()
+        .map(|h| h.join(".cache"))
+        .or_else(crate::platform::cache_base)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("katlendar")
+}
+
 /// The app's folder under `base`. The app used to be called kalendar, so a
 /// folder left under that name is moved over the first time it is needed.
 fn own_dir(base: &Path) -> PathBuf {
@@ -400,6 +411,7 @@ impl Data {
         d.migrate();
         d.migrate_accounts();
         d.migrate_places();
+        d.forget_google_spots();
         d.fold_block_notes();
         Some(d)
     }
@@ -455,19 +467,16 @@ impl Data {
             }
         }
     }
-    /// Lets go of the spots from Google kept as long as Google allows.
-    /// Whether any went.
-    pub fn expire_places(&mut self, today: NaiveDate) -> bool {
-        let mut any = false;
+    /// Lets go of the spots from Google that older versions kept.
+    fn forget_google_spots(&mut self) {
         for p in self
             .events
             .iter_mut()
             .filter_map(|e| e.place.as_mut())
             .chain(self.tasks.iter_mut().filter_map(|t| t.place.as_mut()))
         {
-            any |= p.expire(today);
+            p.forget_google_spot();
         }
-        any
     }
     /// Older data files kept the place as a first line "Where: …" in the
     /// notes. Moves it to the place of its own.
