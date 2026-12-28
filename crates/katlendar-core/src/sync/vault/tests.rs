@@ -478,23 +478,53 @@ fn a_note_changed_in_the_last_moment_is_not_written_over() {
 #[test]
 fn what_is_written_after_the_last_look_is_put_back() {
     let b = Box_::new(VaultLines::All, false);
-    let (path, temp) = (b.dir.join("vault/A.md"), b.dir.join("vault/.t.tmp"));
+    let path = b.dir.join("vault/A.md");
     let v = b.vault();
     let today = day("2027-01-10");
-    let swap_in = |note: &str| {
-        fs::write(&path, note).unwrap();
-        fs::write(&temp, "ours\n").unwrap();
-        v.files.swap_in("A.md", &path, &temp, "old words\n", today)
+    let left = || fs::read_dir(b.dir.join("vault")).unwrap().count();
+    let replace = |gap: Box<dyn FnOnce()>| {
+        b.put("A.md", "old words\n");
+        files::IN_THE_GAP.set(Some(gap));
+        v.files.replace("A.md", "old words\n", "ours\n", today)
     };
-    assert_eq!(swap_in("new words\n"), Err(Trouble::Changed));
-    assert_eq!(b.text("A.md"), "new words\n");
-    assert!(!temp.exists() && !b.dir.join("backups").exists());
-    assert_eq!(swap_in("old words\n"), Ok(()));
-    assert_eq!(b.text("A.md"), "ours\n");
-    assert!(!temp.exists());
 
-    // and somebody wrote again before it was back: both are kept
-    fs::write(&path, "newest\n").unwrap();
+    // by another file in its place, as careful programs do it
+    let (to, new) = (path.clone(), path.with_extension("other"));
+    let r = replace(Box::new(move || {
+        fs::write(&new, "new words\n").unwrap();
+        fs::rename(&new, &to).unwrap();
+    }));
+    assert_eq!(r, Err(Trouble::Changed));
+    assert_eq!(b.text("A.md"), "new words\n");
+    assert_eq!(left(), 2);
+
+    // into the file itself
+    let to = path.clone();
+    let r = replace(Box::new(move || fs::write(to, "new words\n").unwrap()));
+    assert_eq!(r, Err(Trouble::Changed));
+    assert_eq!(b.text("A.md"), "new words\n");
+
+    // and one that has only begun: it goes on in the note, not in a file
+    // that is gone
+    let to = path.clone();
+    let open = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let there = open.clone();
+    let r = replace(Box::new(move || {
+        *there.borrow_mut() = Some(fs::File::create(to).unwrap());
+    }));
+    assert_eq!(r, Err(Trouble::Changed));
+    let mut f = open.take().unwrap();
+    std::io::Write::write_all(&mut f, b"new words\n").unwrap();
+    assert_eq!(b.text("A.md"), "new words\n");
+    assert_eq!(left(), 2);
+
+    assert!(replace(Box::new(|| ())).is_ok());
+    assert_eq!(b.text("A.md"), "ours\n");
+    assert_eq!(left(), 2);
+
+    // somebody wrote again before it was back: both are kept
+    let temp = b.dir.join("vault/.t.tmp");
+    b.put("A.md", "newest\n");
     fs::write(&temp, "new words\n").unwrap();
     let r = v
         .files
@@ -502,7 +532,47 @@ fn what_is_written_after_the_last_look_is_put_back() {
     assert_eq!(r, Err(Trouble::Changed));
     assert_eq!(b.text("A.md"), "newest\n");
     assert!(!temp.exists());
-    assert_eq!(b.kept(), "new words\n");
+    assert!(b.kept().contains("new words\n"));
+
+    // with nowhere to keep it, it stays where it is, and the message says so
+    let mut bare = v.files.clone();
+    bare.backups = None;
+    fs::write(&temp, "new words\n").unwrap();
+    let r = bare.put_back("A.md", &path, &temp, "ours\n".as_bytes(), today);
+    assert!(matches!(r, Err(Trouble::Later(why)) if why.contains(temp.to_str().unwrap())));
+    assert_eq!(b.text("A.md"), "newest\n");
+    assert_eq!(fs::read_to_string(&temp).unwrap(), "new words\n");
+}
+
+/// A write that comes when the swap has been looked at and is done.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_write_right_after_a_change() {
+    use std::io::Write;
+    let b = Box_::new(VaultLines::All, false);
+    let path = b.dir.join("vault/A.md");
+    let v = b.vault();
+    let replace = || {
+        let r = v
+            .files
+            .replace("A.md", "old words\n", "ours\n", day("2027-01-10"));
+        assert!(r.is_ok());
+    };
+
+    // it opens the note now: it writes over ours, as at any other time
+    b.put("A.md", "old words\n");
+    let to = path.clone();
+    files::AFTER_IT.set(Some(Box::new(move || fs::write(to, "theirs\n").unwrap())));
+    replace();
+    assert_eq!(b.text("A.md"), "theirs\n");
+
+    // it had the note open since before, and did not empty it: this is what
+    // can still be lost, as with any program that puts files in place
+    b.put("A.md", "old words\n");
+    let mut f = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    files::AFTER_IT.set(Some(Box::new(move || f.write_all(b"more\n").unwrap())));
+    replace();
+    assert_eq!(b.text("A.md"), "ours\n");
 }
 
 /// On Windows nobody can write into the note from the last look on.

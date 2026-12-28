@@ -46,6 +46,16 @@ pub enum Trouble {
     Later(String),
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What another program does between the last look and the change.
+    pub(super) static IN_THE_GAP: Moment = const { Moment::new(None) };
+    /// And after the look at what came out.
+    pub(super) static AFTER_IT: Moment = const { Moment::new(None) };
+}
+#[cfg(test)]
+type Moment = std::cell::RefCell<Option<Box<dyn FnOnce()>>>;
+
 /// One folder and what to keep to while writing in it.
 #[derive(Clone, Debug)]
 pub struct Files {
@@ -267,6 +277,11 @@ impl Files {
     /// not enough: another program can write between the look and the
     /// change. So the two swap places in one step, and what comes out is
     /// looked at.
+    ///
+    /// A program that is writing into the open note has emptied it by then,
+    /// so it is put back and the program goes on in the note. What can still
+    /// be lost: text written through a file opened before the swap without
+    /// emptying it, when it comes after the look at what came out.
     pub(super) fn swap_in(
         &self,
         rel: &str,
@@ -277,9 +292,15 @@ impl Files {
     ) -> Result<(), Trouble> {
         let later = |e: io::Error| Trouble::Later(e.to_string());
         let new = fs::read(temp).map_err(later)?;
+        #[cfg(test)]
+        if let Some(other) = IN_THE_GAP.take() {
+            other();
+        }
         let swapped = swap(path, temp).and_then(|done| match done {
             true => Ok(true),
-            // not on this disk or system; the look right before has to do
+            // Not on this disk or system. The look right before has to do:
+            // what somebody writes after it is lost. Taking the note away
+            // first would save that, but others would see it deleted.
             false => fs::rename(temp, path).map(|()| false),
         });
         match swapped {
@@ -291,6 +312,10 @@ impl Files {
             }
         }
         if fs::read(temp).is_ok_and(|was| was == old.as_bytes()) {
+            #[cfg(test)]
+            if let Some(other) = AFTER_IT.take() {
+                other();
+            }
             let _ = fs::remove_file(temp);
             return Ok(());
         }
@@ -300,6 +325,8 @@ impl Files {
     /// Puts back what another program wrote, now in `temp`, where `ours`
     /// has just been put. If somebody has written over ours as well, that
     /// is the newest and stays, and the one before it is kept as a copy.
+    /// When that can't be done as it should, the message says where the
+    /// text is.
     pub(super) fn put_back(
         &self,
         rel: &str,
@@ -316,15 +343,26 @@ impl Files {
         if swapped {
             let _ = swap(path, temp);
         }
+        let kept = self.keep(rel, temp, today);
         // not deleted unless there is a copy: it is nobody's to lose
-        if self.keep(rel, temp, today).is_ok() {
+        if kept.is_ok() {
             let _ = fs::remove_file(temp);
+            if swapped {
+                return Err(Trouble::Changed);
+            }
         }
-        Err(Trouble::Changed)
+        let at = kept.unwrap_or_else(|_| temp.to_path_buf());
+        let why = trf(
+            "Another program changed “{}” at the same moment. What it wrote is in {}.",
+            &[&rel, &at.display()],
+        );
+        // the message goes with the next sync that works; this stays
+        eprintln!("{why}");
+        Err(Trouble::Later(why))
     }
 
-    /// A copy of `file` beside the day's copy of the note.
-    fn keep(&self, rel: &str, file: &Path, today: NaiveDate) -> io::Result<()> {
+    /// A copy of `file` beside the day's copy of the note, and where it is.
+    fn keep(&self, rel: &str, file: &Path, today: NaiveDate) -> io::Result<PathBuf> {
         let base = self.backups.as_ref().ok_or(io::ErrorKind::NotFound)?;
         let day = base.join(today.format("%Y-%m-%d").to_string());
         let stem = rel.get(..rel.len() - 3).unwrap_or(rel);
@@ -332,7 +370,7 @@ impl Files {
         if let Some(dir) = to.parent() {
             fs::create_dir_all(dir)?;
         }
-        fs::copy(file, to).map(|_| ())
+        fs::copy(file, &to).map(|_| to)
     }
 
     /// Makes a new note; never writes over one that is there.
