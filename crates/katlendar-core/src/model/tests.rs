@@ -2825,6 +2825,40 @@ fn one_unreadable_setting_costs_no_other() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The kinds of choice the notifications add: one that only a later version
+/// knows costs neither the other notifications nor any other setting.
+#[test]
+fn a_notification_choice_of_a_newer_version_costs_only_itself() {
+    let (dir, data_file, config_file) = files("newer-notify");
+    let mut d = empty();
+    d.prefs.hour12 = true;
+    d.prefs.notify.titles = false;
+    d.save_to(&data_file, &config_file);
+    let mut notify = serde_json::to_value(&d.prefs.notify).unwrap();
+    notify["all_day"] = serde_json::json!({"day_before": 1080});
+    notify["calendars"] = serde_json::json!([
+        {"id": 1, "on": false, "before": {"at_noon": true}},
+        {"id": 2, "on": true, "before": {"min": 15}},
+    ]);
+    notify["lists"] = serde_json::json!([{"id": 3, "on": true, "before": "never"}]);
+    with_setting(&config_file, "notify", notify);
+    let (read, why) = Data::open(&data_file, &config_file).unwrap();
+    assert_eq!(why, Some(Why::Unknown), "so the file is copied first");
+    let (p, usual) = (&read.prefs, NotifyPrefs::default());
+    assert!(p.hour12 && !p.notify.titles);
+    assert!(p.notify.all_day == usual.all_day);
+    let before = |of: &[NotifyFor]| {
+        let one = |n: &NotifyFor| (n.id, n.on, n.before);
+        of.iter().map(one).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        before(&p.notify.calendars),
+        [(1, false, Lead::Usual), (2, true, Lead::Min(15))]
+    );
+    assert_eq!(before(&p.notify.lists), [(3, true, Lead::Never)]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_bad_entry_in_a_list_or_map_costs_only_itself() {
     let (dir, data_file, config_file) = files("bad-entry");
@@ -3051,6 +3085,7 @@ fn what_leaves_with_an_account_is_counted_as_it_goes() {
         going,
         Leaving {
             account: true,
+            vault: false,
             calendars: 2,
             events: 2,
             lists: 1,

@@ -317,10 +317,34 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::notify::Answer;
     use katlendar_core::reminders::Kind;
+
+    /// Presses Complete or Snooze on a reminder that this task is due.
+    pub fn press(app: &mut App, ctx: &egui::Context, task: u64, complete: bool) {
+        let waker = app.waker.clone();
+        let r = app
+            .remind
+            .get_or_insert_with(|| Reminding::with(Reminders::default(), waker));
+        r.live.insert(
+            "k".into(),
+            Reminder {
+                key: "k".into(),
+                title: "t".into(),
+                body: String::new(),
+                items: vec![Item {
+                    about: About::Task(task),
+                    kind: Kind::Due,
+                    moment: App::now(),
+                }],
+                task: Some(task),
+            },
+        );
+        let button = if complete { DONE } else { SNOOZE };
+        app.take_answer(ctx, answer(Pressed::Button(button.into())));
+    }
 
     /// The sample with a reminder of a planned task showing, nothing of it
     /// kept and nothing sent to the desktop.
