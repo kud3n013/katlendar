@@ -544,6 +544,47 @@ fn what_is_written_after_the_last_look_is_put_back() {
     assert_eq!(fs::read_to_string(&temp).unwrap(), "new words\n");
 }
 
+/// Until the note is put back, others see ours in its place. One that reads
+/// it then, and writes when it is back, writes over what was put back.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn what_was_put_back_is_kept_when_it_is_written_over() {
+    let b = Box_::new(VaultLines::All, false);
+    let path = b.dir.join("vault/A.md");
+    let v = b.vault();
+    b.put("A.md", "old words\n");
+    let to = path.clone();
+    files::IN_THE_GAP.set(Some(Box::new(move || {
+        fs::write(to, "old words\nline 1\n").unwrap()
+    })));
+    let saw = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+    let (there, from) = (saw.clone(), path.clone());
+    files::BEFORE_BACK.set(Some(Box::new(move || {
+        *there.borrow_mut() = fs::read_to_string(from).unwrap();
+    })));
+    let r = v
+        .files
+        .replace("A.md", "old words\n", "ours\n", day("2027-01-10"));
+    assert_eq!(r, Err(Trouble::Changed));
+    assert_eq!(b.text("A.md"), "old words\nline 1\n");
+    assert_eq!(saw.take(), "ours\n");
+
+    fs::write(&path, "ours\nline 2\n").unwrap();
+    assert!(b.kept().contains("line 1\n"), "{}", b.kept());
+
+    // nothing to keep of a note that was only emptied
+    let before = b.kept();
+    b.put("A.md", "old words\n");
+    files::IN_THE_GAP.set(Some(Box::new(move || fs::write(path, "").unwrap())));
+    let r = v
+        .files
+        .replace("A.md", "old words\n", "ours\n", day("2027-01-10"));
+    assert_eq!(r, Err(Trouble::Changed));
+    assert_eq!(b.kept(), before);
+    let copies = fs::read_dir(b.dir.join("backups/2027-01-10")).unwrap();
+    assert_eq!(copies.count(), 2);
+}
+
 /// A write that comes when the swap has been looked at and is done.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
