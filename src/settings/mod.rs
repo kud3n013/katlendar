@@ -15,15 +15,18 @@ use eframe::egui::{self, vec2, Align, Color32, FontId, Layout, Margin, RichText,
 mod calendars;
 mod collections;
 mod colours;
+mod focus;
 mod frames;
 mod general;
 mod info;
 mod maps;
 mod mcp;
+mod notifications;
 mod planner;
 mod quick_add;
 mod shortcuts;
 mod tags;
+mod vault;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
@@ -36,7 +39,9 @@ pub enum Page {
     Tags,
     Colors,
     Planner,
+    Focus,
     Frames,
+    Notifications,
     QuickAdd,
     Maps,
     Mcp,
@@ -53,7 +58,7 @@ const ROW_H: f32 = 36.0;
 const ROW2_H: f32 = 56.0;
 
 /// The order pages are listed in search results.
-const SEARCH_ORDER: [(Page, &str); 14] = [
+const SEARCH_ORDER: [(Page, &str); 16] = [
     (Page::General, later("General")),
     (Page::Appearance, later("Appearance")),
     (Page::ActiveCalendars, later("Active calendars")),
@@ -61,7 +66,9 @@ const SEARCH_ORDER: [(Page, &str); 14] = [
     (Page::Tags, later("Tags")),
     (Page::Colors, later("Colours")),
     (Page::Planner, later("Planner")),
+    (Page::Focus, later("Focus timer")),
     (Page::Frames, later("Frames")),
+    (Page::Notifications, later("Notifications")),
     (Page::QuickAdd, later("Quick add")),
     (Page::Calendars, later("Calendars")),
     (Page::Maps, later("Maps")),
@@ -905,7 +912,9 @@ impl App {
                                 (Page::Tags, icons::TAG, tr("Tags")),
                                 (Page::Colors, icons::BLEND, tr("Colours")),
                                 (Page::Planner, icons::SHUFFLE, tr("Planner")),
+                                (Page::Focus, icons::TIMER, tr("Focus timer")),
                                 (Page::Frames, icons::CLOCK, tr("Frames")),
+                                (Page::Notifications, icons::BELL, tr("Notifications")),
                                 (Page::QuickAdd, icons::KEYBOARD, tr("Quick add")),
                             ],
                         ),
@@ -997,7 +1006,9 @@ impl App {
                                 Page::General => self.page_general(ui),
                                 Page::Appearance => self.page_appearance(ui),
                                 Page::Planner => self.page_planner(ui),
+                                Page::Focus => self.page_focus(ui),
                                 Page::Frames => self.page_frames(ui),
+                                Page::Notifications => self.page_notifications(ui),
                                 Page::QuickAdd => self.page_quick_add(ui),
                                 Page::ActiveCalendars => self.page_active(ui),
                                 Page::Lists => self.page_lists(ui),
@@ -1045,7 +1056,9 @@ impl App {
                 Page::General => self.page_general(ui),
                 Page::Appearance => self.page_appearance(ui),
                 Page::Planner => self.page_planner(ui),
+                Page::Focus => self.page_focus(ui),
                 Page::Frames => self.page_frames(ui),
+                Page::Notifications => self.page_notifications(ui),
                 Page::QuickAdd => self.page_quick_add(ui),
                 Page::ActiveCalendars => self.page_active(ui),
                 Page::Lists => self.page_lists(ui),

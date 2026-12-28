@@ -139,6 +139,11 @@ fn event_of(v: &Value) -> Option<FeedEvent> {
         recurrence_id: repeats.then(|| s.format("%Y%m%dT%H%M%SZ").to_string()),
         href: Some(id),
         etag: v["@odata.etag"].as_str().map(str::to_string),
+        alarms: v["reminderMinutesBeforeStart"]
+            .as_i64()
+            .filter(|_| v["isReminderOn"].as_bool() == Some(true))
+            .map(|m| ics::tidy_alarms(vec![m]))
+            .unwrap_or_default(),
     })
 }
 
@@ -579,6 +584,19 @@ mod tests {
         assert!(e.recurrence_id.is_some());
         assert!(event_of(&serde_json::json!({"id":"C","isCancelled":true})).is_none());
 
+        // the reminder counts while it is on; without one the field is
+        // there all the same
+        let mut v = v;
+        for (on, alarms) in [
+            (json!(true), vec![15]),
+            (json!(false), vec![]),
+            (Value::Null, vec![]),
+        ] {
+            v["isReminderOn"] = on;
+            v["reminderMinutesBeforeStart"] = json!(15);
+            assert_eq!(event_of(&v).unwrap().alarms, alarms);
+        }
+
         // and back: what is written reads the same
         let ev = Event {
             title: "Review".into(),
@@ -604,6 +622,8 @@ mod tests {
             )
         );
         assert!(json_of(&ev, false, true).get("body").is_none());
+        // the reminder on the server is left as it is
+        assert!(!j.to_string().to_lowercase().contains("reminder"));
         assert!(json_of(&ev, true, false).get("location").is_none());
     }
 

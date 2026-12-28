@@ -55,6 +55,9 @@ Each package also holds two agent binaries beside `katlendar`:
 - **Quick entry**: press `Ctrl+T` and type
   `Write report #deep-work !high >Work 90m .tomorrow` to set tags, priority,
   list, duration, and due date in one line.
+- **Notifications**: reminders before events and planned tasks, and of due and
+  overdue ones, also while closed to the tray; open, snooze or tick off right
+  there. Reminders already set on events in your calendars are used.
 - **Calendar subscriptions**: subscribe to read-only `.ics` feeds
   (`https://` or `webcal://`), refreshed automatically.
 - **Accounts**: two-way sync of calendars with Google, Microsoft 365 /
@@ -63,6 +66,9 @@ Each package also holds two agent binaries beside `katlendar`:
   sign you in on their own page in your browser; Todoist and ClickUp take an
   API token. See [Accounts](https://katlendar.date/guide/accounts/) in the
   guide.
+- **Obsidian**: the tasks in a vault's notes as a task list, both ways: notes
+  tagged `#task`, `- [ ]` lines, or both. Nothing leaves your computer. See
+  [Obsidian](https://katlendar.date/guide/obsidian/) in the guide.
 - **Comfort**: command bar (Ctrl+K), search, undo with a grace toast,
   light/dark themes, a task panel that can sit on the left or the right,
   and a full keyboard shortcut set (press `.`). Every shortcut can be

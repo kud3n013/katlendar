@@ -223,6 +223,46 @@ fn blocks_of_a_deleted_list_wait_while_another_list_cannot_be_read() {
     app.let_go_of("Report");
 }
 
+#[test]
+fn the_time_worked_on_a_moved_task_goes_with_it_without_a_block_too() {
+    // the list it went to is read, or can't be at first
+    for unread in [false, true] {
+        let mut app = App::new(&[TODO, LATER], &["Report", "Taxes"]);
+        let (moved, deleted) = (
+            app.task("Taxes").unwrap().id,
+            app.task("Report").unwrap().id,
+        );
+        app.d.events.clear();
+        app.sync();
+        app.d.focus.worked.extend([(moved, 600), (deleted, 300)]);
+        app.d.focus.off.insert(moved);
+        {
+            let mut dav = app.dav.lock().unwrap();
+            dav.move_task("Taxes", TODO, LATER);
+            dav.delete_collection(TODO);
+            dav.broken = unread.then_some(LATER);
+        }
+        app.sync();
+        app.d = Data::from_json(&serde_json::to_string(&app.d).unwrap()).unwrap();
+        if unread {
+            assert!(app.d.tasks.is_empty());
+            assert_eq!(app.d.focus.worked.len(), 2, "nothing is known yet");
+            app.dav.lock().unwrap().broken = None;
+            app.sync();
+        }
+        let [there] = app.tasks_in(LATER, "Taxes")[..] else {
+            panic!("in the other list")
+        };
+        let there = there.id;
+        assert_ne!(there, moved);
+        // what is kept of the deleted one goes with the next start
+        app.d = Data::from_json(&serde_json::to_string(&app.d).unwrap()).unwrap();
+        assert!(app.d.focus.off.iter().eq([&there]));
+        assert!(app.d.focus.worked.iter().eq([(&there, &600)]));
+        assert!(app.d.dropped.is_empty());
+    }
+}
+
 /// Nothing of a server is left on it, and nothing of it waits to be sent.
 fn is_local(t: &Task) -> bool {
     t.list == 0

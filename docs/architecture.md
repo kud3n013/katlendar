@@ -13,8 +13,8 @@ measured along the way are in
 Katlendar keeps one person's events, tasks, task lists, calendars and frames
 in one JSON file and the settings in another. It shows them in an egui
 window, plans tasks into free time, and syncs with Google, Microsoft 365,
-CalDAV servers such as Nextcloud, Proton, Todoist and ClickUp on background
-threads. A command line and an MCP server work on the same data, and a local
+CalDAV servers such as Nextcloud, Proton, Todoist and ClickUp, and with the
+notes of an Obsidian vault on the same computer, on background threads. A command line and an MCP server work on the same data, and a local
 HTTP API reads it. They all stand on one core that knows nothing about egui.
 
 ## The four packages
@@ -51,6 +51,7 @@ src/                    the egui app: window state and drawing
   syncing/              the window's side of sync: threads, sign-in, toasts
   views/                the calendar: time_grid, month, agenda, menu
   panel/                the task panel: toolbar, lists, rail
+  focus.rs              the focus timer in the window, tray and notifications
   subtasks.rs           a checklist's rows: fold, drag, type in place; the
                         panel, the editor and the card share them
   dialogs/              pop-ups: event_form beside task_form, create,
@@ -60,6 +61,11 @@ src/                    the egui app: window state and drawing
                         calendars beside Task lists
   set_aside.rs          the notice that a file could not be read at the start
   maps/                 map pictures, the map, place search and the picker
+  notify/               shows a system notification and hears what was
+                        pressed, a file for each system; knows nothing of
+                        events
+  reminding.rs          the reminders that are due, as notifications; the
+                        core's reminders.rs says which and when
 crates/
   katlendar-core/
     src/
@@ -71,6 +77,8 @@ crates/
       agent.rs          the client the others use: the window first, then
                         the store
       http.rs           the read-only local HTTP API
+      focus.rs          the focus timer: its rules, from saved moments
+      reminders.rs      which reminder is due when
       edits.rs          what changed since the last sync (the shadow)
       carry.rs          puts what is no undo step (a sync, a setting) into
                         the undo steps kept, so undo leaves it alone
@@ -198,6 +206,11 @@ server.
 
 A change is a step when `App::snapshot` came before it.
 
+While the window is closed to the tray, Windows and macOS keep it hidden
+and still run `App::logic`. On Linux there is no window at all: `main`
+waits on the tray's channel, and a request, the clock for the next reminder
+or a pressed notification wakes that wait (`notify::Waker`).
+
 Rejected: locking per save with both processes writing (the window would
 need to notice and reload, and its undo history would break); a database
 (SQLite would solve locking but means a migration and a new dependency for
@@ -219,8 +232,30 @@ The top of the file lists the addresses.
 - A browser page cannot use it: a request carrying `Origin` is refused, and
   so is a `Host` other than `127.0.0.1`, `localhost` or `[::1]`, which stops
   DNS rebinding.
+- `/v1/focus?rev=N&wait=SECONDS` holds its answer until the focus timer has
+  changed. Each such request waits on a thread of its own, 16 at most, and
+  looks at the data file's time stamp, so it asks the window only when
+  something was saved.
 - It has no write routes. Writes go through MCP or the command line, where
   each becomes a `Command` with its refusals and undo step.
+
+## The focus timer
+
+`Data::focus` holds moments in UTC (when this part began, how long it lasts,
+when it was paused), never a count that ticks. `focus_settle(now)` brings it
+to `now` through every work and break in between and says what changed, so
+sleep, a restart or a clock change need no code of their own.
+`focus_next(now)` says when to look again.
+
+- Only the window starts it by the plan, in `App::focus_tick`, from `logic`
+  and from the wait on the tray. The command line, MCP and HTTP settle what
+  is there and read it.
+- It is kept beside the data but is not part of what syncs, and an undo step
+  leaves it alone. The one exception is undoing the tick that ended it: the
+  timer goes on in its round (`Data::focus_go_on`).
+- Its notifications are shown through `notify`, under one key, so the next
+  takes the place of the last. A reminder set for the very start of a block
+  is left out where the timer speaks for it.
 
 ## Speed
 

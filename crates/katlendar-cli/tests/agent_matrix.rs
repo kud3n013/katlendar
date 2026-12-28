@@ -110,3 +110,59 @@ fn cli_uses_live_gui_ipc_when_endpoint_is_present() {
     assert_eq!(value["calendars"][0]["name"], "From GUI");
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// `focus` starts, pauses and stops the timer with no window, and
+/// `focus watch` prints a line for each change another program made.
+#[test]
+fn focus_is_controlled_and_watched() {
+    use std::io::{BufRead, BufReader};
+    let root = root("focus");
+    let data_file = root.join("data/katlendar/data.json");
+    let config_file = root.join("config/katlendar/config.json");
+    let mut data = Data::sample(chrono::NaiveDate::from_ymd_opt(2026, 12, 14).unwrap());
+    data.events.clear();
+    data.save_to(&data_file, &config_file);
+    let task = data.tasks.iter().find(|t| !t.done).unwrap().id.to_string();
+    let cli = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_katlendar-cli"));
+        command
+            .args(["--json", "focus"])
+            .args(args)
+            .env("XDG_DATA_HOME", root.join("data"))
+            .env("XDG_CONFIG_HOME", root.join("config"))
+            .env("XDG_RUNTIME_DIR", root.join("runtime"));
+        command
+    };
+    let run = |args: &[&str], code: i32| -> serde_json::Value {
+        let output = cli(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(code), "{args:?}: {output:?}");
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    let mut watch = cli(&["watch"]).stdout(Stdio::piped()).spawn().unwrap();
+    let mut lines = BufReader::new(watch.stdout.take().unwrap()).lines();
+    let mut next =
+        || -> serde_json::Value { serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap() };
+    assert_eq!(next()["state"], "off");
+
+    assert_eq!(run(&[], 0)["state"], "off");
+    assert_eq!(
+        run(&["start"], 4)["error"]["refusal"],
+        "nothing_planned_now"
+    );
+    let started = run(&["start", &task], 0);
+    assert_eq!(started["outcome"]["timer"]["state"], "work", "{started}");
+    let seen = next();
+    assert_eq!(
+        (&seen["state"], &seen["paused"]),
+        (&"work".into(), &false.into())
+    );
+    run(&["pause"], 0);
+    assert_eq!(next()["paused"], true);
+    assert_eq!(run(&[], 0)["paused"], true);
+    run(&["stop"], 0);
+    assert_eq!(next()["state"], "off");
+
+    watch.kill().unwrap();
+    let _ = watch.wait();
+    let _ = std::fs::remove_dir_all(root);
+}

@@ -62,9 +62,10 @@ pub struct Aids {
     /// `KATLENDAR_SHOW_MENU=<name>`: a menu, shown in a window: a block's
     /// right-click menu (event, task), the task panel's options (options),
     /// the task panel's right-click menu (panel, or rail as folded) or the
-    /// help button's (help)
+    /// help button's (help), or the focus timer's (focus, with
+    /// `KATLENDAR_FOCUS`)
     pub show_menu: Option<String>,
-    /// `KATLENDAR_SHOW_SETTINGS=<page>`: the settings fill the window (general, appearance, active, lists, tags, colours, planner, frames, quick, calendars, maps, mcp, shortcuts, info)
+    /// `KATLENDAR_SHOW_SETTINGS=<page>`: the settings fill the window (general, appearance, active, lists, tags, colours, planner, focus, frames, notifications, quick, calendars, maps, mcp, shortcuts, info)
     pub show_settings: Option<String>,
     /// `KATLENDAR_SETTINGS_QUERY=<text>`: typed into the settings search
     pub settings_query: Option<String>,
@@ -82,8 +83,8 @@ pub struct Aids {
     pub show_frame: bool,
     /// `KATLENDAR_SHOW_EDIT=<n>`: the editor of the nth block is open *(picture)*
     pub show_edit: Option<usize>,
-    /// `KATLENDAR_SHOW_PEEK=<n>|task`: the card of details of the nth block,
-    /// or of the first task in the panel, is open, as one click opens it *(picture)*
+    /// `KATLENDAR_SHOW_PEEK=<n>|task|<title>`: the card of details of the nth
+    /// block, or of the first task in the panel or the one of that name, is open, as one click opens it *(picture)*
     pub show_peek: Option<String>,
     /// `KATLENDAR_SHOW_NEWTASK=<list>`: a new task opened as that list's + does
     pub show_newtask: Option<String>,
@@ -123,9 +124,12 @@ pub struct Aids {
     pub show_feedback: bool,
     /// `KATLENDAR_GO_TO`: the small month of the header's date title open *(picture)*
     pub go_to: bool,
-    /// `KATLENDAR_UNREADABLE=data|settings|passwords`, or several with commas, each with
-    /// `-shut` or `-unknown` for another reason: the notice that that file
-    /// could not be read *(picture)*
+    /// `KATLENDAR_FOCUS=work|break|paused|over`: the first planned task is on
+    /// now, with the focus timer in that state *(picture)*
+    pub focus: Option<String>,
+    /// `KATLENDAR_UNREADABLE=data|settings|passwords`, or several with
+    /// commas, each with `-shut` or `-unknown` for another reason: the notice
+    /// that that file could not be read *(picture)*
     pub unreadable: Option<String>,
     /// `KATLENDAR_ASK_REMOVE=account|feed`: the settings ask before signing
     /// out of the demo account (with `KATLENDAR_DEMO_ACCOUNT`), or before
@@ -225,6 +229,7 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         new_list: on("NEW_LIST"),
         show_feedback: on("SHOW_FEEDBACK"),
         go_to: on("GO_TO"),
+        focus: set("FOCUS"),
         unreadable: set("UNREADABLE"),
         ask_remove: set("ASK_REMOVE"),
         say: set("SAY"),

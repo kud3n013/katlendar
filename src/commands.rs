@@ -30,6 +30,8 @@ pub enum Cmd {
     Reschedule,
     FollowUp,
     Split,
+    Focus,
+    FocusStop,
     ToggleTasks,
     ToggleTheme,
     FinerGrid,
@@ -161,6 +163,18 @@ pub const COMMANDS: &[(Cmd, &str, &str, &str)] = &[
         "Shift+S",
         later("Events and tasks"),
     ),
+    (
+        Cmd::Focus,
+        later("Start, pause or continue the focus timer"),
+        "",
+        later("Events and tasks"),
+    ),
+    (
+        Cmd::FocusStop,
+        later("Stop the focus timer"),
+        "",
+        later("Events and tasks"),
+    ),
     (Cmd::Undo, later("Undo"), "Ctrl+Z", later("General")),
     (
         Cmd::CommandBar,
@@ -239,6 +253,8 @@ impl Cmd {
             Cmd::Reschedule => "reschedule",
             Cmd::FollowUp => "follow-up",
             Cmd::Split => "split",
+            Cmd::Focus => "focus-timer",
+            Cmd::FocusStop => "focus-timer-stop",
             Cmd::ToggleTasks => "toggle-tasks",
             Cmd::ToggleTheme => "toggle-theme",
             Cmd::FinerGrid => "finer-grid",
@@ -466,6 +482,8 @@ impl App {
                 }
             }
             Cmd::Plan => self.plan(ctx, None),
+            Cmd::Focus => self.focus_key(ctx),
+            Cmd::FocusStop => self.focus_do(ctx, katlendar_core::focus::FocusAction::Stop),
             Cmd::ToggleTasks => {
                 self.data.prefs.sidebar_open = !self.data.prefs.sidebar_open;
                 // kept for next time, unless a narrow window is what hid it
