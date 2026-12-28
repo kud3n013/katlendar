@@ -50,6 +50,8 @@ pub enum Trouble {
 thread_local! {
     /// What another program does between the last look and the change.
     pub(super) static IN_THE_GAP: Moment = const { Moment::new(None) };
+    /// While ours is in the note's place, before it is put back.
+    pub(super) static BEFORE_BACK: Moment = const { Moment::new(None) };
     /// And after the look at what came out.
     pub(super) static AFTER_IT: Moment = const { Moment::new(None) };
 }
@@ -327,6 +329,9 @@ impl Files {
     /// is the newest and stays, and the one before it is kept as a copy.
     /// When that can't be done as it should, the message says where the
     /// text is.
+    ///
+    /// A copy is kept of what is put back, too: somebody may have read ours
+    /// while it was there, and write over the note with what comes of it.
     pub(super) fn put_back(
         &self,
         rel: &str,
@@ -335,8 +340,18 @@ impl Files {
         ours: &[u8],
         today: NaiveDate,
     ) -> Result<(), Trouble> {
+        #[cfg(test)]
+        if let Some(other) = BEFORE_BACK.take() {
+            other();
+        }
+        let theirs = fs::read(temp).unwrap_or_default();
         let swapped = matches!(swap(path, temp), Ok(true));
         if swapped && fs::read(temp).is_ok_and(|was| was == ours) {
+            // only now, as the note has to be back first; through the file
+            // that has the note's rights
+            if !theirs.is_empty() && fs::write(temp, &theirs).is_ok() {
+                let _ = self.keep(rel, temp, today);
+            }
             let _ = fs::remove_file(temp);
             return Err(Trouble::Changed);
         }

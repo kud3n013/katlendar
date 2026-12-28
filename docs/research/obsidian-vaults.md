@@ -112,7 +112,12 @@ There is no start date and no field for planned blocks.
   files swap places in one step: what comes out is then looked at, and put
   back if it is not what was read. Name the note first in that call, so that
   what watches the folder hears of its new text last. Obsidian takes it for a
-  plain change. Not every file system can do it.
+  plain change. Not every file system can do it: btrfs and tmpfs can, Linux's
+  own NTFS driver (`ntfs3`, 7.4) answers `EINVAL`, and there the gap stays.
+- **Putting back takes a moment as well.** Until then others see our text in
+  the note. One that reads it there and writes after the note is back writes
+  over what was put back: 26 of 2400 runs on a very busy machine. No step
+  prevents that, so a copy of what is put back is kept.
 - **Windows** has only `ReplaceFileW`, which takes the note away for a moment:
   another program found it missing in one look of ten during 3000 changes. A
   note opened without sharing its writing can't be written by others until the
