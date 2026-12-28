@@ -9,7 +9,7 @@
 
 use crate::api::{Answer, Command, Outcome, Query, Refusal};
 use crate::edits::Shadow;
-use crate::model::{config_path, data_path, lock_at, AlreadyOpen, Data, StorageError};
+use crate::model::{config_path, data_path, lock_at, AlreadyOpen, Data, LoadError, StorageError};
 use chrono::NaiveDateTime;
 use std::path::PathBuf;
 
@@ -22,6 +22,8 @@ pub enum OpenError {
     LockUnavailable,
     /// There is no data yet; the window makes it the first time it runs.
     NoData,
+    /// This file can't be read. It is left as it is.
+    Unreadable(PathBuf),
 }
 
 /// A command failed either in the data rules or while persisting its result.
@@ -45,6 +47,9 @@ pub struct Store {
     shadow: Shadow,
     data_file: PathBuf,
     config_file: PathBuf,
+    /// some settings could not be read: the file is left for the window,
+    /// which sets it aside and says so
+    settings_unread: bool,
     _lock: Option<std::fs::File>,
 }
 
@@ -59,20 +64,34 @@ impl Store {
         let lock = lock_at(&data_file.with_file_name("katlendar.lock"))
             .map_err(|AlreadyOpen| OpenError::AlreadyOpen)?
             .ok_or(OpenError::LockUnavailable)?;
-        let data = Data::load_from(&data_file, &config_file).ok_or(OpenError::NoData)?;
+        let (data, unread) = Data::open(&data_file, &config_file).map_err(|e| match e {
+            LoadError::NoData => OpenError::NoData,
+            LoadError::Unreadable(_) => OpenError::Unreadable(data_file.clone()),
+        })?;
         let shadow = Shadow::of(&data);
         Ok(Store {
             data,
             shadow,
             data_file,
             config_file,
+            settings_unread: unread.is_some(),
             _lock: Some(lock),
         })
     }
 
     /// Carries out a command and saves what it changed.
     pub fn run(&mut self, cmd: Command, now: NaiveDateTime) -> Result<Outcome, StoreError> {
+        let before = self.settings_unread.then(|| self.data.clone());
         let out = self.data.run(cmd, now)?;
+        // a change to the settings could not be kept, so it is refused whole
+        if let Some(before) = before.filter(|b| b.prefs != self.data.prefs) {
+            self.data = before;
+            return Err(StoreError::Storage(StorageError::Io {
+                path: self.config_file.clone(),
+                operation: "read settings",
+                kind: std::io::ErrorKind::InvalidData,
+            }));
+        }
         self.save().map_err(StoreError::Storage)?;
         Ok(out)
     }
@@ -84,6 +103,9 @@ impl Store {
     /// Notes what changed for sync and writes the files.
     pub fn save(&mut self) -> Result<(), StorageError> {
         self.shadow.note(&mut self.data);
+        if self.settings_unread {
+            return self.data.save_data(&self.data_file);
+        }
         self.data.save_to_result(&self.data_file, &self.config_file)
     }
 }

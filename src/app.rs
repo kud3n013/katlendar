@@ -273,6 +273,10 @@ impl Editor {
             Editor::Frame => "frame_editor",
         }
     }
+    /// The window of its own it has where the system can open one.
+    pub fn window_id(self) -> egui::ViewportId {
+        egui::ViewportId::from_hash_of(self.name())
+    }
 }
 
 impl Opening {
@@ -370,6 +374,11 @@ pub struct Toast {
     pub warn: bool,
     /// when it appeared (set on first draw), for the fade
     pub born: f64,
+    /// the window it shows in: the one the person acted in. While that one
+    /// is not there, the main window shows it.
+    pub at: egui::ViewportId,
+    /// whether that window has drawn it in this pass
+    pub drawn: bool,
 }
 
 pub struct App {
@@ -420,6 +429,17 @@ pub struct App {
     pub demo_menu: Option<String>,
     pub ctx_time: Option<NaiveDateTime>,
     pub undo: Vec<Data>,
+    /// an undo step has begun and is not committed yet
+    in_step: bool,
+    /// the data as of the last snapshot or commit
+    settled: Data,
+    /// files that could not be read at the start and were set aside; told
+    /// in a notice until it is closed
+    pub set_aside: Vec<crate::model::SetAside>,
+    /// the data, or the settings, could not be set aside, so nothing is
+    /// written over that file
+    keep_data: bool,
+    keep_settings: bool,
     pub toast: Option<Toast>,
     pub feedback: Option<crate::feedback::State>,
     pub show_prefs: bool,
@@ -429,6 +449,9 @@ pub struct App {
     pub sub_kind: u8,
     pub new_cal_name: String,
     pub confirm_remove: Option<u64>,
+    /// whether the settings, in a window of their own, are what the person
+    /// is using
+    pub prefs_focused: bool,
     pub command_bar: Option<String>,
     pub command_focus: bool,
     pub new_task_text: String,
@@ -452,6 +475,8 @@ pub struct App {
     pub update_at: Option<f64>,
     /// the notice of a newer version was closed for this session
     pub update_hidden: bool,
+    /// pacman installed this copy, so it brings the updates
+    pub from_pacman: bool,
     pub was_focused: bool,
     /// the "connect an account" form
     pub acct_server: String,
@@ -556,12 +581,23 @@ impl App {
     pub fn new(shot: Option<PathBuf>) -> Self {
         let (sync_tx, sync_rx) = std::sync::mpsc::channel();
         let today = Local::now().date_naive();
-        let data = if shot.is_some() {
-            Data::sample(today)
+        let (mut data, mut set_aside) = if shot.is_some() {
+            (Data::sample(today), vec![])
         } else {
             Data::load_or_sample(today)
         };
-        let mut data = data;
+        if let Some(what) = shot.as_ref().and(testaid::get().unreadable.as_deref()) {
+            use crate::model::Why;
+            for one in what.split(',') {
+                let (file, why) = one.split_once('-').unwrap_or((one, ""));
+                let why = match why {
+                    "shut" => Why::Shut,
+                    "unknown" => Why::Unknown,
+                    _ => Why::Damaged,
+                };
+                set_aside.push(crate::model::SetAside::example(file == "settings", why));
+            }
+        }
         // for screenshots of a map: the sample places at a spot
         if let Some(geo) = testaid::get().geo.filter(|_| shot.is_some()) {
             for p in data.events.iter_mut().filter_map(|e| e.place.as_mut()) {
@@ -686,6 +722,36 @@ impl App {
                 ..Default::default()
             });
         }
+        // for a picture of the question before signing out or unsubscribing
+        if let Some(what) = testaid::get()
+            .ask_remove
+            .as_ref()
+            .filter(|_| shot.is_some())
+        {
+            let to = if what == "feed" { 940 } else { 901 };
+            if to == 940 {
+                data.calendars.push(Calendar {
+                    id: to,
+                    name: tr("Football").into(),
+                    color: EVENT_COLORS[3].0,
+                    visible: true,
+                    read_only: true,
+                    url: Some("https://example.org/football.ics".into()),
+                    last_sync: Some(tr("Wed, Nov 11, 10:28").into()),
+                    ..Default::default()
+                });
+            } else {
+                let planned = data.events.iter().find_map(|e| e.task_id);
+                if let Some(t) = planned.and_then(|t| data.task_mut(t)) {
+                    (t.list, t.dirty) = (910, true);
+                }
+            }
+            let free = data.events.iter_mut().filter(|e| e.task_id.is_none());
+            for (i, e) in free.take(5).enumerate() {
+                e.calendar = to;
+                e.dirty = to == 901 && i == 0;
+            }
+        }
         if let (Some(_), Some((color, name))) = (&shot, &testaid::get().label) {
             if let Some(e) = data
                 .events
@@ -710,9 +776,8 @@ impl App {
         if shot.is_some() && testaid::get().maps_google {
             data.prefs.map_provider = crate::model::MapProvider::Google;
         }
-        // Google's spots are let go after 30 days, as its terms ask
-        data.expire_places(today);
         if shot.is_none() {
+            crate::maps::tidy();
             crate::maps::google::load_key(data.prefs.plaintext_secrets);
         }
         crate::maps::osm::set_server(&data.prefs.photon_server);
@@ -739,6 +804,7 @@ impl App {
         } else {
             None
         };
+        let settled = data.clone();
         let mut app = App {
             data,
             view,
@@ -768,6 +834,11 @@ impl App {
             demo_menu: testaid::get().show_menu.clone(),
             ctx_time: None,
             undo: vec![],
+            in_step: false,
+            settled,
+            keep_data: set_aside.iter().any(|a| !a.settings && a.copy.is_none()),
+            keep_settings: set_aside.iter().any(|a| a.settings && a.copy.is_none()),
+            set_aside,
             toast: None,
             feedback: None,
             show_prefs: false,
@@ -777,6 +848,7 @@ impl App {
             sub_kind: 0,
             new_cal_name: String::new(),
             confirm_remove: None,
+            prefs_focused: false,
             command_bar: None,
             command_focus: false,
             new_task_text: String::new(),
@@ -793,6 +865,7 @@ impl App {
             update: Default::default(),
             update_at: None,
             update_hidden: false,
+            from_pacman: crate::platform::from_pacman(),
             last_auto_sync: 0.0,
             last_vault_look: 0.0,
             was_focused: true,
@@ -977,6 +1050,25 @@ impl App {
                 });
             }
         }
+        if app.shot.is_some() && aid.plan {
+            let now = App::now();
+            let ahead = |e: &&Event| e.task_id.is_some() && e.start > now;
+            if let Some(e) = app.data.events.iter().filter(ahead).min_by_key(|e| e.start) {
+                let (start, end) = (e.start, e.end);
+                let id = app.data.new_id();
+                app.data.events.push(Event {
+                    id,
+                    title: "Team call".into(),
+                    start,
+                    end,
+                    ..Default::default()
+                });
+            }
+            for t in app.data.tasks.iter_mut() {
+                t.flexible = true;
+            }
+            app.plan(&egui::Context::default(), None);
+        }
         app.click_new_list = app.shot.is_some() && aid.new_list;
         app.quick_nav = app.shot.is_some() && aid.go_to;
         if let Some((v, name)) = aid.flyer.as_ref().filter(|_| app.shot.is_some()) {
@@ -1048,6 +1140,7 @@ impl App {
                 version: v.clone(),
                 url: crate::update::RELEASES_PAGE.into(),
             });
+            app.from_pacman |= aid.pacman;
         }
         if app.shot.is_some() && aid.show_feedback {
             app.open_feedback();
@@ -1068,15 +1161,57 @@ impl App {
         Local::now().naive_local()
     }
 
+    /// Begins an undo step: what is changed from here to the next `commit`
+    /// is what undo takes back. A change without a snapshot before it, such
+    /// as a setting, is no step, and undo leaves it alone.
     pub fn snapshot(&mut self) {
+        self.settle();
         self.undo.push(self.data.clone());
         if self.undo.len() > 50 {
             self.undo.remove(0);
         }
+        self.in_step = true;
+    }
+
+    /// Goes on with the last undo step, for a change that belongs to it but
+    /// comes after its `commit`. Called before the change.
+    pub fn same_step(&mut self) {
+        self.settle();
+        self.in_step = true;
+    }
+
+    /// Ends an undo step that came to nothing and drops it. Gives back the
+    /// data from before it.
+    pub fn drop_step(&mut self) -> Option<Data> {
+        self.in_step = false;
+        self.undo.pop()
+    }
+
+    /// Ends the undo step that is open. With none open, what changed since
+    /// the last time was no step, and goes into the steps kept, so undoing
+    /// one of them doesn't take it back.
+    fn settle(&mut self) {
+        if !std::mem::take(&mut self.in_step) {
+            crate::carry::carry(&self.settled, &self.data, &mut self.undo);
+        }
+        self.settled = self.data.clone();
     }
 
     pub fn commit(&mut self) {
         self.note_edits();
+        self.settle();
+        self.save();
+    }
+
+    /// Saves what the background work changed since `before`. It is no undo
+    /// step, also when it arrives in the middle of one, such as a drag.
+    pub fn commit_synced(&mut self, before: &Data) {
+        self.reshadow();
+        if !self.in_step {
+            return self.commit();
+        }
+        self.note_edits();
+        crate::carry::carry(before, &self.data, &mut self.undo);
         self.save();
     }
 
@@ -1084,7 +1219,7 @@ impl App {
     /// left it: open or folded to the rail (not as a narrow window forced
     /// it), and which of its lists are folded.
     pub fn save(&mut self) {
-        if self.shot.is_some() {
+        if self.shot.is_some() || self.keep_data {
             return;
         }
         let mut folded: Vec<String> = self
@@ -1102,11 +1237,15 @@ impl App {
         if let Some((open, _)) = self.compact {
             self.data.prefs.sidebar_open = open;
         }
-        self.data.save();
+        if self.keep_settings {
+            let _ = self.data.save_data(&crate::model::data_path());
+        } else {
+            self.data.save();
+        }
         self.data.prefs.sidebar_open = now;
     }
 
-    pub fn say(&mut self, _ctx: &egui::Context, text: impl Into<String>, undo: bool) {
+    pub fn say(&mut self, ctx: &egui::Context, text: impl Into<String>, undo: bool) {
         let grace = self.data.prefs.undo_grace_s as f64;
         let undo = undo && grace > 0.0;
         self.toast = Some(Toast {
@@ -1117,11 +1256,29 @@ impl App {
             move_due: None,
             warn: false,
             born: -1.0,
+            at: ctx.viewport_id(),
+            drawn: false,
         });
     }
 
+    /// Says what came of something that ran in the background: in the
+    /// settings while the person is using those, else in the main window.
+    pub fn say_later(&mut self, ctx: &egui::Context, text: impl Into<String>) {
+        self.say(ctx, text, false);
+        if self.prefs_focused {
+            self.show_message_in(crate::settings::window_id());
+        }
+    }
+
+    /// The message just made shows in that window instead.
+    pub fn show_message_in(&mut self, window: egui::ViewportId) {
+        if let Some(t) = self.toast.as_mut().filter(|t| t.born < 0.0) {
+            t.at = window;
+        }
+    }
+
     /// A toast for something refused or wrong, that should catch the eye.
-    pub fn warn(&mut self, _ctx: &egui::Context, text: impl Into<String>) {
+    pub fn warn(&mut self, ctx: &egui::Context, text: impl Into<String>) {
         self.toast = Some(Toast {
             text: text.into(),
             life: 5.0,
@@ -1130,17 +1287,42 @@ impl App {
             move_due: None,
             warn: true,
             born: -1.0,
+            at: ctx.viewport_id(),
+            drawn: false,
         });
     }
 
     pub fn do_undo(&mut self, ctx: &egui::Context) {
-        if let Some(d) = self.undo.pop() {
+        // a setting changed a moment ago may not be saved yet
+        if !self.in_step {
+            self.settle();
+        }
+        if let Some(d) = self.drop_step() {
             // undo puts back the calendar and tasks, not the panel
             let open = self.data.prefs.sidebar_open;
-            self.data = d;
+            let now = std::mem::replace(&mut self.data, d);
             self.data.prefs.sidebar_open = open;
+            // what still has to be deleted on a server is not the step's,
+            // but for what the step brings back
+            self.data.outbox = now.outbox;
+            if self.shadow.take_back(&mut self.data, &self.sync.syncing) {
+                self.outbox_changed = Some(f64::NAN);
+            }
+            self.data.dropped = now.dropped;
+            self.data.next_id = self.data.next_id.max(now.next_id);
+            // the steps before this one know nothing of it
+            self.settled = self.data.clone();
             self.selected = None;
             self.commit();
+            // the private link of a calendar that is back was forgotten
+            let back: Vec<u64> = self
+                .data
+                .calendars
+                .iter()
+                .filter(|c| c.url_secret && !now.calendars.iter().any(|n| n.id == c.id))
+                .map(|c| c.id)
+                .collect();
+            self.keep_links_of(ctx, &back);
             self.say(ctx, tr("Undone"), false);
         }
     }
@@ -1329,6 +1511,7 @@ impl App {
     pub fn toggle_skip(&mut self, ctx: &egui::Context, id: u64) {
         self.snapshot();
         let Some(e) = self.data.event_mut(id) else {
+            self.drop_step();
             return;
         };
         e.skipped = !e.skipped;
@@ -1639,7 +1822,7 @@ impl App {
         let r = self.data.run(cmd, now);
         match r {
             Ok(Outcome::Unchanged) | Err(_) => {
-                self.undo.pop();
+                self.drop_step();
             }
             Ok(_) => self.commit(),
         }
@@ -1848,7 +2031,7 @@ impl App {
     }
 
     /// Asks whether a task's due date moves to the later day it was put on.
-    fn ask_due(&mut self, _ctx: &egui::Context, task_id: u64, day: Option<NaiveDate>) {
+    fn ask_due(&mut self, ctx: &egui::Context, task_id: u64, day: Option<NaiveDate>) {
         let Some(day) = day else { return };
         self.toast = Some(Toast {
             text: tr("Scheduled after its due date.").into(),
@@ -1858,6 +2041,8 @@ impl App {
             move_due: Some((task_id, day)),
             warn: true,
             born: -1.0,
+            at: ctx.viewport_id(),
+            drawn: false,
         });
     }
 

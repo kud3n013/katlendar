@@ -137,6 +137,13 @@ opens a menu keeps its hover fill while the menu is open.
 A question at a dialog's foot ("Discard unsaved changes?", "Delete which events?") has a line of
 its own above its buttons, so it is never cut, and they keep the same order.
 
+A question about a settings row sits in the row: [Remove …] [Cancel] at its end in place of its
+menu or button. Signing out and unsubscribing say below the row what goes and how much of it
+(`Leaving` in the core), and in `danger` what was not sent yet.
+
+A message (toast) shows in the window the person acted in, and in the main window when that one is
+gone. What a sync says shows in the settings while those are in use.
+
 There is one event, one task and one frame editor. Opening another over unsaved changes has the open one
 ask "Discard unsaved changes?"; the new one opens after Discard or Save, and Keep editing drops it.
 Everything that opens an editor goes through `App::open_editor`, which does the asking.

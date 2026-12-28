@@ -119,6 +119,8 @@ impl App {
         if !*snapped {
             self.snapshot();
             *snapped = true;
+        } else {
+            self.same_step();
         }
         self.data.set_list_look(lid, look);
         true

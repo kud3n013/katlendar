@@ -2,11 +2,12 @@
 //! what is read, and that a change touches the task's own lines alone.
 
 use chrono::{Duration, NaiveDate, NaiveDateTime};
+use katlendar_core::carry::carry;
 use katlendar_core::edits::Shadow;
 use katlendar_core::model::*;
 use katlendar_core::sync::vault::new_account;
 use katlendar_core::sync::SyncEngine;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -113,6 +114,15 @@ impl Run {
             assert_eq!(a.error, None);
         }
         taken.iter().filter_map(|t| t.message()).collect()
+    }
+    /// Undoes to `step` as the window does, after the syncs since were
+    /// carried into it.
+    fn undo(&mut self, step: Data) {
+        let now = std::mem::replace(&mut self.data, step);
+        self.data.outbox = now.outbox;
+        self.shadow.take_back(&mut self.data, &HashSet::new());
+        self.data.next_id = self.data.next_id.max(now.next_id);
+        self.shadow.note(&mut self.data);
     }
     fn path_of(&self, t: &Task) -> String {
         let v: serde_json::Value = serde_json::from_str(t.etag.as_deref().unwrap()).unwrap();
@@ -374,5 +384,56 @@ fn a_name_from_here_and_a_date_from_there_meet_on_one_line() {
             .unwrap();
         assert_eq!(t.due, NaiveDate::from_ymd_opt(2027, 2, 28));
         assert_eq!(r.data.tasks.len(), sample_vault::TASKS.len());
+    }
+}
+
+/// Undo beside a sync: a deletion, a new name and a task that came from the
+/// notes meanwhile.
+#[test]
+fn undo_puts_a_note_back_and_leaves_what_came_from_it() {
+    for synced in [false, true] {
+        for delete in [false, true] {
+            let mut r = Run::new(0);
+            let note = r.dir().join("Reference/Syntax.md");
+            let first = fs::read_to_string(&note).unwrap();
+            let mut steps = vec![r.data.clone()];
+            let at = (r.data.tasks.iter())
+                .position(|t| t.title == "In a callout")
+                .unwrap();
+            if delete {
+                r.data.tasks.remove(at);
+            } else {
+                r.data.tasks[at].title = "Renamed".into();
+            }
+            r.shadow.note(&mut r.data);
+            // and a new line in another note
+            let other = r.dir().join("From elsewhere.md");
+            fs::write(&other, "- [ ] Written in Obsidian #task\n").unwrap();
+            r.age();
+            if synced {
+                let before = r.data.clone();
+                r.sync();
+                assert_ne!(fs::read_to_string(&note).unwrap(), first);
+                carry(&before, &r.data, &mut steps);
+                r.age();
+            }
+            r.undo(steps.pop().unwrap());
+            r.sync();
+            r.age();
+            r.sync();
+            let what = format!("synced: {synced}, delete: {delete}");
+            let count = |title: &str| r.data.tasks.iter().filter(|t| t.title == title).count();
+            assert_eq!(count("In a callout"), 1, "{what}");
+            assert_eq!(count("Renamed"), 0, "{what}");
+            assert_eq!(count("Written in Obsidian"), 1, "{what}");
+            assert_eq!(r.data.tasks.len(), sample_vault::TASKS.len() + 1, "{what}");
+            assert!(r.data.outbox.is_empty(), "{what}");
+            assert!(other.exists(), "{what}");
+            // a line that was taken out already comes back as a new one,
+            // where new tasks go
+            if !(synced && delete) {
+                assert_eq!(fs::read_to_string(&note).unwrap(), first, "{what}");
+            }
+        }
     }
 }

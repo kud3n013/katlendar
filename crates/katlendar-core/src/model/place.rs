@@ -4,10 +4,6 @@
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
-/// Google lets the spot of a place it found be kept this many days; its
-/// id may be kept for good, and the spot asked for again by it.
-pub const GOOGLE_GEO_DAYS: i64 = 30;
-
 #[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
 pub struct Place {
     /// what is shown, and sent as the event's location
@@ -15,11 +11,12 @@ pub struct Place {
     /// latitude and longitude in degrees, when known
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub geo: Option<(f64, f64)>,
-    /// Google's id for the place, when it was found on Google Maps
+    /// Google's id for the place, when it was found on Google Maps; it
+    /// may be kept for good
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub google_id: Option<String>,
-    /// the day the spot came from Google, which lets it be kept a while
-    /// only; such a spot stays here and is not sent to calendar servers
+    /// the day the spot came from Google. Versions before 0.1.0-beta.13
+    /// kept such spots; they are let go when the data is read
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub geo_from_google: Option<NaiveDate>,
 }
@@ -43,36 +40,50 @@ impl Place {
         })
     }
 
-    /// The spot calendar servers are told: not one that came from Google,
-    /// which may only be kept here, and for a while.
+    /// The spot calendar servers are told: never one that came from Google.
     pub fn shared_geo(&self) -> Option<(f64, f64)> {
         self.geo.filter(|_| self.geo_from_google.is_none())
     }
 
-    /// Lets go of a spot from Google once it has been kept as long as
-    /// Google allows; the place keeps its id, so the spot can be asked
-    /// for again. Whether anything changed.
-    pub fn expire(&mut self, today: NaiveDate) -> bool {
-        match self.geo_from_google {
-            Some(from) if (today - from).num_days() >= GOOGLE_GEO_DAYS => {
-                self.geo = None;
-                self.geo_from_google = None;
-                true
-            }
-            _ => false,
+    /// Whether the words or the spot came from Google Maps. Google lets
+    /// them be shown on no other map, and for many people beside none.
+    pub fn from_google(&self) -> bool {
+        self.google_id.is_some() || self.geo_from_google.is_some()
+    }
+
+    /// The spot a map may show; none for a place from Google.
+    pub fn map_spot(&self) -> Option<(f64, f64)> {
+        self.geo.filter(|_| !self.from_google())
+    }
+
+    /// Lets go of a spot from Google, which older versions kept; the
+    /// place keeps its id, by which Google Maps opens it.
+    pub fn forget_google_spot(&mut self) {
+        if self.geo_from_google.take().is_some() {
+            self.geo = None;
         }
     }
 }
 
-/// The place a server sent for one kept here. A server is not told a
-/// spot from Google, so when it sends the same words back with no spot,
-/// the place here, with its spot and id, stays.
+/// An address in one line: some services write it in several.
+pub fn one_line(text: &str) -> String {
+    if !text.contains(['\n', '\r']) {
+        return text.to_string();
+    }
+    text.split(['\n', '\r'])
+        .map(|l| l.trim().trim_end_matches(','))
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The place a server sent for one kept here. A server is not told
+/// Google's id, so when it sends the same words back with no spot, the
+/// place here, with its id, stays.
 pub fn from_server(ours: Option<Place>, theirs: Option<Place>) -> Option<Place> {
     match (&ours, &theirs) {
         (Some(o), Some(t))
-            if t.geo.is_none()
-                && o.text.trim() == t.text.trim()
-                && (o.google_id.is_some() || o.geo_from_google.is_some()) =>
+            if t.geo.is_none() && o.text.trim() == t.text.trim() && o.from_google() =>
         {
             ours
         }
@@ -178,7 +189,10 @@ pub fn place_text(p: &Option<Place>) -> &str {
 pub fn set_place_text(p: &mut Option<Place>, text: &str) {
     if text.trim().is_empty() {
         *p = None;
-    } else if let Some(old) = p.as_mut().filter(|o| o.text.trim() == text.trim()) {
+    } else if let Some(old) = p
+        .as_mut()
+        .filter(|o| one_line(&o.text).trim() == text.trim() || o.text.trim() == text.trim())
+    {
         old.text = text.to_string();
     } else {
         *p = Some(Place {
@@ -228,11 +242,25 @@ impl OpenIn {
             OpenIn::MapApp => crate::strings::tr("Map app"),
         }
     }
+    /// The map `p` opens on when this one is chosen: a place from Google
+    /// always opens on Google Maps, as Google's terms ask.
+    pub fn for_place(self, p: Option<&Place>) -> OpenIn {
+        if p.is_some_and(Place::from_google) {
+            OpenIn::Google
+        } else {
+            self
+        }
+    }
     /// The link that shows `p` there: its spot when known, else a search
-    /// for its text. None for a place with neither.
+    /// for its text. None for a place with neither, and for the address of
+    /// an online meeting, which no map knows.
     pub fn link(self, p: &Place) -> Option<String> {
         let enc = crate::sync::oauth::url_encode;
-        let text = p.text.trim();
+        let text = one_line(p.text.trim());
+        let text = text.as_str();
+        if p.geo.is_none() && is_web_address(text) {
+            return None;
+        }
         let geo = p.geo.map(|(lat, lon)| (geo_number(lat), geo_number(lon)));
         if text.is_empty() && geo.is_none() {
             return None;
@@ -281,6 +309,14 @@ impl OpenIn {
             (OpenIn::MapApp, None) => format!("geo:0,0?q={}", enc(text)),
         })
     }
+}
+
+/// Whether a place's text is a web address, as an online meeting's is.
+fn is_web_address(text: &str) -> bool {
+    ["https://", "http://"].iter().any(|s| {
+        text.get(..s.len())
+            .is_some_and(|t| t.eq_ignore_ascii_case(s))
+    })
 }
 
 /// A latitude and longitude in range.
@@ -575,28 +611,81 @@ mod tests {
         let d = NaiveDate::from_ymd_opt(2026, 11, 1).unwrap();
         let p = google_place(d);
         assert_eq!(OpenIn::Google.link(&p).unwrap(), "https://www.google.com/maps/search/?api=1&query=Caf%C3%A9%20Lisboa%2C%20Rua%201&query_place_id=ChIJ1%262");
-        // the other maps go by the spot
-        assert_eq!(OpenIn::MapApp.link(&p).unwrap(), "geo:38.7,-9.14");
+        // whichever map is chosen, that is where it opens
+        for open in OpenIn::all() {
+            assert_eq!(open.for_place(Some(&p)), OpenIn::Google);
+            assert_eq!(open.for_place(None), open);
+            assert_eq!(open.for_place(Place::named("Home").as_ref()), open);
+        }
     }
 
     #[test]
-    fn a_spot_from_google_is_kept_thirty_days_and_never_shared() {
-        let d = NaiveDate::from_ymd_opt(2026, 11, 1).unwrap();
-        let mut p = google_place(d);
-        assert_eq!(p.shared_geo(), None, "servers are not told it");
-        assert!(!p.expire(d + chrono::Duration::days(29)));
-        assert_eq!(p.geo, Some((38.7, -9.14)));
-        assert!(p.expire(d + chrono::Duration::days(30)));
+    fn a_spot_from_google_is_let_go_and_never_shown_or_shared() {
+        let mut p = google_place(NaiveDate::from_ymd_opt(2026, 11, 1).unwrap());
+        assert_eq!((p.shared_geo(), p.map_spot()), (None, None));
+        p.forget_google_spot();
         assert_eq!(
             (p.geo, p.geo_from_google, p.google_id.as_deref()),
             (None, None, Some("ChIJ1&2")),
             "the id stays"
         );
-        assert!(!p.expire(d + chrono::Duration::days(90)));
-        // a spot of one's own is shared and kept
+        // a spot of one's own is shared, shown and kept
         let mut own = Place::of("Home", Some((1.0, 2.0))).unwrap();
-        assert_eq!(own.shared_geo(), Some((1.0, 2.0)));
-        assert!(!own.expire(d + chrono::Duration::days(900)));
+        own.forget_google_spot();
+        assert_eq!(
+            (own.shared_geo(), own.map_spot()),
+            (Some((1.0, 2.0)), Some((1.0, 2.0)))
+        );
+        // so is one's own pin whose address Google gave, but on no map
+        own.google_id = Some("ChIJ1".into());
+        own.forget_google_spot();
+        assert_eq!((own.geo, own.map_spot()), (Some((1.0, 2.0)), None));
+        // an older data file loses them as it is read
+        let mut d = crate::model::Data::sample(NaiveDate::from_ymd_opt(2026, 11, 18).unwrap());
+        let old = google_place(NaiveDate::from_ymd_opt(2026, 11, 17).unwrap());
+        d.events[0].place = Some(old.clone());
+        d.tasks[0].place = Some(old);
+        let d = crate::model::Data::from_json(&serde_json::to_string(&d).unwrap()).unwrap();
+        for p in [&d.events[0].place, &d.tasks[0].place] {
+            let p = p.as_ref().unwrap();
+            assert_eq!((p.geo, p.google_id.is_some()), (None, true));
+        }
+    }
+
+    #[test]
+    fn an_address_of_several_lines_reads_as_one() {
+        assert_eq!(
+            one_line("Brandenburger Tor\nPariser Platz 1,\r\n\r\n10117 Berlin\n"),
+            "Brandenburger Tor, Pariser Platz 1, 10117 Berlin"
+        );
+        assert_eq!(one_line("Room 4 "), "Room 4 ", "what is typed stays");
+        // shown as one line, it is still the same place
+        let mut p = Place::of("Brandenburger Tor\nBerlin", Some((52.5, 13.4)));
+        set_place_text(&mut p, "Brandenburger Tor, Berlin ");
+        assert_eq!(p.as_ref().unwrap().geo, Some((52.5, 13.4)));
+        set_place_text(&mut p, "Brandenburger Tor, Bonn");
+        assert_eq!(p.unwrap().geo, None);
+        let p = Place::named("Brandenburger Tor\nBerlin").unwrap();
+        assert_eq!(
+            OpenIn::OpenStreetMap.link(&p).unwrap(),
+            "https://www.openstreetmap.org/search?query=Brandenburger%20Tor%2C%20Berlin"
+        );
+    }
+
+    #[test]
+    fn an_online_meeting_is_on_no_map() {
+        for text in [
+            "https://zoom.us/j/123?pwd=abc",
+            " HTTP://meet.example.org/x",
+        ] {
+            let mut p = Place::named(text).unwrap();
+            assert_eq!(OpenIn::Google.link(&p), None, "{text}");
+            p.geo = Some((1.0, 2.0));
+            assert!(OpenIn::Google.link(&p).is_some(), "a spot is still one");
+        }
+        assert!(OpenIn::Google
+            .link(&Place::named("Zoom Street 1").unwrap())
+            .is_some());
     }
 
     #[test]

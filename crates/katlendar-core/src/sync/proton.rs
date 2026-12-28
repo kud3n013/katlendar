@@ -976,7 +976,7 @@ impl Provider for Proton {
             let (keys, addresses) = self.writer(&cal.id)?;
             let (location, geo) = (
                 crate::model::place_text(&e.place).trim().to_string(),
-                e.place.as_ref().and_then(|p| p.geo),
+                e.place.as_ref().and_then(|p| p.shared_geo()),
             );
             let fields = ics::EventFields {
                 summary: e.title.clone(),
@@ -1597,6 +1597,39 @@ mod tests {
             changed.pull(&cals[0], None, now()).err(),
             Some(SyncError::Auth)
         );
+    }
+
+    #[test]
+    fn a_new_event_never_tells_a_spot_from_google() {
+        let (base, _) = stand_in(account(false, false));
+        let mut p = Proton::new(
+            "uid1",
+            "access1",
+            "refresh1",
+            &proton_srp::key_passphrase(b"hunter2", &[4u8; 16]).unwrap(),
+            None,
+        );
+        p.base = base;
+        let cal = p.list_calendars().unwrap().remove(0);
+        let first = p.pull(&cal, None, now()).unwrap();
+        let day = NaiveDate::from_ymd_opt(2026, 11, 17).unwrap();
+        let new = Event {
+            id: 5,
+            title: "Lunch".into(),
+            start: day.and_hms_opt(12, 0, 0).unwrap(),
+            end: day.and_hms_opt(13, 0, 0).unwrap(),
+            place: Some(crate::model::Place {
+                text: "Corner café".into(),
+                geo: Some((48.8566, 2.3522)),
+                google_id: Some("PID".into()),
+                geo_from_google: Some(day),
+            }),
+            ..Default::default()
+        };
+        super::super::push(&mut p, &cal, &[super::super::PushJob::Save(new)], now());
+        let d = p.pull(&cal, first.state.as_deref(), now()).unwrap();
+        let back = d.upserts.into_iter().find(|e| e.title == "Lunch").unwrap();
+        assert_eq!(back.place, crate::model::Place::named("Corner café"));
     }
 
     #[test]

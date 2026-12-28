@@ -2,6 +2,7 @@
 
 use super::*;
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, Timelike, Weekday};
+use std::collections::HashMap;
 
 impl Data {
     /// Free gaps inside working hours of one day, from `from` on.
@@ -95,7 +96,7 @@ impl Data {
             }
             // then the frames that take it, less any closed time they share
             for (o, f) in takes {
-                let asks = !f.filter.lists.is_empty() || !f.filter.tags.is_empty();
+                let asks = f.filter.asks();
                 for (s, e) in subtract(self.free_gaps_in(o.start.max(from), o.end), &cuts) {
                     let w = Window {
                         start: s,
@@ -231,88 +232,145 @@ impl Data {
 
     /// Fits open, unscheduled tasks into matching frames, else into free
     /// working time, over the next days. Returns (sessions made, tasks left
-    /// behind).
+    /// behind); [`Self::plan_tasks_in`] says more.
     pub fn plan_tasks(&mut self, now: NaiveDateTime) -> (usize, usize) {
-        self.plan_tasks_in(now, None)
+        let p = self.plan_tasks_in(now, None);
+        (p.made, p.left)
     }
 
-    /// As [`Self::plan_tasks`], for one task list only when `list` is given;
-    /// other tasks and their sessions stay as they are.
-    pub fn plan_tasks_in(&mut self, now: NaiveDateTime, list: Option<u64>) -> (usize, usize) {
-        let in_list = |t: &Task| list.is_none_or(|l| t.list == l);
-        // sessions of flexible tasks that have not started may be moved
-        let movable: Vec<u64> = self
-            .tasks
-            .iter()
-            .filter(|t| t.flexible && !t.done && in_list(t))
-            .map(|t| t.id)
-            .collect();
-        self.events.retain(|e| {
-            !(e.start > now && e.task_id.map(|t| movable.contains(&t)).unwrap_or(false))
-        });
+    /// Plans open tasks, those of one list only when `list` is given; other
+    /// tasks and their sessions stay as they are.
+    ///
+    /// Sessions of flexible tasks that have not started are placed again
+    /// among the rest. Each stays the same event, on the same server, and
+    /// keeps its length. It moves only when it gets an earlier time, or
+    /// when its own is no longer good; without any other it stays put.
+    pub fn plan_tasks_in(&mut self, now: NaiveDateTime, list: Option<u64>) -> Planned {
         let snap = 15;
         let mins = now.hour() as i64 * 60 + now.minute() as i64;
         let from = now.date().and_hms_opt(0, 0, 0).unwrap()
             + Duration::minutes((mins + snap - 1) / snap * snap);
-        let mut todo: Vec<Task> = self
-            .tasks
-            .iter()
-            .filter(|t| !t.done && in_list(t) && !self.task_is_scheduled(t.id))
-            .filter(|t| t.due.is_some() || self.prefs.plan_without_due)
-            .cloned()
-            .collect();
-        todo.sort_by_key(|t| {
+        let order: HashMap<u64, usize> = (0..).zip(&self.events).map(|(i, e)| (e.id, i)).collect();
+        let mut todo = vec![];
+        for t in self.tasks.clone() {
+            if t.done || !list.is_none_or(|l| t.list == l) {
+                continue;
+            }
+            let again = self.take_movable(&t, now);
+            if !again.is_empty() {
+                todo.extend(again);
+            } else if !self.task_is_scheduled(t.id)
+                && (t.due.is_some() || self.prefs.plan_without_due)
+            {
+                todo.push(Wanted {
+                    need: t.duration_min.unwrap_or(self.prefs.default_task_min),
+                    old: None,
+                    task: t,
+                });
+            }
+        }
+        // soonest due first, then priority; among equals the sessions
+        // already planned come first, in the order they have
+        todo.sort_by_key(|w| {
             (
-                t.due.unwrap_or(NaiveDate::MAX),
-                if t.priority == 0 { 10 } else { t.priority },
+                w.task.due.unwrap_or(NaiveDate::MAX),
+                w.task.rank(),
+                w.old.as_ref().map_or(NaiveDateTime::MAX, |e| e.start),
             )
         });
-        let (mut made, mut left) = (0, 0);
+        let mut done = Planned::default();
         // first frame time, handed out in the order the settings ask for;
         // then what is left goes to free time, soonest due first
-        let mut later = vec![];
+        let mut later: Vec<(usize, Wanted)> = vec![];
         if self.frames_active() {
-            let mut ranked = todo;
-            ranked.sort_by_key(|t| self.frame_rank(t));
-            for t in ranked {
-                match self.place(&t, now, from, false) {
-                    Some(n) => made += n,
-                    None => later.push(t),
+            let mut ranked: Vec<(usize, Wanted)> = todo.into_iter().enumerate().collect();
+            ranked.sort_by_key(|(_, w)| self.frame_rank(&w.task));
+            for (i, w) in ranked {
+                match self.find_time(&w, now, from, false) {
+                    Some(spans) => self.settle(w, spans, now, &mut done),
+                    None => later.push((i, w)),
                 }
             }
-            later.sort_by_key(|t| {
-                (
-                    t.due.unwrap_or(NaiveDate::MAX),
-                    if t.priority == 0 { 10 } else { t.priority },
-                )
-            });
+            later.sort_by_key(|(i, _)| *i);
         } else {
-            later = todo;
+            later = todo.into_iter().enumerate().collect();
         }
-        for t in later {
-            match self.place(&t, now, from, true) {
-                Some(n) => made += n,
-                None => left += 1,
+        let mut left = vec![];
+        for (_, w) in later {
+            match self.find_time(&w, now, from, true) {
+                Some(spans) => self.settle(w, spans, now, &mut done),
+                None => {
+                    if let Some(id) = self.keep_or_look_further(w, from, now, &mut done) {
+                        left.push(id);
+                    }
+                }
             }
         }
-        (made, left)
+        left.sort();
+        left.dedup();
+        done.left = left.len();
+        // what stayed keeps its place in the list too
+        self.events
+            .sort_by_key(|e| order.get(&e.id).copied().unwrap_or(usize::MAX));
+        done
     }
 
-    /// Books sessions for a task: in frame time when `last` is false, else
-    /// in the last, widest choice. Returns how many sessions it made.
-    fn place(
-        &mut self,
-        t: &Task,
+    /// Takes the sessions the planner may move off the calendar: those of a
+    /// flexible task that have not started. Repeats, sessions set aside and
+    /// those that can't be changed here stay.
+    fn take_movable(&mut self, t: &Task, now: NaiveDateTime) -> Vec<Wanted> {
+        if !t.flexible {
+            return vec![];
+        }
+        let planned: i64 = self
+            .events
+            .iter()
+            .filter(|e| e.task_id == Some(t.id) && !e.all_day)
+            .map(Event::minutes)
+            .sum();
+        let movable: Vec<u64> = self
+            .events
+            .iter()
+            .filter(|e| e.task_id == Some(t.id) && e.start > now && e.end > e.start)
+            .filter(|e| !e.all_day && !e.skipped && e.series.is_none())
+            .filter(|e| self.locked(e).is_none())
+            .map(|e| e.id)
+            .collect();
+        let (taken, rest) = std::mem::take(&mut self.events)
+            .into_iter()
+            .partition(|e| movable.contains(&e.id));
+        self.events = rest;
+        let mut taken: Vec<Event> = taken;
+        taken.sort_by_key(|e| e.start);
+        let mut out: Vec<Wanted> = taken
+            .into_iter()
+            .map(|e| Wanted {
+                task: t.clone(),
+                need: e.minutes(),
+                old: Some(e),
+            })
+            .collect();
+        // a task made longer since gets the time that is missing
+        if let (Some(last), Some(whole)) = (out.last_mut(), t.duration_min) {
+            last.need += (whole - planned).max(0);
+        }
+        out
+    }
+
+    /// Where a session may go: in frame time when `last` is false, else in
+    /// the last, widest choice.
+    fn find_time(
+        &self,
+        w: &Wanted,
         now: NaiveDateTime,
         from: NaiveDateTime,
         last: bool,
-    ) -> Option<usize> {
-        let need = t.duration_min.unwrap_or(self.prefs.default_task_min);
-        let can_split = self.prefs.split_long_tasks && need >= PLAN_CHUNK_FROM;
+    ) -> Option<Vec<Placed>> {
+        let can_split = self.prefs.split_long_tasks && w.need >= PLAN_CHUNK_FROM;
         // its own frames as far as two weeks ahead; open frames and free
         // working time over the next days
         let (own, open, outside) = self.task_windows(
-            Some(t),
+            Some(&w.task),
             now.date(),
             from,
             PLAN_SPAN_DAYS,
@@ -324,32 +382,166 @@ impl Data {
         } else {
             order[..order.len() - 1].to_vec()
         };
-        let placed = tries.iter().find_map(|ws| fit(ws, need, can_split))?;
-        let n = placed.len();
-        for (s, e, cal) in placed {
-            let id = self.new_id();
-            self.events.push(Event {
-                id,
-                title: t.title.clone(),
-                notes: t.notes.clone(),
-                place: t.place.clone(),
-                start: s,
-                end: e,
-                calendar: cal,
-                task_id: Some(t.id),
-                ..Default::default()
-            });
+        tries.iter().find_map(|ws| fit(ws, w.need, can_split))
+    }
+
+    /// Books the time found for a session. One that is on the calendar
+    /// already stays where it is unless that time is better.
+    fn settle(
+        &mut self,
+        w: Wanted,
+        mut spans: Vec<Placed>,
+        now: NaiveDateTime,
+        done: &mut Planned,
+    ) {
+        if let Some(e) = &w.old {
+            let end = e.start + Duration::minutes(w.need);
+            let (start, stop, _) = spans[0];
+            let sooner = spans.len() == 1 && start < e.start;
+            let into_frame = self.in_own_frame(&w.task, start, stop)
+                && !self.in_own_frame(&w.task, e.start, end);
+            if !sooner && !into_frame && self.good_time(&w.task, e.start, end) {
+                spans = vec![(e.start, end, e.calendar)];
+            }
+        }
+        self.book(w, spans, now, done);
+    }
+
+    /// No time in the next days for a session. One already on the calendar
+    /// stays if its time is still good, else it goes further ahead than new
+    /// ones would. When even that fails it stays all the same, so that no
+    /// planned time is lost. Returns the task when it has no good time.
+    fn keep_or_look_further(
+        &mut self,
+        mut w: Wanted,
+        from: NaiveDateTime,
+        now: NaiveDateTime,
+        done: &mut Planned,
+    ) -> Option<u64> {
+        let id = w.task.id;
+        let Some(e) = w.old.clone() else {
+            return Some(id);
+        };
+        // with the time missing from a task made longer, then without it
+        for need in [w.need, e.minutes()] {
+            let len = Duration::minutes(need);
+            let start = if self.good_time(&w.task, e.start, e.start + len) {
+                Some(e.start)
+            } else {
+                self.next_free_slot(from, need, Some(&w.task))
+            };
+            if let Some(start) = start {
+                w.need = need;
+                self.book(w, vec![(start, start + len, e.calendar)], now, done);
+                return None;
+            }
+        }
+        self.events.push(e);
+        Some(id)
+    }
+
+    /// Puts a session on the calendar, in one piece or more. One that was
+    /// there is changed, not made anew.
+    fn book(&mut self, w: Wanted, spans: Vec<Placed>, now: NaiveDateTime, done: &mut Planned) {
+        let t = &w.task;
+        // what others see of it on a server stays there
+        let shared = w
+            .old
+            .as_ref()
+            .map(|e| e.calendar)
+            .filter(|c| self.calendar(*c).is_some_and(|c| !c.is_local()));
+        let mut old = w.old;
+        for (start, end, cal) in spans {
+            let calendar = shared.unwrap_or(cal);
+            if let Some(e) = old.take() {
+                if (e.start, e.end) == (start, end) {
+                    self.events.push(e);
+                    continue;
+                }
+                done.moved += 1;
+                self.events.push(Event {
+                    start,
+                    end,
+                    calendar,
+                    ..e
+                });
+            } else {
+                done.made += 1;
+                let id = self.new_id();
+                self.events.push(Event {
+                    id,
+                    title: t.title.clone(),
+                    notes: t.notes.clone(),
+                    place: t.place.clone(),
+                    start,
+                    end,
+                    calendar,
+                    task_id: Some(t.id),
+                    ..Default::default()
+                });
+            }
+            // a date that has passed can't be met any more, which is no news
+            if t.due
+                .is_some_and(|due| due >= now.date() && start.date() > due)
+            {
+                done.late += 1;
+            }
             if self.prefs.auto_due {
                 if let Some(tt) = self.task_mut(t.id) {
                     if tt.due.is_none() {
-                        tt.due = Some(s.date());
+                        tt.due = Some(start.date());
                     }
                 }
             }
         }
-        Some(n)
+    }
+
+    /// Whether a task may be at this time: nothing else is then, no buffer
+    /// or frame keeps it out, and it is not before its earliest day.
+    fn good_time(&self, t: &Task, start: NaiveDateTime, end: NaiveDateTime) -> bool {
+        self.free_gaps_in(start, end) == [(start, end)]
+            && self.buffer_keeping_out(start, end).is_none()
+            && !(self.frames_active() && self.frame_keeping_out(t, start, end).is_some())
+            && t.earliest.is_none_or(|e| start.date() >= e)
+    }
+
+    /// Whether this time lies in a frame that asks for tasks like this one.
+    fn in_own_frame(&self, t: &Task, start: NaiveDateTime, end: NaiveDateTime) -> bool {
+        self.frames_active()
+            && self.frames_on(start.date()).iter().any(|o| {
+                o.start <= start
+                    && o.end >= end
+                    && self.frame(o.frame).is_some_and(|f| {
+                        f.filter.asks() && f.matches(t, self.prefs.default_task_min)
+                    })
+            })
     }
 }
+
+/// What planning did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Planned {
+    /// sessions put on the calendar
+    pub made: usize,
+    /// sessions of flexible tasks that got another time or length
+    pub moved: usize,
+    /// of those two, how many come after a due date that is still ahead
+    pub late: usize,
+    /// tasks no good time was found for
+    pub left: usize,
+}
+
+/// A session the planner looks for a time for.
+struct Wanted {
+    task: Task,
+    /// minutes
+    need: i64,
+    /// the session as it was, when it is on the calendar already
+    old: Option<Event>,
+}
+
+/// From, until, and the calendar it goes to.
+type Placed = (NaiveDateTime, NaiveDateTime, u64);
 
 /// A stretch of time a task may be placed in, and the calendar it goes to.
 #[derive(Clone, Copy, Debug)]
@@ -390,11 +582,7 @@ pub(super) fn subtract(gaps: Vec<Span>, cuts: &[Span]) -> Vec<Span> {
 /// Places `need` minutes in the windows: the first one with room for all of
 /// it, else (when splitting is allowed) chunks of at least PLAN_MIN_CHUNK
 /// across the windows in order, never leaving a smaller remainder.
-pub(super) fn fit(
-    windows: &[Window],
-    need: i64,
-    can_split: bool,
-) -> Option<Vec<(NaiveDateTime, NaiveDateTime, u64)>> {
+pub(super) fn fit(windows: &[Window], need: i64, can_split: bool) -> Option<Vec<Placed>> {
     if let Some(w) = windows
         .iter()
         .find(|w| (w.end - w.start).num_minutes() >= need)
@@ -409,7 +597,7 @@ pub(super) fn fit(
         return None;
     }
     let mut left = need;
-    let mut placed: Vec<(NaiveDateTime, NaiveDateTime, u64)> = vec![];
+    let mut placed: Vec<Placed> = vec![];
     for w in windows {
         // windows of overlapping frames may share time already taken
         let taken: Vec<Span> = placed.iter().map(|p| (p.0, p.1)).collect();

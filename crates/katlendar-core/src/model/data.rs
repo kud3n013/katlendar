@@ -5,6 +5,7 @@ use super::*;
 use crate::strings::tr;
 use chrono::{Duration, NaiveDate, NaiveDateTime};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -54,6 +55,17 @@ pub fn data_path() -> PathBuf {
     own_dir(&base).join("data.json")
 }
 
+/// Where what can be fetched again is kept: $XDG_CACHE_HOME/katlendar,
+/// usually ~/.cache/katlendar (%LOCALAPPDATA%\katlendar on Windows,
+/// ~/Library/Caches/katlendar on macOS).
+pub fn cache_dir() -> PathBuf {
+    portable_home()
+        .map(|h| h.join(".cache"))
+        .or_else(crate::platform::cache_base)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("katlendar")
+}
+
 /// The app's folder under `base`. The app used to be called kalendar, so a
 /// folder left under that name is moved over the first time it is needed.
 fn own_dir(base: &Path) -> PathBuf {
@@ -83,6 +95,195 @@ pub enum StorageError {
     Serialize {
         file: &'static str,
     },
+}
+
+/// Why a file that is there can't be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// It can't be opened just now: no rights, or another program holds it.
+    /// Nothing may be wrong with it, so it is not touched.
+    Shut,
+    /// What is in it is no JSON: empty, cut off or damaged.
+    Damaged,
+    /// It is whole, but holds something this version doesn't know, as one
+    /// saved by a newer version may.
+    Unknown,
+}
+
+/// Why there is no data to start from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadError {
+    /// There is no data file yet.
+    NoData,
+    /// There is one, but it can't be read. It is left as it is.
+    Unreadable(Why),
+}
+
+/// A file that could not be read when the window started, and the copy of
+/// it that was made before anything else is written under its name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetAside {
+    /// the settings, of which the readable ones are kept; else the data
+    pub settings: bool,
+    pub why: Why,
+    pub file: PathBuf,
+    /// None when there is no copy, because the file can't be opened or the
+    /// copying failed: then nothing may be written in its place
+    pub copy: Option<PathBuf>,
+}
+
+impl SetAside {
+    fn of(file: &Path, settings: bool, why: Why) -> Self {
+        SetAside {
+            settings,
+            why,
+            file: file.to_path_buf(),
+            copy: match why {
+                Why::Shut => None,
+                _ => set_aside(file).ok(),
+            },
+        }
+    }
+
+    /// One to show in a picture.
+    pub fn example(settings: bool, why: Why) -> Self {
+        let (dir, name) = if settings {
+            ("/home/sam/.config/katlendar", "config.json")
+        } else {
+            ("/home/sam/.local/share/katlendar", "data.json")
+        };
+        let copy = Path::new(dir).join(format!("{name}.unreadable"));
+        SetAside {
+            settings,
+            why,
+            file: Path::new(dir).join(name),
+            copy: (why != Why::Shut).then_some(copy),
+        }
+    }
+}
+
+/// Copies `file` to `<name>.unreadable` beside it, or to a numbered name
+/// when that is taken by another. The same file is copied once, however
+/// often it is met.
+fn set_aside(file: &Path) -> io::Result<PathBuf> {
+    let bytes = std::fs::read(file)?;
+    for n in 1..1000 {
+        let mut name = file.as_os_str().to_owned();
+        name.push(".unreadable");
+        if n > 1 {
+            name.push(format!("-{n}"));
+        }
+        let to = PathBuf::from(name);
+        if to.symlink_metadata().is_ok() {
+            if std::fs::read(&to).is_ok_and(|t| t == bytes) {
+                return Ok(to);
+            }
+            continue;
+        }
+        // with the rights of the file itself, and safely on the disk before
+        // anything is written over that
+        let made = std::fs::copy(file, &to).and_then(|_| {
+            match std::fs::OpenOptions::new().write(true).open(&to) {
+                Ok(f) => f.sync_all(),
+                // a file its owner may only read makes a copy like it
+                Err(_) => Ok(()),
+            }
+        });
+        if let Err(e) = made {
+            // half a copy is none
+            let _ = std::fs::remove_file(&to);
+            return Err(e);
+        }
+        return Ok(to);
+    }
+    Err(io::ErrorKind::AlreadyExists.into())
+}
+
+/// The text of a file; None when there is no such file. A virus scanner or
+/// a backup may hold it for a moment, so it is asked for more than once.
+fn read_text(file: &Path) -> Result<Option<String>, Why> {
+    for wait_ms in [100, 300, 0] {
+        match std::fs::read(file) {
+            Ok(b) => return String::from_utf8(b).map(Some).map_err(|_| Why::Damaged),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(wait_ms)),
+        }
+    }
+    Err(Why::Shut)
+}
+
+/// The settings in this file, and why some could not be read; None when
+/// there is no such file. What can't be read, such as a choice only a newer
+/// version knows, is at its default and costs nothing else.
+fn read_prefs(file: &Path) -> Option<(Prefs, Option<Why>)> {
+    let text = match read_text(file) {
+        Ok(Some(t)) => t,
+        Ok(None) => return None,
+        Err(why) => return Some((Prefs::default(), Some(why))),
+    };
+    if let Ok(p) = serde_json::from_str(&text) {
+        return Some((p, None));
+    }
+    let Ok(all) = serde_json::from_str::<Value>(&text) else {
+        return Some((Prefs::default(), Some(Why::Damaged)));
+    };
+    let read = |v: &Value| serde_json::from_value::<Prefs>(v.clone()).ok();
+    let prefs = readable(all, &|v| read(v).is_some()).and_then(|v| read(&v));
+    Some((prefs.unwrap_or_default(), Some(Why::Unknown)))
+}
+
+/// What of `v` can be read: without the entries of its lists and objects,
+/// and of those inside them, that `reads` refuses.
+fn readable(v: Value, reads: &dyn Fn(&Value) -> bool) -> Option<Value> {
+    if reads(&v) {
+        return Some(v);
+    }
+    match v {
+        Value::Array(all) => {
+            let mut kept = vec![];
+            for one in all {
+                let with = |x: &Value| {
+                    let mut all = kept.clone();
+                    all.push(x.clone());
+                    reads(&all.into())
+                };
+                if let Some(x) = readable(one, &with) {
+                    kept.push(x);
+                }
+            }
+            Some(kept.into()).filter(|v| reads(v))
+        }
+        Value::Object(all) => {
+            // all but one entry first, as an object may need the others
+            for k in all.keys() {
+                let with = |x: Option<&Value>| {
+                    let mut all = all.clone();
+                    match x {
+                        Some(x) => all.insert(k.clone(), x.clone()),
+                        None => all.remove(k),
+                    };
+                    Value::from(all)
+                };
+                if reads(&with(None)) {
+                    let better = readable(all[k].clone(), &|x| reads(&with(Some(x))));
+                    return Some(with(better.as_ref()));
+                }
+            }
+            let mut kept = serde_json::Map::new();
+            for (k, one) in all {
+                let with = |x: &Value| {
+                    let mut all = kept.clone();
+                    all.insert(k.clone(), x.clone());
+                    reads(&all.into())
+                };
+                if let Some(x) = readable(one, &with) {
+                    kept.insert(k, x);
+                }
+            }
+            Some(kept.into()).filter(|v| reads(v))
+        }
+        _ => None,
+    }
 }
 
 /// Takes the lock that keeps a second copy of the app off the same data.
@@ -219,36 +420,58 @@ fn replace_windows(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 impl Data {
-    pub fn load_or_sample(today: NaiveDate) -> Data {
-        Data::load_from(&data_path(), &config_path()).unwrap_or_else(|| {
-            let mut data = Data::sample(today);
-            if let Some(p) = std::fs::read_to_string(config_path())
-                .ok()
-                .and_then(|s| serde_json::from_str(&s).ok())
-            {
-                data.prefs = p;
+    /// The data and settings the window starts with: the kept ones, or a
+    /// sample the first time. A file that is there but can't be read is set
+    /// aside before anything is written in its place.
+    pub fn load_or_sample(today: NaiveDate) -> (Data, Vec<SetAside>) {
+        Data::start(&data_path(), &config_path(), today)
+    }
+
+    pub fn start(data_file: &Path, config_file: &Path, today: NaiveDate) -> (Data, Vec<SetAside>) {
+        let (mut data, lost) = match Data::open(data_file, config_file) {
+            Ok((data, why)) => {
+                let aside = why.map(|w| SetAside::of(config_file, true, w));
+                return (data, aside.into_iter().collect());
             }
-            data
-        })
+            Err(LoadError::NoData) => (Data::sample(today), None),
+            // not the sample: it would look like the person's own
+            Err(LoadError::Unreadable(why)) => {
+                (Data::blank(), Some(SetAside::of(data_file, false, why)))
+            }
+        };
+        let (prefs, why) = read_prefs(config_file).unwrap_or_default();
+        data.prefs = prefs;
+        let aside = why.map(|w| SetAside::of(config_file, true, w));
+        (data, lost.into_iter().chain(aside).collect())
     }
 
     /// The data and settings kept in these files; None when there is no
-    /// data file yet.
+    /// data file yet, or none that can be read.
     pub fn load_from(data_file: &Path, config_file: &Path) -> Option<Data> {
-        let mut data = std::fs::read_to_string(data_file)
-            .ok()
-            .and_then(|s| Data::from_json(&s))?;
+        Data::open(data_file, config_file).ok().map(|(d, _)| d)
+    }
+
+    /// The data and settings kept in these files. Settings that can't be
+    /// read are at their defaults, and it says why; the file they are in
+    /// must then not be written over before it is set aside.
+    pub fn open(data_file: &Path, config_file: &Path) -> Result<(Data, Option<Why>), LoadError> {
+        let text = read_text(data_file)
+            .map_err(LoadError::Unreadable)?
+            .ok_or(LoadError::NoData)?;
+        let mut data = Data::from_json(&text).ok_or_else(|| {
+            LoadError::Unreadable(match serde_json::from_str::<serde::de::IgnoredAny>(&text) {
+                Ok(_) => Why::Unknown,
+                Err(_) => Why::Damaged,
+            })
+        })?;
         // settings come from their own file; an older data.json carries
         // them inside, and they are moved out to config.json right away
-        match std::fs::read_to_string(config_file)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-        {
-            Some(p) => data.prefs = p,
-            None if !config_file.exists() => data.save_to(data_file, config_file),
-            None => {}
+        let mut unread = None;
+        match read_prefs(config_file) {
+            Some((p, why)) => (data.prefs, unread) = (p, why),
+            None => data.save_to(data_file, config_file),
         }
-        Some(data)
+        Ok((data, unread))
     }
 
     pub fn save(&self) {
@@ -262,6 +485,16 @@ impl Data {
     /// Saves both JSON files, reporting failures instead of silently falling
     /// back to an in-place write.
     pub fn save_to_result(&self, data_file: &Path, config_file: &Path) -> Result<(), StorageError> {
+        self.save_data(data_file)?;
+        let s = serde_json::to_string_pretty(&self.prefs).map_err(|_| StorageError::Serialize {
+            file: "config.json",
+        })?;
+        write_json_result(config_file, s)
+    }
+
+    /// Saves the calendar and tasks alone, when the settings must not be
+    /// written over.
+    pub fn save_data(&self, data_file: &Path) -> Result<(), StorageError> {
         // private links stay in the keyring
         let mut out = self.clone();
         for c in out.calendars.iter_mut().filter(|c| c.url_secret) {
@@ -269,12 +502,7 @@ impl Data {
         }
         let s = serde_json::to_string_pretty(&out)
             .map_err(|_| StorageError::Serialize { file: "data.json" })?;
-        write_json_result(data_file, s)?;
-        let s = serde_json::to_string_pretty(&self.prefs).map_err(|_| StorageError::Serialize {
-            file: "config.json",
-        })?;
-        write_json_result(config_file, s)?;
-        Ok(())
+        write_json_result(data_file, s)
     }
 
     pub fn new_id(&mut self) -> u64 {
@@ -400,6 +628,7 @@ impl Data {
         d.migrate();
         d.migrate_accounts();
         d.migrate_places();
+        d.forget_google_spots();
         d.fold_block_notes();
         Some(d)
     }
@@ -455,19 +684,16 @@ impl Data {
             }
         }
     }
-    /// Lets go of the spots from Google kept as long as Google allows.
-    /// Whether any went.
-    pub fn expire_places(&mut self, today: NaiveDate) -> bool {
-        let mut any = false;
+    /// Lets go of the spots from Google that older versions kept.
+    fn forget_google_spots(&mut self) {
         for p in self
             .events
             .iter_mut()
             .filter_map(|e| e.place.as_mut())
             .chain(self.tasks.iter_mut().filter_map(|t| t.place.as_mut()))
         {
-            any |= p.expire(today);
+            p.forget_google_spot();
         }
-        any
     }
     /// Older data files kept the place as a first line "Where: …" in the
     /// notes. Moves it to the place of its own.

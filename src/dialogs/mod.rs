@@ -743,8 +743,9 @@ fn swatch_grid(
 
 /// The place of an event or task, as one line of text. Typing a new
 /// text forgets the spot on the map the old one had.
-/// Beside it, a button that finds the place on a map, and one that shows
-/// it on the map `open` names. `salt` tells the editors' pickers apart.
+/// Beside it, a button that finds the place, and one that shows it on the
+/// map `open` names, or on Google's when it was found there. `salt` tells
+/// the editors' pickers apart.
 fn place_field(
     ui: &mut egui::Ui,
     salt: &str,
@@ -753,6 +754,7 @@ fn place_field(
     provider: MapProvider,
 ) {
     let picker = crate::ids::place_picker(salt);
+    let open = open.for_place(place.as_ref());
     // test aid: the first field drawn opens its picker
     if let Some(words) = &crate::testaid::get().pick {
         static ONCE: std::sync::Once = std::sync::Once::new();
@@ -784,7 +786,7 @@ fn place_field(
             0.0
         };
         let buttons = ui.data(|d| d.get_temp::<f32>(room_id)).unwrap_or(guess);
-        let mut text = place_text(place).to_string();
+        let mut text = one_line(place_text(place));
         let w = (ui.available_width() - buttons).max(80.0);
         let field = ui.add(
             egui::TextEdit::singleline(&mut text)
@@ -796,9 +798,12 @@ fn place_field(
         }
         let mut right = field.rect.right();
         if find {
-            let b = ui
-                .button(icons::MAP_PIN)
-                .on_hover_text(tr("Find on the map"));
+            // Google's places are a list, with no map
+            let what = match crate::maps::Source::of(provider) {
+                crate::maps::Source::Osm => tr("Find on the map"),
+                crate::maps::Source::Google => tr("Find a place"),
+            };
+            let b = ui.button(icons::MAP_PIN).on_hover_text(what);
             right = b.rect.right();
             if b.clicked() {
                 crate::maps::picker::open(ui.ctx(), picker, place, provider);
@@ -850,8 +855,7 @@ fn icon_button_w(ui: &egui::Ui, icon: &str) -> f32 {
 
 /// The map under a place whose spot is known, which can be dragged and
 /// zoomed. It starts on the spot, and goes back there when the spot changes.
-/// The map comes from `provider`.
-fn place_map(ui: &mut egui::Ui, salt: &str, spot: (f64, f64), provider: MapProvider) {
+fn place_map(ui: &mut egui::Ui, salt: &str, spot: (f64, f64)) {
     let id = crate::ids::place_map(salt);
     let kept = ui.data(|d| d.get_temp::<(crate::maps::MapView, (f64, f64))>(id));
     let mut view = kept
@@ -862,13 +866,7 @@ fn place_map(ui: &mut egui::Ui, salt: &str, spot: (f64, f64), provider: MapProvi
             zoom: 16.0,
         });
     let size = egui::vec2(ui.available_width().max(160.0), 160.0);
-    crate::maps::show(
-        ui,
-        crate::maps::Source::of(provider),
-        &mut view,
-        Some(spot),
-        size,
-    );
+    crate::maps::show(ui, &mut view, Some(spot), size);
     ui.data_mut(|d| d.insert_temp(id, (view, spot)));
 }
 
@@ -1024,6 +1022,7 @@ impl App {
         self.dlg_command(ctx);
         self.dlg_new_task(ctx);
         self.dlg_due_plan(ctx);
+        self.set_aside_notice(ctx);
         self.update_notice(ctx);
         self.ui_feedback(ctx);
         self.dlg_toast(ctx);
@@ -1085,106 +1084,103 @@ impl App {
             builder = builder.with_resizable(false);
         }
         let mut out = Pressed::default();
-        ctx.show_viewport_immediate(
-            egui::ViewportId::from_hash_of(which.name()),
-            builder,
-            |ui, class| {
-                if class == egui::ViewportClass::EmbeddedWindow {
-                    self.own_windows = false;
-                    // the window egui draws has a margin of its own, a
-                    // smaller one
-                    let own = ui.spacing().window_margin.left as f32;
-                    egui::Frame::new()
-                        .inner_margin(EDITOR_MARGIN - own)
-                        .show(ui, |ui| {
-                            ui.set_width(POPUP_W);
-                            let save = form(self, ui);
-                            ui.add_space(theme::space::TIGHT);
-                            out = editor_buttons(ui, offer, asking);
-                            out.save |= save;
-                        });
-                    return;
-                }
-                self.own_windows = true;
-                let ctx = ui.ctx().clone();
-                if focus {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                }
-                // the buttons sit at the foot of the window; the fields scroll above them
-                let foot = egui::Panel::bottom(ids::editor_buttons())
-                    .show_separator_line(false)
-                    .frame(
-                        egui::Frame::new()
-                            .fill(self.pal.bg)
-                            .inner_margin(egui::Margin {
-                                top: theme::space::ITEM as i8,
-                                ..Margin::same(EDITOR_MARGIN as i8)
-                            }),
-                    )
-                    .show(ui, |ui| out = editor_buttons(ui, offer, asking));
-                let mut save = false;
-                let mut content = egui::Vec2::ZERO;
-                egui::CentralPanel::default()
-                    .frame(
-                        egui::Frame::new()
-                            .fill(self.pal.bg)
-                            .inner_margin(egui::Margin {
-                                bottom: 0,
-                                ..Margin::same(EDITOR_MARGIN as i8)
-                            }),
-                    )
+        ctx.show_viewport_immediate(which.window_id(), builder, |ui, class| {
+            if class == egui::ViewportClass::EmbeddedWindow {
+                self.own_windows = false;
+                // the window egui draws has a margin of its own, a
+                // smaller one
+                let own = ui.spacing().window_margin.left as f32;
+                egui::Frame::new()
+                    .inner_margin(EDITOR_MARGIN - own)
                     .show(ui, |ui| {
-                        content = egui::ScrollArea::vertical()
-                            .auto_shrink([false; 2])
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                save = form(self, ui);
-                            })
-                            .content_size;
+                        ui.set_width(POPUP_W);
+                        let save = form(self, ui);
+                        ui.add_space(theme::space::TIGHT);
+                        out = editor_buttons(ui, offer, asking);
+                        out.save |= save;
                     });
-                out.save |= save;
-                // a window just opened grows to show all its fields, the notes
-                // at the end too, within the screen; after that its size is the
-                // person's
-                // (egui forgets a closed window, so its passes count from 0 again;
-                // the system may not tell where a window is, as on Wayland, but
-                // its size is the size of what is drawn in it)
-                if ctx.cumulative_pass_nr() < 6 {
-                    let want = egui::vec2(
-                        content.x + 2.0 * EDITOR_MARGIN,
-                        content.y + EDITOR_MARGIN + foot.response.rect.height(),
-                    )
-                    .max(EDITOR_SIZE.into());
-                    let screen = ctx.input(|i| i.viewport().monitor_size);
-                    let want = screen.map_or(want, |s| want.min(s - egui::vec2(40.0, 80.0)));
-                    let now = ctx.viewport_rect().size();
-                    if want.x > now.x + 0.5 || want.y > now.y + 0.5 {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(want));
-                        if let Some(s) = screen {
-                            // kept on the screen, as far as the system lets it be moved
-                            let at = egui::pos2(
-                                at.x.min(s.x - want.x - 20.0).max(0.0),
-                                at.y.min(s.y - want.y - 60.0).max(0.0),
-                            );
-                            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(at));
-                        }
+                return;
+            }
+            self.own_windows = true;
+            let ctx = ui.ctx().clone();
+            if focus {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            // the buttons sit at the foot of the window; the fields scroll above them
+            let foot = egui::Panel::bottom(ids::editor_buttons())
+                .show_separator_line(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(self.pal.bg)
+                        .inner_margin(egui::Margin {
+                            top: theme::space::ITEM as i8,
+                            ..Margin::same(EDITOR_MARGIN as i8)
+                        }),
+                )
+                .show(ui, |ui| out = editor_buttons(ui, offer, asking));
+            let mut save = false;
+            let mut content = egui::Vec2::ZERO;
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::new()
+                        .fill(self.pal.bg)
+                        .inner_margin(egui::Margin {
+                            bottom: 0,
+                            ..Margin::same(EDITOR_MARGIN as i8)
+                        }),
+                )
+                .show(ui, |ui| {
+                    content = egui::ScrollArea::vertical()
+                        .auto_shrink([false; 2])
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            save = form(self, ui);
+                        })
+                        .content_size;
+                });
+            out.save |= save;
+            self.toast_in_window(&ctx, foot.response.rect.height());
+            // a window just opened grows to show all its fields, the notes
+            // at the end too, within the screen; after that its size is the
+            // person's
+            // (egui forgets a closed window, so its passes count from 0 again;
+            // the system may not tell where a window is, as on Wayland, but
+            // its size is the size of what is drawn in it)
+            if ctx.cumulative_pass_nr() < 6 {
+                let want = egui::vec2(
+                    content.x + 2.0 * EDITOR_MARGIN,
+                    content.y + EDITOR_MARGIN + foot.response.rect.height(),
+                )
+                .max(EDITOR_SIZE.into());
+                let screen = ctx.input(|i| i.viewport().monitor_size);
+                let want = screen.map_or(want, |s| want.min(s - egui::vec2(40.0, 80.0)));
+                let now = ctx.viewport_rect().size();
+                if want.x > now.x + 0.5 || want.y > now.y + 0.5 {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(want));
+                    if let Some(s) = screen {
+                        // kept on the screen, as far as the system lets it be moved
+                        let at = egui::pos2(
+                            at.x.min(s.x - want.x - 20.0).max(0.0),
+                            at.y.min(s.y - want.y - 60.0).max(0.0),
+                        );
+                        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(at));
                     }
                 }
-                let (close, esc) = ctx.input(|i| {
-                    (
-                        i.viewport().close_requested(),
-                        i.key_pressed(egui::Key::Escape),
-                    )
-                });
-                if close {
-                    // the window stays until the unsaved changes are asked about
-                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                }
-                out.cancel |= close;
-                out.keep |= (asking || choosing) && esc;
-                out.cancel |= esc && !asking && !choosing;
-            },
-        );
+            }
+            let (close, esc) = ctx.input(|i| {
+                (
+                    i.viewport().close_requested(),
+                    i.key_pressed(egui::Key::Escape),
+                )
+            });
+            if close {
+                // the window stays until the unsaved changes are asked about
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            }
+            out.cancel |= close;
+            out.keep |= (asking || choosing) && esc;
+            out.cancel |= esc && !asking && !choosing;
+        });
         // leaving with changes not saved asks first; while it asks, closing
         // again only keeps the question up
         if asking {
