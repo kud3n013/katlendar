@@ -1439,7 +1439,7 @@ impl App {
                 {
                     // back to where it was: the drag began with a snapshot
                     let name = self.session_kept_out(id).unwrap_or_default();
-                    if let Some(d) = self.undo.pop() {
+                    if let Some(d) = self.drop_step() {
                         self.data = d;
                     }
                     self.warn(&ctx, trf("“{}” keeps other tasks out", &[&name]));

@@ -26,6 +26,7 @@ pub use dropped::*;
 pub use frame::*;
 pub use mirrored::*;
 pub use place::*;
+pub use plan::Planned;
 pub use prefs::*;
 pub use quick::*;
 pub use repeat::*;

@@ -58,6 +58,7 @@ src/                    the egui app: window state and drawing
   settings/             mod.rs holds the row helpers; most pages have a file
                         of their own, and collections.rs holds Active
                         calendars beside Task lists
+  set_aside.rs          the notice that a file could not be read at the start
   maps/                 map pictures, the map, place search and the picker
 crates/
   katlendar-core/
@@ -71,6 +72,8 @@ crates/
                         the store
       http.rs           the read-only local HTTP API
       edits.rs          what changed since the last sync (the shadow)
+      carry.rs          puts what is no undo step (a sync, a setting) into
+                        the undo steps kept, so undo leaves it alone
       sync/             one Provider per service
         engine.rs       SyncEngine: what is due, backoff, taking in reports
       ics.rs, tz.rs     iCalendar, time zones
@@ -162,6 +165,16 @@ its back would lose.
 - **Saves replace a file whole.** They write a temporary file and rename it
   over the old one, so a reader sees the old file or the new one, never
   half.
+- **What can't be read is never written over.** `Data::start` copies such a
+  file aside first (`SetAside`). Settings are then read one by one, so a
+  choice only a newer version knows costs that one setting. `Store` answers
+  `Unreadable` for the data and writes nothing.
+
+An undo step is a copy of the whole `Data` from before it. What is no step
+(what a sync brought, a setting, a new account) goes into those copies too
+(`carry.rs`), so undo takes back its own step only. Otherwise undo would drop
+an event a sync had brought, and the shadow would have it deleted on the
+server. A change is a step when `App::snapshot` came before it.
 
 Rejected: locking per save with both processes writing (the window would
 need to notice and reload, and its undo history would break); a database

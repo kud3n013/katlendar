@@ -69,7 +69,7 @@ pub struct Task {
     pub due_order: Option<(NaiveDate, u32)>,
 }
 
-#[derive(Clone, Serialize, Deserialize, Default)]
+#[derive(Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct TaskList {
     pub id: u64,
     pub name: String,

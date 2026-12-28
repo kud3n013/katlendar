@@ -108,6 +108,7 @@ impl App {
         } else if do_move {
             if let Some((task, day)) = move_due {
                 // part of the scheduling's undo step, so no step of its own
+                self.same_step();
                 let _ = self.data.run(
                     Command::SetDue {
                         task,

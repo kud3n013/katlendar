@@ -164,6 +164,14 @@ fn a_store_saves_each_change_and_keeps_one_writer() {
         "a save leaves no half file behind"
     );
     drop(again);
+
+    // one that can't be read is not taken for none, and stays as it is
+    std::fs::write(&data_file, "{").unwrap();
+    assert_eq!(
+        Store::open_at(data_file.clone(), config_file).err(),
+        Some(OpenError::Unreadable(data_file.clone()))
+    );
+    assert_eq!(std::fs::read_to_string(&data_file).unwrap(), "{");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

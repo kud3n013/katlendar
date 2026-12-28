@@ -306,9 +306,16 @@ pub enum Outcome {
         minutes: i64,
         moved_to: Option<NaiveDateTime>,
     },
+    /// `made` sessions are new, `moved` ones of flexible tasks have another
+    /// time, and `late` of both come after their due date. `left` tasks have
+    /// no good time.
     Planned {
         made: usize,
         left: usize,
+        #[serde(default)]
+        moved: usize,
+        #[serde(default)]
+        late: usize,
     },
     /// `count` events were added, the first `event` and its copies.
     EventsAdded {
@@ -523,9 +530,29 @@ impl Outcome {
             Outcome::SessionSplit { moved_to: None, .. } => {
                 tr("Session shortened; no free time found for the rest").into()
             }
-            Outcome::Planned { made, left } => {
-                let planned = trn(*made, "Planned 1 session", "Planned {} sessions", &[made]);
-                if *made == 0 && *left == 0 {
+            Outcome::Planned {
+                made,
+                left,
+                moved,
+                late,
+            } => {
+                let mut planned = if *made == 0 && *moved > 0 {
+                    trn(*moved, "Moved 1 session", "Moved {} sessions", &[moved])
+                } else {
+                    trn(*made, "Planned 1 session", "Planned {} sessions", &[made])
+                };
+                if *made > 0 && *moved > 0 {
+                    planned = trn(
+                        *moved,
+                        "{}; 1 session moved",
+                        "{}; {} sessions moved",
+                        &[&planned, moved],
+                    );
+                }
+                if *late > 0 {
+                    planned = trf("{}; {} after the due date", &[&planned, late]);
+                }
+                if *made == 0 && *moved == 0 && *left == 0 {
                     tr("Nothing to plan").into()
                 } else if *left > 0 {
                     trf(
@@ -545,7 +572,14 @@ impl Outcome {
 
     /// Whether the data changed, so an undo is worth offering.
     pub fn changed(&self) -> bool {
-        !matches!(self, Outcome::Planned { made: 0, .. } | Outcome::Unchanged)
+        !matches!(
+            self,
+            Outcome::Planned {
+                made: 0,
+                moved: 0,
+                ..
+            } | Outcome::Unchanged
+        )
     }
 }
 
@@ -661,8 +695,13 @@ impl Data {
                 if list.is_some_and(|l| !self.has_list(l)) {
                     return Err(Refusal::InvalidList);
                 }
-                let (made, left) = self.plan_tasks_in(now, list);
-                Ok(Outcome::Planned { made, left })
+                let p = self.plan_tasks_in(now, list);
+                Ok(Outcome::Planned {
+                    made: p.made,
+                    left: p.left,
+                    moved: p.moved,
+                    late: p.late,
+                })
             }
             Command::AddEvent {
                 event,

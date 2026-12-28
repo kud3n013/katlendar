@@ -214,6 +214,10 @@ impl KatlendarMcp {
             OpenError::NoData => {
                 "Katlendar has no data yet; open it once before using the MCP server".into()
             }
+            OpenError::Unreadable(file) => format!(
+                "Katlendar's file {} can't be read; it was left as it is",
+                file.display()
+            ),
             OpenError::LockUnavailable => "Katlendar's data lock could not be acquired".into(),
         };
         McpError::internal_error(message, None)
@@ -400,7 +404,7 @@ impl KatlendarMcp {
     }
     #[tool(
         name = "plan_preview",
-        description = "Preview automatic planning without saving. It simulates the core planner and returns a structured Planned outcome or refusal. Always preview before plan_apply when proposing changes."
+        description = "Preview automatic planning without saving. It simulates the core planner and returns a structured Planned outcome or refusal: made (new sessions), moved (sessions of flexible tasks with another time), late (of both, those after their due date) and left (tasks without a good time). Always preview before plan_apply when proposing changes."
     )]
     pub async fn plan_preview(
         &self,
