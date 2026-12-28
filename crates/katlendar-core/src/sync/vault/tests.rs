@@ -49,6 +49,15 @@ impl Box_ {
     fn text(&self, rel: &str) -> String {
         fs::read_to_string(self.dir.join("vault").join(rel)).unwrap()
     }
+    /// All that is in the copies of the clock's day.
+    fn kept(&self) -> String {
+        let day = self.dir.join("backups/2027-01-10");
+        fs::read_dir(day)
+            .into_iter()
+            .flatten()
+            .map(|e| fs::read_to_string(e.unwrap().path()).unwrap())
+            .collect()
+    }
     fn vault(&self) -> Vault {
         let mut files =
             Files::open(Path::new(&self.opts.folder), Some(self.dir.join("backups"))).unwrap();
@@ -463,8 +472,39 @@ fn a_note_changed_in_the_last_moment_is_not_written_over() {
     assert_eq!(b.text("A.md"), "new words\n");
 }
 
+/// The same between the last look and the change, where no look helps.
+#[test]
+fn what_is_written_after_the_last_look_is_put_back() {
+    let b = Box_::new(VaultLines::All, false);
+    let (path, temp) = (b.dir.join("vault/A.md"), b.dir.join("vault/.t.tmp"));
+    let v = b.vault();
+    let today = day("2027-01-10");
+    let swap_in = |note: &str| {
+        fs::write(&path, note).unwrap();
+        fs::write(&temp, "ours\n").unwrap();
+        v.files.swap_in("A.md", &path, &temp, "old words\n", today)
+    };
+    assert_eq!(swap_in("new words\n"), Err(Trouble::Changed));
+    assert_eq!(b.text("A.md"), "new words\n");
+    assert!(!temp.exists() && !b.dir.join("backups").exists());
+    assert_eq!(swap_in("old words\n"), Ok(()));
+    assert_eq!(b.text("A.md"), "ours\n");
+    assert!(!temp.exists());
+
+    // and somebody wrote again before it was back: both are kept
+    fs::write(&path, "newest\n").unwrap();
+    fs::write(&temp, "new words\n").unwrap();
+    let r = v
+        .files
+        .put_back("A.md", &path, &temp, "ours\n".as_bytes(), today);
+    assert_eq!(r, Err(Trouble::Changed));
+    assert_eq!(b.text("A.md"), "newest\n");
+    assert!(!temp.exists());
+    assert_eq!(b.kept(), "new words\n");
+}
+
 /// Another program keeps adding lines while tasks are ticked here: every
-/// line it wrote and every tick has to be there in the end.
+/// line it wrote has to be there in the end.
 #[test]
 fn nothing_is_lost_while_another_program_writes() {
     let mut b = Box_::new(VaultLines::All, false);
@@ -494,11 +534,14 @@ fn nothing_is_lost_while_another_program_writes() {
     }
     other.join().unwrap();
     let text = b.text("A.md");
+    let kept = b.kept();
     // the other program can write over a tick, as it reads and writes with
-    // no care for us; but no line of either is ever lost
+    // no care for us; but no line of either is ever lost: at worst, when it
+    // writes twice within one change here, one is in the copy that was kept
     for i in 0..20 {
         assert_eq!(text.matches(&format!("] task {i}\n")).count(), 1, "{text}");
-        assert!(text.contains(&format!("line {i}\n")), "{text}");
+        let line = format!("line {i}\n");
+        assert!(text.contains(&line) || kept.contains(&line), "{line}{text}");
     }
     assert!(ticked > 0);
 }

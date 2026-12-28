@@ -196,9 +196,9 @@ impl Files {
         Err(busy())
     }
 
-    /// Puts `new` in the place of a note that held `old`. The note is read
-    /// once more right before; when it is no longer `old`, nothing is
-    /// written.
+    /// Puts `new` in the place of a note that held `old`. When it is no
+    /// longer `old`, also when another program writes it in that very
+    /// moment, it is left as that program wrote it.
     pub fn replace(
         &self,
         rel: &str,
@@ -238,22 +238,97 @@ impl Files {
                 .truncate(true)
                 .open(&temp)?;
             io::Write::write_all(&mut f, new.as_bytes())?;
-            f.sync_all()
+            f.sync_all()?;
+            drop(f);
+            // of this file, as the note may be someone else's again by the
+            // time it is in place
+            fs::symlink_metadata(&temp).map(|m| stamp(&m))
         })();
-        let done = written.map_err(later).and_then(|()| {
-            // the last look, right before the new text takes its place
+        let ours = written.map_err(later).and_then(|ours| {
             if fs::read(&path).map_err(|_| Trouble::Changed)? != old.as_bytes() {
                 return Err(Trouble::Changed);
             }
-            fs::rename(&temp, &path).map_err(later)
+            Ok(ours)
         });
-        if let Err(e) = done {
-            let _ = fs::remove_file(&temp);
-            return Err(e);
+        match ours {
+            Ok(ours) => self.swap_in(rel, &path, &temp, old, today).map(|()| ours),
+            Err(e) => {
+                let _ = fs::remove_file(&temp);
+                Err(e)
+            }
         }
-        fs::symlink_metadata(&path)
-            .map(|m| stamp(&m))
-            .map_err(later)
+    }
+
+    /// The new text in `temp` takes the note's place. A look before that is
+    /// not enough: another program can write between the look and the
+    /// change. So the two swap places in one step, and what comes out is
+    /// looked at.
+    pub(super) fn swap_in(
+        &self,
+        rel: &str,
+        path: &Path,
+        temp: &Path,
+        old: &str,
+        today: NaiveDate,
+    ) -> Result<(), Trouble> {
+        let later = |e: io::Error| Trouble::Later(e.to_string());
+        let new = fs::read(temp).map_err(later)?;
+        let swapped = swap(path, temp).and_then(|done| match done {
+            true => Ok(true),
+            // this disk can't; then the look right before has to do
+            false => fs::rename(temp, path).map(|()| false),
+        });
+        match swapped {
+            Ok(false) => return Ok(()),
+            Ok(true) => {}
+            Err(e) => {
+                let _ = fs::remove_file(temp);
+                return Err(later(e));
+            }
+        }
+        if fs::read(temp).is_ok_and(|was| was == old.as_bytes()) {
+            let _ = fs::remove_file(temp);
+            return Ok(());
+        }
+        self.put_back(rel, path, temp, &new, today)
+    }
+
+    /// Puts back what another program wrote, now in `temp`, where `ours`
+    /// has just been put. If somebody has written over ours as well, that
+    /// is the newest and stays, and the one before it is kept as a copy.
+    pub(super) fn put_back(
+        &self,
+        rel: &str,
+        path: &Path,
+        temp: &Path,
+        ours: &[u8],
+        today: NaiveDate,
+    ) -> Result<(), Trouble> {
+        let swapped = matches!(swap(path, temp), Ok(true));
+        if swapped && fs::read(temp).is_ok_and(|was| was == ours) {
+            let _ = fs::remove_file(temp);
+            return Err(Trouble::Changed);
+        }
+        if swapped {
+            let _ = swap(path, temp);
+        }
+        // not deleted unless there is a copy: it is nobody's to lose
+        if self.keep(rel, temp, today).is_ok() {
+            let _ = fs::remove_file(temp);
+        }
+        Err(Trouble::Changed)
+    }
+
+    /// A copy of `file` beside the day's copy of the note.
+    fn keep(&self, rel: &str, file: &Path, today: NaiveDate) -> io::Result<()> {
+        let base = self.backups.as_ref().ok_or(io::ErrorKind::NotFound)?;
+        let day = base.join(today.format("%Y-%m-%d").to_string());
+        let stem = rel.get(..rel.len() - 3).unwrap_or(rel);
+        let to = day.join(format!("{stem} {}.md", crate::sync::new_uid()));
+        if let Some(dir) = to.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::copy(file, to).map(|_| ())
     }
 
     /// Makes a new note; never writes over one that is there.
@@ -302,6 +377,60 @@ impl Files {
         }
         Ok(())
     }
+}
+
+/// Lets two files swap places in one step. False when this disk or system
+/// has no such step; then nothing was done.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn swap(note: &Path, temp: &Path) -> io::Result<bool> {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    use rustix::io::Errno;
+    // the note first: what watches the folder then hears of its new text
+    // last, and not that it left
+    match renameat_with(CWD, note, CWD, temp, RenameFlags::EXCHANGE) {
+        Ok(()) => Ok(true),
+        Err(e) if [Errno::INVAL, Errno::NOSYS, Errno::NOTSUP, Errno::OPNOTSUPP].contains(&e) => {
+            Ok(false)
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+#[cfg(windows)]
+fn swap(note: &Path, temp: &Path) -> io::Result<bool> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{ReplaceFileW, REPLACEFILE_IGNORE_MERGE_ERRORS};
+    const INVALID_FUNCTION: i32 = 1;
+    const NOT_SUPPORTED: i32 = 50;
+    let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain(Some(0)).collect() };
+    let was = temp.with_extension("was");
+    let done = unsafe {
+        ReplaceFileW(
+            wide(note).as_ptr(),
+            wide(temp).as_ptr(),
+            wide(&was).as_ptr(),
+            REPLACEFILE_IGNORE_MERGE_ERRORS,
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    if done != 0 {
+        return fs::rename(&was, temp).map(|()| true);
+    }
+    let e = io::Error::last_os_error();
+    // it can stop half way, with the note under its other name
+    if was.exists() && !note.exists() {
+        fs::rename(&was, note)?;
+    }
+    match e.raw_os_error() {
+        Some(INVALID_FUNCTION | NOT_SUPPORTED) => Ok(false),
+        _ => Err(e),
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn swap(_note: &Path, _temp: &Path) -> io::Result<bool> {
+    Ok(false)
 }
 
 /// Words for a folder that can't be read.
