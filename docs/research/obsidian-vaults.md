@@ -106,9 +106,19 @@ There is no start date and no field for planned blocks.
   on some systems its extended attributes. A read-only file would be replaced
   all the same, because the rename only asks the folder.
 - **Checking and replacing are two steps.** Between the last look at the file
-  and the rename lie microseconds in which another program could still write.
-  No portable call closes that gap, so a copy of the note from before the
-  change is worth keeping.
+  and the rename another program can write, and the rename goes over that. It
+  is microseconds on an idle machine, but 45 ms and three lost lines were seen
+  on a busy one. Linux (`renameat2`) and macOS (`renameatx_np`) can let two
+  files swap places in one step: what comes out is then looked at, and put
+  back if it is not what was read. Name the note first in that call, so that
+  what watches the folder hears of its new text last. Obsidian takes it for a
+  plain change. Not every file system can do it.
+- **Windows** has only `ReplaceFileW`, which takes the note away for a moment:
+  another program found it missing in one look of ten during 3000 changes. A
+  note opened without sharing its writing can't be written by others until the
+  rename, which nobody sees; only a file renamed over it in that moment is
+  still lost.
+- **A copy** of the note from before the change is worth keeping all the same.
 - **Links.** A symbolic link in a vault can lead anywhere.
 
 ## Checked in Obsidian 1.16.2
