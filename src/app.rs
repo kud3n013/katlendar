@@ -427,8 +427,10 @@ pub struct App {
     /// files that could not be read at the start and were set aside; told
     /// in a notice until it is closed
     pub set_aside: Vec<crate::model::SetAside>,
-    /// one of them could not be copied, so nothing is written over it
-    hands_off: bool,
+    /// the data, or the settings, could not be set aside, so nothing is
+    /// written over that file
+    keep_data: bool,
+    keep_settings: bool,
     pub toast: Option<Toast>,
     pub feedback: Option<crate::feedback::State>,
     pub show_prefs: bool,
@@ -569,7 +571,16 @@ impl App {
             Data::load_or_sample(today)
         };
         if let Some(what) = shot.as_ref().and(testaid::get().unreadable.as_deref()) {
-            set_aside.push(crate::model::SetAside::example(what == "settings"));
+            use crate::model::Why;
+            for one in what.split(',') {
+                let (file, why) = one.split_once('-').unwrap_or((one, ""));
+                let why = match why {
+                    "shut" => Why::Shut,
+                    "unknown" => Why::Unknown,
+                    _ => Why::Damaged,
+                };
+                set_aside.push(crate::model::SetAside::example(file == "settings", why));
+            }
         }
         // for screenshots of a map: the sample places at a spot
         if let Some(geo) = testaid::get().geo.filter(|_| shot.is_some()) {
@@ -746,7 +757,8 @@ impl App {
             undo: vec![],
             in_step: false,
             settled,
-            hands_off: set_aside.iter().any(|a| a.copy.is_none()),
+            keep_data: set_aside.iter().any(|a| !a.settings && a.copy.is_none()),
+            keep_settings: set_aside.iter().any(|a| a.settings && a.copy.is_none()),
             set_aside,
             toast: None,
             feedback: None,
@@ -1125,7 +1137,7 @@ impl App {
     /// left it: open or folded to the rail (not as a narrow window forced
     /// it), and which of its lists are folded.
     pub fn save(&mut self) {
-        if self.shot.is_some() || self.hands_off {
+        if self.shot.is_some() || self.keep_data {
             return;
         }
         let mut folded: Vec<String> = self
@@ -1143,7 +1155,11 @@ impl App {
         if let Some((open, _)) = self.compact {
             self.data.prefs.sidebar_open = open;
         }
-        self.data.save();
+        if self.keep_settings {
+            let _ = self.data.save_data(&crate::model::data_path());
+        } else {
+            self.data.save();
+        }
         self.data.prefs.sidebar_open = now;
     }
 

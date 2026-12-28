@@ -2555,6 +2555,25 @@ fn files(name: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::Path
     (dir, data, config)
 }
 
+/// Writes the settings with one of them changed; gives the file's text.
+fn with_setting(file: &std::path::Path, key: &str, value: serde_json::Value) -> String {
+    let text = std::fs::read_to_string(file).unwrap();
+    let mut v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    v[key] = value;
+    std::fs::write(file, v.to_string()).unwrap();
+    v.to_string()
+}
+
+fn set_aside_files(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .filter(|e| {
+            let name = e.as_ref().unwrap().file_name();
+            name.to_string_lossy().contains("unreadable")
+        })
+        .count()
+}
+
 #[test]
 fn one_unreadable_setting_costs_no_other() {
     let (dir, data_file, config_file) = files("one-setting");
@@ -2569,71 +2588,193 @@ fn one_unreadable_setting_costs_no_other() {
         ("day_max_events", serde_json::json!(-1)),
     ] {
         d.save_to(&data_file, &config_file);
-        let mut v: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&config_file).unwrap()).unwrap();
-        v[key] = bad;
-        let text = v.to_string();
-        std::fs::write(&config_file, &text).unwrap();
-
-        let (read, aside) = Data::open(&data_file, &config_file).unwrap();
+        let text = with_setting(&config_file, key, bad);
+        let (read, aside) = Data::start(&data_file, &config_file, ymd(11, 16));
         assert!(read.prefs.hour12 && read.prefs.ui_scale == 1.5, "{key}");
         assert_eq!(read.prefs.keybinds["plan"], "Ctrl+P");
         assert_eq!(read.prefs.unknown["newer"], 7);
         assert!(read.prefs.theme == Theme::System && read.prefs.day_max_events == 4);
-        let aside = aside.expect("said");
-        assert!(aside.settings);
-        let copy = aside.copy.expect("a copy");
+        assert_eq!(aside.len(), 1, "said");
+        assert!(aside[0].settings && aside[0].why == Why::Unknown);
+        let copy = aside[0].copy.clone().expect("a copy");
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), text);
         // met again before it was saved over: no second copy
-        let again = Data::open(&data_file, &config_file).unwrap().1.unwrap();
-        assert_eq!(again.copy, Some(copy));
+        let again = Data::start(&data_file, &config_file, ymd(11, 16)).1;
+        assert_eq!(again[0].copy, Some(copy));
     }
     // three different files were met, and none was lost
-    let kept = std::fs::read_dir(&dir)
-        .unwrap()
-        .filter(|e| {
-            let name = e.as_ref().unwrap().file_name();
-            name.to_string_lossy().contains("unreadable")
-        })
-        .count();
-    assert_eq!(kept, 3);
+    assert_eq!(set_aside_files(&dir), 3);
 
     // no settings file at all is nothing to speak of
     std::fs::remove_file(&config_file).unwrap();
     assert!(Data::open(&data_file, &config_file).unwrap().1.is_none());
     // one that is no JSON gives the defaults
     std::fs::write(&config_file, "{\"hour12\": tr").unwrap();
-    let (read, aside) = Data::open(&data_file, &config_file).unwrap();
-    assert!(!read.prefs.hour12 && aside.is_some());
+    let (read, why) = Data::open(&data_file, &config_file).unwrap();
+    assert!(!read.prefs.hour12 && why == Some(Why::Damaged));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn unreadable_data_is_set_aside_before_the_sample_is_saved() {
+fn a_bad_entry_in_a_list_or_map_costs_only_itself() {
+    let (dir, data_file, config_file) = files("bad-entry");
+    let mut d = empty();
+    d.prefs.hour12 = true;
+    d.save_to(&data_file, &config_file);
+    let json = |t: &str| serde_json::from_str::<serde_json::Value>(t).unwrap();
+    with_setting(
+        &config_file,
+        "keybinds",
+        json(r#"{"plan": "Ctrl+P", "focus": {"keys": ["F9"]}, "undo": "Ctrl+Z"}"#),
+    );
+    with_setting(
+        &config_file,
+        "color_order",
+        json(
+            r#"[{"source": "Tags", "on": true}, {"source": "Focus", "on": true}, {"source": "Calendars", "on": false}]"#,
+        ),
+    );
+    with_setting(
+        &config_file,
+        "tag_colors",
+        json(r#"{"home": [1, 2, 3], "work": "teal"}"#),
+    );
+    with_setting(
+        &config_file,
+        "calendar_maps",
+        json(
+            r#"[{"calendar": 1, "provider": "Petal", "open_in": "OpenStreetMap"}, {"calendar": 2}]"#,
+        ),
+    );
+    let p = Data::open(&data_file, &config_file).unwrap().0.prefs;
+    assert!(p.hour12);
+    assert_eq!(p.keybinds.len(), 2);
+    assert_eq!(p.keybinds["undo"], "Ctrl+Z");
+    let sources: Vec<_> = p.color_order.iter().map(|s| (s.source, s.on)).collect();
+    assert_eq!(
+        sources,
+        [(ColorSource::Tags, true), (ColorSource::Calendars, false)]
+    );
+    assert_eq!(p.tag_colors.len(), 1);
+    assert_eq!(p.calendar_maps.len(), 2);
+    assert!(p.calendar_maps[0].provider.is_none());
+    assert_eq!(p.calendar_maps[0].open_in, Some(OpenIn::OpenStreetMap));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The settings the features waiting for 0.2 add, met by this version: new
+/// names are kept as they are, and a new choice under an old name costs
+/// that one only.
+#[test]
+fn settings_of_a_newer_version_are_kept() {
+    let (dir, data_file, config_file) = files("newer");
+    let mut d = empty();
+    d.prefs.hour12 = true;
+    d.save_to(&data_file, &config_file);
+    let json = |t: &str| serde_json::from_str::<serde_json::Value>(t).unwrap();
+    let notify = json(
+        r#"{"on": true, "all_day": {"day_before": 1080}, "calendars": [{"id": 1, "on": true, "before": {"min": 15}}]}"#,
+    );
+    with_setting(&config_file, "notify", notify.clone());
+    with_setting(&config_file, "focus_work_min", 25.into());
+    let (read, why) = Data::open(&data_file, &config_file).unwrap();
+    assert!(why.is_none(), "nothing to say");
+    read.save_to(&data_file, &config_file);
+    let p = Data::open(&data_file, &config_file).unwrap().0.prefs;
+    assert_eq!(p.unknown["notify"], notify);
+    assert_eq!(p.unknown["focus_work_min"], 25);
+
+    with_setting(&config_file, "initial_view", "Year".into());
+    let (read, why) = Data::open(&data_file, &config_file).unwrap();
+    assert_eq!(why, Some(Why::Unknown));
+    assert!(read.prefs.hour12 && read.prefs.initial_view == View::Week);
+    assert_eq!(read.prefs.unknown["notify"], notify);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unreadable_data_is_set_aside_and_an_empty_calendar_shown() {
     let (dir, data_file, config_file) = files("unreadable-data");
     let mut d = empty();
     d.prefs.hour12 = true;
     d.save_to(&data_file, &config_file);
     let text = std::fs::read_to_string(&data_file).unwrap();
-    let cut = &text[..text.len() - 5];
-    std::fs::write(&data_file, cut).unwrap();
+    let mut newer: serde_json::Value = serde_json::from_str(&text).unwrap();
+    newer["calendars"] = serde_json::json!([{"id": 1, "name": ["new"]}]);
+    for (bad, why) in [
+        (text[..text.len() - 5].to_string(), Why::Damaged),
+        (String::new(), Why::Damaged),
+        (newer.to_string(), Why::Unknown),
+    ] {
+        std::fs::write(&data_file, &bad).unwrap();
+        assert_eq!(
+            Data::open(&data_file, &config_file).err(),
+            Some(LoadError::Unreadable(why))
+        );
+        let (blank, aside) = Data::start(&data_file, &config_file, ymd(11, 16));
+        assert!(blank.prefs.hour12, "the settings are still read");
+        assert!(blank.events.is_empty() && blank.tasks.is_empty() && blank.lists.is_empty());
+        assert_eq!(blank.calendars.len(), 1);
+        assert!(blank.next_id > 1_000_000, "no id of the old data");
+        assert_eq!((aside.len(), aside[0].why), (1, why));
+        blank.save_to(&data_file, &config_file);
+        let copy = aside[0].copy.as_ref().expect("a copy");
+        assert_eq!(std::fs::read_to_string(copy).unwrap(), bad);
+    }
+    assert_eq!(set_aside_files(&dir), 3, "none took another's place");
+    // text in another encoding is damaged, not shut
+    std::fs::write(&data_file, [0xff, 0xfe, 0x00]).unwrap();
     assert_eq!(
         Data::open(&data_file, &config_file).err(),
-        Some(LoadError::Unreadable)
+        Some(LoadError::Unreadable(Why::Damaged))
     );
 
-    let (sample, aside) = Data::start(&data_file, &config_file, ymd(11, 16));
-    assert!(sample.prefs.hour12, "the settings are still read");
-    sample.save_to(&data_file, &config_file);
-    assert_eq!(aside.len(), 1);
-    assert!(!aside[0].settings);
-    let copy = aside[0].copy.as_ref().expect("a copy");
-    assert_eq!(std::fs::read_to_string(copy).unwrap(), cut);
-
-    // the first start of all says nothing
+    // the first start of all says nothing and shows the sample
     std::fs::remove_file(&data_file).unwrap();
-    assert!(Data::start(&data_file, &config_file, ymd(11, 16))
-        .1
-        .is_empty());
+    let (sample, aside) = Data::start(&data_file, &config_file, ymd(11, 16));
+    assert!(aside.is_empty() && !sample.events.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One that can't be opened may be whole: it is neither copied nor moved,
+/// and with no copy the window writes nothing.
+#[test]
+fn a_file_that_cannot_be_opened_is_left_alone() {
+    let (dir, data_file, config_file) = files("shut");
+    // a folder under its name can't be opened on any system, whoever asks
+    std::fs::create_dir(&data_file).unwrap();
+    std::fs::create_dir(&config_file).unwrap();
+    let (blank, aside) = Data::start(&data_file, &config_file, ymd(11, 16));
+    assert!(blank.events.is_empty());
+    assert_eq!(aside.len(), 2);
+    assert!(aside.iter().all(|a| a.why == Why::Shut && a.copy.is_none()));
+    assert!(data_file.is_dir() && config_file.is_dir());
+    assert_eq!(set_aside_files(&dir), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_copy_has_the_rights_of_the_file_and_a_failed_one_is_said() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, data_file, config_file) = files("rights");
+    let mode = |p: &std::path::Path, m| {
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap()
+    };
+    std::fs::write(&data_file, "{").unwrap();
+    mode(&data_file, 0o400);
+    // nothing can be made in a folder without the right to write
+    mode(&dir, 0o500);
+    let root = std::fs::write(dir.join("probe"), "").is_ok();
+    if !root {
+        let aside = Data::start(&data_file, &config_file, ymd(11, 16)).1;
+        assert!(aside[0].why == Why::Damaged && aside[0].copy.is_none());
+        assert_eq!(set_aside_files(&dir), 0, "no half copy");
+    }
+    mode(&dir, 0o700);
+    let aside = Data::start(&data_file, &config_file, ymd(11, 16)).1;
+    let copy = aside[0].copy.as_ref().expect("a copy");
+    let got = std::fs::metadata(copy).unwrap().permissions().mode();
+    assert_eq!(got & 0o777, 0o400);
     let _ = std::fs::remove_dir_all(&dir);
 }
