@@ -4,7 +4,7 @@ use super::{EventBuffer, Place};
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Serialize, Deserialize, Default)]
+#[derive(Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct Calendar {
     /// stable identity; events and frames point at it. 0 only in data
     /// files written before ids existed, until `Data::migrate` runs
@@ -88,7 +88,7 @@ pub const SECRET_URL: &str = "keyring:";
 
 /// A calendar server the person signed in to. Its password is in the
 /// keyring, under the account's id.
-#[derive(Clone, Serialize, Deserialize, Default)]
+#[derive(Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(default)]
 pub struct Account {
     pub id: u64,

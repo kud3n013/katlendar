@@ -8,6 +8,7 @@ impl App {
     pub fn poll_sync(&mut self, ctx: &egui::Context) {
         let time = self.sync_time();
         while let Ok(done) = self.sync_rx.try_recv() {
+            let before = self.data.clone();
             match done {
                 SyncDone::Update { res } => self.take_update(res),
                 SyncDone::Feedback(res) => {
@@ -177,8 +178,7 @@ impl App {
                 }
             }
             // what a server sent is not a change made here
-            self.reshadow();
-            self.commit();
+            self.commit_synced(&before);
         }
         // a change made here goes out a moment later, so a burst of edits
         // travels together

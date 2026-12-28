@@ -20,7 +20,7 @@ fn old_data_file_moves_settings_to_config() {
     v["prefs"] = serde_json::to_value(&old.prefs).unwrap();
     write_json_result(&data_path(), v.to_string()).unwrap();
 
-    let d = Data::load_or_sample(today);
+    let (d, _) = Data::load_or_sample(today);
     assert_eq!(d.prefs.sidebar_side, PanelSide::Right);
     assert!(config_path().exists());
     let data_text = std::fs::read_to_string(data_path()).unwrap();
@@ -30,7 +30,7 @@ fn old_data_file_moves_settings_to_config() {
     );
 
     // and they come back from config.json alone
-    let again = Data::load_or_sample(today);
+    let (again, _) = Data::load_or_sample(today);
     assert_eq!(
         again.prefs.keybinds.get("settings").map(|s| s.as_str()),
         Some("Ctrl+P")
@@ -2754,4 +2754,96 @@ fn removing_a_list_leaves_blocks_that_wait_for_their_task() {
     assert_eq!(d.events.len(), 3);
     d.remove_account(50);
     assert!(d.events.is_empty() && d.dropped.is_empty());
+}
+
+/// A folder for one test's files, and the two files in it.
+fn files(name: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("katlendar-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (data, config) = (dir.join("data.json"), dir.join("config.json"));
+    (dir, data, config)
+}
+
+#[test]
+fn one_unreadable_setting_costs_no_other() {
+    let (dir, data_file, config_file) = files("one-setting");
+    let mut d = empty();
+    d.prefs.hour12 = true;
+    d.prefs.ui_scale = 1.5;
+    d.prefs.keybinds.insert("plan".into(), "Ctrl+P".into());
+    d.prefs.unknown.insert("newer".into(), 7.into());
+    for (key, bad) in [
+        ("theme", serde_json::json!("HighContrast")),
+        ("open_places_in", serde_json::json!("Waze")),
+        ("day_max_events", serde_json::json!(-1)),
+    ] {
+        d.save_to(&data_file, &config_file);
+        let mut v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&config_file).unwrap()).unwrap();
+        v[key] = bad;
+        let text = v.to_string();
+        std::fs::write(&config_file, &text).unwrap();
+
+        let (read, aside) = Data::open(&data_file, &config_file).unwrap();
+        assert!(read.prefs.hour12 && read.prefs.ui_scale == 1.5, "{key}");
+        assert_eq!(read.prefs.keybinds["plan"], "Ctrl+P");
+        assert_eq!(read.prefs.unknown["newer"], 7);
+        assert!(read.prefs.theme == Theme::System && read.prefs.day_max_events == 4);
+        let aside = aside.expect("said");
+        assert!(aside.settings);
+        let copy = aside.copy.expect("a copy");
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), text);
+        // met again before it was saved over: no second copy
+        let again = Data::open(&data_file, &config_file).unwrap().1.unwrap();
+        assert_eq!(again.copy, Some(copy));
+    }
+    // three different files were met, and none was lost
+    let kept = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter(|e| {
+            let name = e.as_ref().unwrap().file_name();
+            name.to_string_lossy().contains("unreadable")
+        })
+        .count();
+    assert_eq!(kept, 3);
+
+    // no settings file at all is nothing to speak of
+    std::fs::remove_file(&config_file).unwrap();
+    assert!(Data::open(&data_file, &config_file).unwrap().1.is_none());
+    // one that is no JSON gives the defaults
+    std::fs::write(&config_file, "{\"hour12\": tr").unwrap();
+    let (read, aside) = Data::open(&data_file, &config_file).unwrap();
+    assert!(!read.prefs.hour12 && aside.is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unreadable_data_is_set_aside_before_the_sample_is_saved() {
+    let (dir, data_file, config_file) = files("unreadable-data");
+    let mut d = empty();
+    d.prefs.hour12 = true;
+    d.save_to(&data_file, &config_file);
+    let text = std::fs::read_to_string(&data_file).unwrap();
+    let cut = &text[..text.len() - 5];
+    std::fs::write(&data_file, cut).unwrap();
+    assert_eq!(
+        Data::open(&data_file, &config_file).err(),
+        Some(LoadError::Unreadable)
+    );
+
+    let (sample, aside) = Data::start(&data_file, &config_file, ymd(11, 16));
+    assert!(sample.prefs.hour12, "the settings are still read");
+    sample.save_to(&data_file, &config_file);
+    assert_eq!(aside.len(), 1);
+    assert!(!aside[0].settings);
+    let copy = aside[0].copy.as_ref().expect("a copy");
+    assert_eq!(std::fs::read_to_string(copy).unwrap(), cut);
+
+    // the first start of all says nothing
+    std::fs::remove_file(&data_file).unwrap();
+    assert!(Data::start(&data_file, &config_file, ymd(11, 16))
+        .1
+        .is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
 }

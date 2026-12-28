@@ -60,6 +60,7 @@ pub fn agent_ask() -> Box<Ask> {
                     "Katlendar is open, but its window did not answer"
                 }
                 Error::Open(OpenError::NoData) => "no Katlendar data exists yet",
+                Error::Open(OpenError::Unreadable(_)) => "the Katlendar data can't be read",
                 Error::Open(OpenError::LockUnavailable) => "the Katlendar data is busy",
                 Error::Ipc(_) => "the Katlendar window did not answer in time",
                 _ => "Katlendar could not answer",

@@ -436,6 +436,10 @@ fn print_agent_error(error: AgentError, json_output: bool) -> i32 {
                     DATA_ERROR,
                     "could not acquire the Katlendar data lock".to_string(),
                 ),
+                OpenError::Unreadable(file) => (
+                    DATA_ERROR,
+                    format!("{} can't be read; it was left as it is", file.display()),
+                ),
                 OpenError::NoData => (DATA_ERROR, "no Katlendar data exists yet".to_string()),
             };
             if json_output {

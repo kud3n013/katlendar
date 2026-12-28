@@ -127,6 +127,9 @@ pub struct Aids {
     /// `KATLENDAR_FOCUS=work|break|paused|over`: the first planned task is on
     /// now, with the focus timer in that state *(picture)*
     pub focus: Option<String>,
+    /// `KATLENDAR_UNREADABLE=data|settings`: the notice that that file could
+    /// not be read *(picture)*
+    pub unreadable: Option<String>,
     /// `KATLENDAR_UPDATE=<version>`: the notice that that version is out *(picture)*
     pub update: Option<String>,
     /// `KATLENDAR_PACMAN=1` with it: as a copy pacman installed words it *(picture)*
@@ -220,6 +223,7 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         show_feedback: on("SHOW_FEEDBACK"),
         go_to: on("GO_TO"),
         focus: set("FOCUS"),
+        unreadable: set("UNREADABLE"),
         update: set("UPDATE"),
         pacman: set("PACMAN").is_some(),
         repeat: set("REPEAT"),
