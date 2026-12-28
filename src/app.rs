@@ -940,6 +940,25 @@ impl App {
                 });
             }
         }
+        if app.shot.is_some() && aid.plan {
+            let now = App::now();
+            let ahead = |e: &&Event| e.task_id.is_some() && e.start > now;
+            if let Some(e) = app.data.events.iter().filter(ahead).min_by_key(|e| e.start) {
+                let (start, end) = (e.start, e.end);
+                let id = app.data.new_id();
+                app.data.events.push(Event {
+                    id,
+                    title: "Team call".into(),
+                    start,
+                    end,
+                    ..Default::default()
+                });
+            }
+            for t in app.data.tasks.iter_mut() {
+                t.flexible = true;
+            }
+            app.plan(&egui::Context::default(), None);
+        }
         app.click_new_list = app.shot.is_some() && aid.new_list;
         app.quick_nav = app.shot.is_some() && aid.go_to;
         if let Some((v, name)) = aid.flyer.as_ref().filter(|_| app.shot.is_some()) {
