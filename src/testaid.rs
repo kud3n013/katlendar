@@ -138,6 +138,9 @@ pub struct Aids {
     /// out of the demo account (with `KATLENDAR_DEMO_ACCOUNT`), or before
     /// unsubscribing from a sample feed *(picture)*
     pub ask_remove: Option<String>,
+    /// `KATLENDAR_UNSAVED=<why>`: the demo account's renewed sign-in could not
+    /// be saved (with `KATLENDAR_DEMO_ACCOUNT`) *(picture)*
+    pub unsaved: Option<String>,
     /// `KATLENDAR_SAY=<text>`: that message shows *(picture)*
     pub say: Option<String>,
     /// `KATLENDAR_UPDATE=<version>`: the notice that that version is out *(picture)*
@@ -236,6 +239,7 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         focus: set("FOCUS"),
         unreadable: set("UNREADABLE"),
         ask_remove: set("ASK_REMOVE"),
+        unsaved: set("UNSAVED"),
         say: set("SAY"),
         update: set("UPDATE"),
         pacman: set("PACMAN").is_some(),

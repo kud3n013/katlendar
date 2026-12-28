@@ -11,12 +11,14 @@ pub mod oauth;
 pub mod proton;
 pub mod proton_keys;
 pub mod proton_srp;
+pub mod sign_ins;
 pub mod todoist;
 pub mod vault;
 
 pub use engine::{
     account_error, open_account, Connect, Job, Report, SyncEngine, Taken, TokenCache,
 };
+pub use sign_ins::SignIns;
 
 use crate::ics::{FeedEvent, FeedTask};
 use crate::model::{Event, RemoteKey, Task};

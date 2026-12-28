@@ -7,11 +7,11 @@
 use super::{
     self as sync,
     caldav::CalDav,
+    sign_ins::SignIns,
     vault::{Vault, VaultCache},
     Provider,
 };
 use crate::model::*;
-use crate::secrets;
 use crate::strings::{tr, trf, trn};
 use chrono::NaiveDateTime;
 use std::collections::{HashMap, HashSet};
@@ -27,6 +27,7 @@ pub fn open_account(
     a: &Account,
     secret: &str,
     tokens: &TokenCache,
+    sign_ins: &SignIns,
     allow_file: bool,
 ) -> Result<Box<dyn Provider>, sync::SyncError> {
     if a.proton {
@@ -40,15 +41,13 @@ pub fn open_account(
         // the newest is the one to keep
         let (id, cache, kept_uid, kept_pass) =
             (a.id, tokens.clone(), uid.clone(), key_pass.clone());
+        let sign_ins = sign_ins.clone();
         let renewed = move |access: &str, refresh: &str| {
             if let Ok(mut c) = cache.lock() {
                 c.insert(id, (access.to_string(), std::time::Instant::now()));
             }
-            let _ = secrets::set(
-                &secrets::account_key(id),
-                &sync::proton::pack(&kept_uid, refresh, &kept_pass),
-                allow_file,
-            );
+            let newer = sync::proton::pack(&kept_uid, refresh, &kept_pass);
+            sign_ins.renewed(id, &newer, allow_file);
         };
         return Ok(Box::new(sync::proton::Proton::new(
             &uid,
@@ -63,16 +62,11 @@ pub fn open_account(
     }
     if a.github {
         // a sign-in to the app, or a token the person made
-        let Some((refresh, _)) = sync::google::unpack(secret) else {
+        if sync::google::unpack(secret).is_none() {
             return Ok(Box::new(sync::github::GitHub::new(secret)));
-        };
-        let access = access_token(a.id, &sync::github::app(), &refresh, tokens, &|newer| {
-            let _ = secrets::set(
-                &secrets::account_key(a.id),
-                &sync::google::pack(newer, ""),
-                allow_file,
-            );
-        })?;
+        }
+        let app = sync::github::app();
+        let access = signed_in(a.id, &app, secret, tokens, sign_ins, allow_file)?;
         return Ok(Box::new(sync::github::GitHub::new(&access).signed_in()));
     }
     if a.clickup {
@@ -86,25 +80,36 @@ pub fn open_account(
             a.home.clone(),
         )));
     }
-    let (refresh, client_secret) = sync::google::unpack(secret).ok_or(sync::SyncError::Auth)?;
+    let (_, client_secret) = sync::google::unpack(secret).ok_or(sync::SyncError::Auth)?;
     let client_id = a.client_id.as_deref().unwrap_or("");
     let app = if a.microsoft {
         sync::graph::app(client_id, &a.username)
     } else {
         sync::google::app(client_id, &client_secret, &a.username)
     };
-    let access = access_token(a.id, &app, &refresh, tokens, &|newer| {
-        let _ = secrets::set(
-            &secrets::account_key(a.id),
-            &sync::google::pack(newer, &client_secret),
-            allow_file,
-        );
-    })?;
+    let access = signed_in(a.id, &app, secret, tokens, sign_ins, allow_file)?;
     if a.microsoft {
         return Ok(Box::new(sync::graph::Graph::new(&access)));
     }
     let dav = CalDav::with_bearer(&a.server, &a.username, &access, a.home.clone());
     Ok(Box::new(sync::google::GoogleDav::new(dav, &access)))
+}
+
+/// The access token for what the keyring holds, with a renewed sign-in put
+/// back into it.
+fn signed_in(
+    account: u64,
+    app: &sync::oauth::OAuthApp,
+    secret: &str,
+    tokens: &TokenCache,
+    sign_ins: &SignIns,
+    allow_file: bool,
+) -> Result<String, sync::SyncError> {
+    let (refresh, client_secret) = sync::google::unpack(secret).ok_or(sync::SyncError::Auth)?;
+    access_token(account, app, &refresh, tokens, &|newer| {
+        let newer = sync::google::pack(newer, &client_secret);
+        sign_ins.renewed(account, &newer, allow_file);
+    })
 }
 
 /// The access token of a signed-in account: the one had before while it
@@ -174,6 +179,12 @@ pub enum Report {
         cal: u64,
         results: Vec<sync::PushResult>,
     },
+    /// why an account's renewed sign-in could not be saved, or None once it
+    /// could
+    SignInKept {
+        account: u64,
+        unsaved: Option<String>,
+    },
 }
 
 /// Work that talks to a server, made from the data as it was when the job
@@ -242,6 +253,9 @@ pub enum Taken {
         tasks: bool,
         error: String,
     },
+    /// an account's renewed sign-in could not be saved: it lasts only as
+    /// long as the app runs
+    SignInNotSaved { name: String },
     /// changes sent to a server were taken in. `own` is the calendar a
     /// conflicting event's copy went to; `outbox_changed` says something
     /// new waits to be deleted on the server.
@@ -269,6 +283,7 @@ impl Taken {
                 trn(*count, "Connected: 1 calendar", "Connected: {} calendars", &[count])
             }),
             Taken::Listed { kept, .. } => kept.message(),
+            Taken::SignInNotSaved { name } => Some(trf("The sign-in for {} could not be saved. Settings › Calendars says why.", &[name])),
             Taken::Pushed { said: Some(s), .. } => Some(s.clone()),
             Taken::Pushed { conflicts, own, .. } if *conflicts > 0 => {
                 Some(trf("Conflict: the event was changed on the server, whose copy was kept. Your edit was saved as a copy in {}.", &[own]))
@@ -296,6 +311,9 @@ pub struct SyncEngine {
     /// after failures: how many in a row, and when to try again
     pub backoff: HashMap<u64, (u32, f64)>,
     pub tokens: TokenCache,
+    pub sign_ins: SignIns,
+    /// the accounts whose renewed sign-in could not be saved, and why
+    pub unsaved: HashMap<u64, String>,
     /// when set, accounts are reached through it and no secret is read or
     /// kept; for tests
     pub connect: Option<Connect>,
@@ -343,7 +361,7 @@ impl SyncEngine {
         // a new token for a connected GitHub account replaces the old one:
         // GitHub's run out, and signing out would take the plans along
         let first = password.is_some() && !(a.github && a.home.is_some());
-        let tokens = self.tokens.clone();
+        let (tokens, sign_ins) = (self.tokens.clone(), self.sign_ins.clone());
         if let Some(connect) = self.reach(&a) {
             return Some(Job(Box::new(move |send| {
                 let (home, res) = match connect(&a) {
@@ -362,15 +380,14 @@ impl SyncEngine {
             })));
         }
         Some(Job(Box::new(move |send| {
-            let key = secrets::account_key(account);
             let given = password.is_some();
             let pass = match password {
                 Some(p) => Ok(p),
-                None => secrets::get(&key, allow_file),
+                None => sign_ins.get(account, allow_file),
             };
             let (home, res) = match pass {
                 Err(e) => (None, Err(sync::SyncError::Other(e))),
-                Ok(p) => match open_account(&a, &p, &tokens, allow_file) {
+                Ok(p) => match open_account(&a, &p, &tokens, &sign_ins, allow_file) {
                     Err(e) => (None, Err(e)),
                     Ok(mut dav) => {
                         let mut res = dav.list_calendars();
@@ -378,9 +395,9 @@ impl SyncEngine {
                         // sign-in, which ends the access token had here
                         if a.github && !given && matches!(res, Err(sync::SyncError::Auth)) {
                             let had = tokens.lock().ok().and_then(|mut t| t.remove(&account));
-                            let newest = secrets::get(&key, allow_file);
+                            let newest = sign_ins.get(account, allow_file);
                             if let (Some(_), Ok(p)) = (had, newest) {
-                                match open_account(&a, &p, &tokens, allow_file) {
+                                match open_account(&a, &p, &tokens, &sign_ins, allow_file) {
                                     Ok(again) => {
                                         dav = again;
                                         res = dav.list_calendars();
@@ -395,7 +412,7 @@ impl SyncEngine {
                             res = dav.list_calendars();
                         }
                         if given && res.is_ok() {
-                            if let Err(e) = secrets::set(&key, &p, allow_file) {
+                            if let Err(e) = sign_ins.set(account, &p, allow_file) {
                                 res = Err(sync::SyncError::Other(e));
                             }
                         }
@@ -409,6 +426,9 @@ impl SyncEngine {
                 home,
                 res,
             });
+            if let Some(unsaved) = sign_ins.news(account) {
+                send(Report::SignInKept { account, unsaved });
+            }
         })))
     }
 
@@ -544,7 +564,7 @@ impl SyncEngine {
             return None;
         }
         let allow_file = data.prefs.plaintext_secrets;
-        let tokens = self.tokens.clone();
+        let (tokens, sign_ins) = (self.tokens.clone(), self.sign_ins.clone());
         let connect = self.reach(&a);
         for t in marks
             .tasks
@@ -557,9 +577,10 @@ impl SyncEngine {
             // the keyring's answer and the sign-in both have to work out
             let opened = match connect {
                 Some(connect) => connect(&a),
-                None => secrets::get(&secrets::account_key(account), allow_file)
+                None => sign_ins
+                    .get(account, allow_file)
                     .map_err(sync::SyncError::Other)
-                    .and_then(|p| open_account(&a, &p, &tokens, allow_file)),
+                    .and_then(|p| open_account(&a, &p, &tokens, &sign_ins, allow_file)),
             };
             let (mut dav, pass) = match opened {
                 Ok(d) => (Some(d), Ok(())),
@@ -596,6 +617,9 @@ impl SyncEngine {
                 } else {
                     Report::Pulled { cal, res }
                 });
+            }
+            if let Some(unsaved) = sign_ins.news(account) {
+                send(Report::SignInKept { account, unsaved });
             }
         })))
     }
@@ -774,6 +798,20 @@ impl SyncEngine {
                 Taken::Quiet
             }
             Report::Pushed { cal, results } => data.take_push_results(cal, results),
+            Report::SignInKept { account, unsaved } => {
+                let before = self.unsaved.remove(&account);
+                let Some(a) = data.account(account) else {
+                    return Taken::Gone;
+                };
+                let Some(why) = unsaved else {
+                    return Taken::Quiet;
+                };
+                self.unsaved.insert(account, trf("Its newest sign-in could not be saved. Katlendar keeps it while it is open and tries again at every sync; if you quit before that works, you may have to sign in again. {}", &[&why]));
+                if before.is_some() {
+                    return Taken::Quiet;
+                }
+                Taken::SignInNotSaved { name: a.label() }
+            }
         }
     }
 
@@ -1123,5 +1161,63 @@ mod tests {
         }
         assert_eq!(*kept.borrow(), ["r2"]);
         assert!(sent.lock().unwrap().contains("refresh_token=r1"));
+    }
+
+    /// Each renewal ends the sign-in before it. With a keyring that saves
+    /// nothing, the next renewal still goes out with the newest.
+    #[test]
+    fn a_sign_in_that_cannot_be_saved_is_renewed_from_the_newest() {
+        let (url, sent) = sync::oauth::replies(vec![
+            (
+                "200 OK",
+                r#"{"access_token":"a2","refresh_token":"r2","expires_in":0}"#,
+            ),
+            (
+                "200 OK",
+                r#"{"access_token":"a3","refresh_token":"r3","expires_in":0}"#,
+            ),
+        ]);
+        let mut app = sync::github::app();
+        app.token_url = url;
+        let tokens = TokenCache::default();
+        let (shelf, sign_ins) = sync::sign_ins::tests::shelf(&sync::google::pack("r1", ""));
+        *shelf.no_saving.lock().unwrap() = true;
+        for (used, access) in [("r1", "a2"), ("r2", "a3")] {
+            let secret = sign_ins.get(5, false).unwrap();
+            let got = signed_in(5, &app, &secret, &tokens, &sign_ins, false).unwrap();
+            assert_eq!(got, access);
+            let asked = sent.lock().unwrap().clone();
+            assert!(asked.contains(&format!("refresh_token={used}")), "{asked}");
+        }
+    }
+
+    #[test]
+    fn a_sign_in_that_cannot_be_saved_is_told_once_and_forgotten_when_it_can() {
+        let mut data = Data::blank();
+        data.accounts.push(Account {
+            id: 5,
+            username: "GitHub".into(),
+            github: true,
+            ..Default::default()
+        });
+        let mut engine = SyncEngine::default();
+        let mut take = |unsaved: Option<&str>| {
+            let unsaved = unsaved.map(str::to_string);
+            let report = Report::SignInKept {
+                account: 5,
+                unsaved,
+            };
+            let now = NaiveDateTime::default();
+            let said = engine.take(&mut data, report, now, 0.0).message();
+            (said, engine.unsaved.get(&5).cloned())
+        };
+        let (said, row) = take(Some("The disk is full."));
+        assert!(said.unwrap().contains("GitHub"));
+        assert!(row.unwrap().ends_with("The disk is full."));
+        let (said, row) = take(Some("It is locked."));
+        assert_eq!(said, None, "said once");
+        assert!(row.unwrap().ends_with("It is locked."));
+        assert_eq!(take(None), (None, None));
+        assert!(data.account(5).unwrap().error.is_none(), "still connected");
     }
 }

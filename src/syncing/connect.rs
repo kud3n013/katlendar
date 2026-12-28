@@ -365,17 +365,19 @@ impl App {
         let allow_file = self.data.prefs.plaintext_secrets;
         // a vault has nothing in the keyring
         let vault = gone.as_ref().is_some_and(|a| a.vault.is_some());
+        self.sync.unsaved.remove(&id);
         if self.shot.is_none() && !vault {
+            let sign_ins = self.sync.sign_ins.clone();
             self.in_background(ctx, move |send| {
-                let key = secrets::account_key(id);
+                // the newest, which may not be in the keyring
+                let kept = sign_ins.take(id, allow_file);
                 // a Nextcloud app password is taken back at the server too
                 // a Google sign-in likewise
                 // a Proton session is ended there as well
                 if let Some((uid, refresh, _)) = gone
                     .as_ref()
                     .filter(|a| a.proton)
-                    .and_then(|_| secrets::get(&key, allow_file).ok())
-                    .and_then(|s| sync::proton::unpack(&s))
+                    .and_then(|_| sync::proton::unpack(kept.as_ref().ok()?))
                 {
                     if let Ok((access, _)) =
                         sync::proton::refresh(sync::proton::API, &uid, &refresh)
@@ -384,14 +386,14 @@ impl App {
                     }
                 }
                 if let Some(a) = gone.filter(|a| a.nextcloud || a.google) {
-                    if let Ok(pass) = secrets::get(&key, allow_file) {
-                        match sync::google::unpack(&pass).filter(|_| a.google) {
+                    if let Ok(pass) = &kept {
+                        match sync::google::unpack(pass).filter(|_| a.google) {
                             Some((refresh, _)) => sync::google::revoke(&refresh),
-                            None => sync::nextcloud::revoke(&a.server, &a.username, &pass),
+                            None => sync::nextcloud::revoke(&a.server, &a.username, pass),
                         }
                     }
                 }
-                if secrets::delete(&key).is_err() {
+                if secrets::delete(&secrets::account_key(id)).is_err() {
                     send(SyncDone::NotForgotten);
                 }
             });
