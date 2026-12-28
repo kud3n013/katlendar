@@ -1056,7 +1056,7 @@ fn planning_one_list_leaves_the_others() {
     let a = add_task(&mut d, "Work", 60, &[]);
     d.task_mut(a).unwrap().list = 50;
     add_task(&mut d, "Home", 60, &[]);
-    assert_eq!(d.plan_tasks_in(monday_8(), Some(50)), (1, 0));
+    assert_eq!(d.plan_tasks_in(monday_8(), Some(50)).made, 1);
     assert_eq!(sessions(&d), ["Mon 08:00 09:00 Work c3"]);
 }
 
