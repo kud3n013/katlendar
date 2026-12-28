@@ -183,7 +183,18 @@ An undo step is a copy of the whole `Data` from before it. What is no step
 (what a sync brought, a setting, a new account) goes into those copies too
 (`carry.rs`), so undo takes back its own step only. Otherwise undo would drop
 an event a sync had brought, and the shadow would have it deleted on the
-server. A change is a step when `App::snapshot` came before it.
+server.
+
+- Where the person and the server changed the same field since, the server's
+  stands. Undo takes back the person's other fields and sends those. Start
+  and end count as one field.
+- What a sync removed is gone from the steps as well.
+- What was deleted here and is undone before the deletion was sent stays the
+  server's own (`Shadow::take_back`), and nothing is sent. Once it is sent,
+  or on its way, it goes to the server as a new one.
+- What a sync brought in waits until a drag is over.
+
+A change is a step when `App::snapshot` came before it.
 
 Rejected: locking per save with both processes writing (the window would
 need to notice and reload, and its undo history would break); a database
