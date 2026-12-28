@@ -209,17 +209,23 @@ pub fn config_base() -> Option<PathBuf> {
 /// The same for what can be fetched again: `$XDG_CACHE_HOME`, else ~/.cache
 /// on Linux, %LOCALAPPDATA% on Windows and ~/Library/Caches on macOS.
 pub fn cache_base() -> Option<PathBuf> {
-    std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| {
-            if cfg!(windows) {
-                std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
-            } else if cfg!(target_os = "macos") {
-                home().map(|h| h.join("Library/Caches"))
-            } else {
-                home().map(|h| h.join(".cache"))
-            }
-        })
+    cache_base_on(
+        std::env::consts::OS,
+        |k| std::env::var_os(k).map(PathBuf::from),
+        home(),
+    )
+}
+
+fn cache_base_on(
+    os: &str,
+    var: impl Fn(&str) -> Option<PathBuf>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    var("XDG_CACHE_HOME").or_else(|| match os {
+        "windows" => var("LOCALAPPDATA"),
+        "macos" => home.map(|h| h.join("Library/Caches")),
+        _ => home.map(|h| h.join(".cache")),
+    })
 }
 
 #[cfg(windows)]
@@ -257,6 +263,23 @@ fn home() -> Option<PathBuf> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn each_system_has_its_cache_folder() {
+        let on = |os, set: &str| {
+            cache_base_on(
+                os,
+                |k| (k == set).then(|| PathBuf::from("/set")),
+                Some("/home/me".into()),
+            )
+        };
+        assert_eq!(on("linux", ""), Some("/home/me/.cache".into()));
+        assert_eq!(on("macos", ""), Some("/home/me/Library/Caches".into()));
+        assert_eq!(on("windows", "LOCALAPPDATA"), Some("/set".into()));
+        for os in ["linux", "macos", "windows"] {
+            assert_eq!(on(os, "XDG_CACHE_HOME"), Some("/set".into()));
+        }
+    }
 
     #[test]
     fn a_web_address_reaches_the_opener_whole() {

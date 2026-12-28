@@ -32,6 +32,13 @@ const KEEP_SECS: i64 = 7 * 24 * 3600;
 /// How long a tile gone stale stays on disk, for when there is no
 /// connection, before it is deleted: 30 days.
 const STALE_SECS: i64 = 30 * 24 * 3600;
+/// The most all tiles may take on disk, in bytes; past it the ones that
+/// go stale first are deleted.
+const ON_DISK: u64 = 256 << 20;
+/// The folder is tidied again after this many tiles fetched, or a day, so
+/// that it stays small while the app runs for weeks.
+const TIDY_TILES: usize = 500;
+const TIDY_EVERY: Duration = Duration::from_secs(24 * 3600);
 /// How long a tile that could not be had is left before it is tried again.
 const RETRY: Duration = Duration::from_secs(30);
 
@@ -84,6 +91,9 @@ struct State {
     /// the last one in is fetched first: it is the one just asked for
     queue: Vec<TileId>,
     started: bool,
+    /// tiles fetched since the folder was tidied, and when that was
+    fetched: usize,
+    tidied: Option<Instant>,
 }
 
 pub struct Tiles {
@@ -142,35 +152,98 @@ pub fn tidy() {
             cache_dir(),
         );
         if old != dir {
-            let _ = std::fs::remove_dir_all(old.join("osm"));
-            // goes only when nothing else is in it
+            for tile in saved(&old) {
+                tile.delete();
+            }
+            // these go only when nothing else is in them
+            let _ = std::fs::remove_dir(old.join("osm"));
             let _ = std::fs::remove_dir(&old);
         }
-        delete_stale(&dir.join("osm"), chrono::Utc::now().timestamp());
+        shrink(&dir, chrono::Utc::now().timestamp(), ON_DISK);
     });
 }
 
-/// Deletes the tiles under `dir` that went stale long before `now`, and
-/// the folders that leaves empty.
-fn delete_stale(dir: &Path, now: i64) {
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let path = entry.path();
-        // a link is not followed
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_dir() {
-            delete_stale(&path, now);
-            let _ = std::fs::remove_dir(&path);
-        } else if path.extension().is_some_and(|e| e == "png") {
-            let meta = path.with_extension("meta");
-            // one with no note yet is just being written
-            let stale = std::fs::read_to_string(&meta)
-                .is_ok_and(|m| read_meta(&m).0.saturating_add(STALE_SECS) < now);
-            if stale {
-                let _ = std::fs::remove_file(&path);
-                let _ = std::fs::remove_file(&meta);
+/// A tile on disk.
+struct Saved {
+    path: PathBuf,
+    /// when it goes stale; 0 when its note is missing
+    expires: i64,
+    bytes: u64,
+}
+
+impl Saved {
+    /// Deletes the tile, its note, and the folders that leaves empty.
+    fn delete(&self) {
+        for ext in ["png", "meta", "part"] {
+            let _ = std::fs::remove_file(self.path.with_extension(ext));
+        }
+        for dir in self.path.ancestors().skip(1).take(2) {
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
+}
+
+/// The tiles saved under `dir`: only files named as [`TileId::path`] names
+/// them, and never through a link, so nothing else is ever deleted.
+fn saved(dir: &Path) -> Vec<Saved> {
+    fn real_dir(p: &Path) -> bool {
+        std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir())
+    }
+    /// The folders in `dir` named by a number.
+    fn numbered(dir: &Path) -> Vec<(u32, PathBuf)> {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| Some((e.file_name().to_str()?.parse().ok()?, e.path())))
+            .filter(|(_, p)| real_dir(p))
+            .collect()
+    }
+    let osm = dir.join("osm");
+    let mut found = Vec::new();
+    if !real_dir(dir) || !real_dir(&osm) {
+        return found;
+    }
+    for (z, zoom) in numbered(&osm) {
+        for (x, column) in numbered(&zoom) {
+            for e in std::fs::read_dir(column).into_iter().flatten().flatten() {
+                let path = e.path();
+                let y = path.file_stem().and_then(|s| s.to_str()?.parse().ok());
+                let (Ok(z), Some(y)) = (u8::try_from(z), y) else {
+                    continue;
+                };
+                let id = TileId { z, x, y };
+                if !id.valid() || id.path(dir) != path {
+                    continue;
+                }
+                let Some(meta) = e.metadata().ok().filter(|m| m.is_file()) else {
+                    continue;
+                };
+                let expires = std::fs::read_to_string(path.with_extension("meta"))
+                    .map_or(0, |m| read_meta(&m).0);
+                found.push(Saved {
+                    path,
+                    expires,
+                    bytes: meta.len(),
+                });
             }
+        }
+    }
+    found
+}
+
+/// Deletes the tiles under `dir` that went stale long before `now`, and
+/// then those that go stale first until the rest take at most `most` bytes.
+fn shrink(dir: &Path, now: i64, most: u64) {
+    let mut tiles = saved(dir);
+    tiles.sort_unstable_by_key(|t| t.expires);
+    let mut left: u64 = tiles.iter().map(|t| t.bytes).sum();
+    for t in tiles {
+        // one with no note yet is just being written
+        let stale = t.expires > 0 && t.expires.saturating_add(STALE_SECS) < now;
+        if stale || left > most {
+            t.delete();
+            left -= t.bytes;
         }
     }
 }
@@ -267,6 +340,12 @@ impl Tiles {
             let mut s = self.lock();
             s.slots.insert(id, slot);
             forget_old(&mut s.slots);
+            s.fetched += 1;
+            let since = *s.tidied.get_or_insert_with(Instant::now);
+            if s.fetched >= TIDY_TILES || since.elapsed() >= TIDY_EVERY {
+                (s.fetched, s.tidied) = (0, Some(Instant::now()));
+                tidy();
+            }
             drop(s);
             self.ctx().request_repaint();
         }
@@ -478,9 +557,44 @@ mod tests {
         save(&tile(1), b"png", &write_meta(now - STALE_SECS - 1, None));
         save(&tile(2), b"png", &write_meta(now - STALE_SECS + 1, None));
         save(&tile(3), b"png", &write_meta(now + 60, None));
-        delete_stale(&dir.join("osm"), now);
+        shrink(&dir, now, u64::MAX);
         assert!(!tile(1).exists() && !tile(1).parent().unwrap().exists());
         assert!(tile(2).exists() && tile(3).exists());
+        // too many: the one that goes stale first goes
+        shrink(&dir, now, 3);
+        assert!(!tile(2).exists() && tile(3).exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_tiles_are_deleted_and_no_link_is_followed() {
+        let base = std::env::temp_dir().join(format!("katlendar-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (dir, away) = (base.join("tiles"), base.join("away"));
+        let tile = |dir: &Path, x| TileId { z: 5, x, y: 2 }.path(dir);
+        save(&tile(&dir, 1), b"png", &write_meta(1, None));
+        save(&tile(&away, 1), b"png", &write_meta(1, None));
+        let mine = [
+            dir.join("osm/5/1/holiday.png"),
+            dir.join("osm/5/1/02.png"),
+            dir.join("osm/5/notes.png"),
+            dir.join("osm/99999/1/2.png"),
+        ];
+        for p in &mine {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "mine").unwrap();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            symlink(away.join("osm/5/1"), dir.join("osm/5/7")).unwrap();
+            symlink(&away, base.join("linked")).unwrap();
+            shrink(&base.join("linked"), i64::MAX, 0);
+        }
+        shrink(&dir, i64::MAX, 0);
+        assert!(!tile(&dir, 1).exists());
+        assert!(mine.iter().all(|p| p.exists()));
+        assert!(tile(&away, 1).exists());
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }
