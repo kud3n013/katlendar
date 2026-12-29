@@ -161,6 +161,8 @@ pub struct Morph {
 /// A list shown beside the compact task rail while its icon is hovered.
 pub struct Flyer {
     pub shelf: Shelf,
+    /// Opened explicitly, so leaving the icon alone does not close it.
+    pub pinned: bool,
     /// how far down the rail the list's icon sits
     pub top: f32,
     /// when the pointer left both the icon and the flyer
@@ -383,6 +385,7 @@ pub struct Toast {
     pub life: f64,
     /// when it goes; set on first draw
     pub until: f64,
+    pub paused_at: Option<f64>,
     pub undo: bool,
     pub ask_due: Option<AskDue>,
     /// something went wrong or was refused: drawn with a warning sign
@@ -1159,6 +1162,7 @@ impl App {
                     l.name = n.clone();
                 }
                 app.flyer = Some(Flyer {
+                    pinned: false,
                     shelf: Shelf::List(l.id),
                     top: 120.0,
                     away: None,
@@ -1332,6 +1336,7 @@ impl App {
         let grace = self.data.prefs.undo_grace_s as f64;
         let undo = undo && grace > 0.0;
         self.toast = Some(Toast {
+            paused_at: None,
             text: text.into(),
             life: if undo { grace } else { 4.0 },
             until: f64::INFINITY,
@@ -1363,6 +1368,7 @@ impl App {
     /// A toast for something refused or wrong, that should catch the eye.
     pub fn warn(&mut self, ctx: &egui::Context, text: impl Into<String>) {
         self.toast = Some(Toast {
+            paused_at: None,
             text: text.into(),
             life: 5.0,
             until: f64::INFINITY,
@@ -2159,7 +2165,15 @@ impl App {
     fn ask_due(&mut self, ctx: &egui::Context, task_id: u64, day: Option<NaiveDate>) {
         let Some(day) = day else { return };
         let ask = AskDue::Move { task: task_id, day };
-        self.ask_about_due(ctx, tr("Scheduled after its due date.").into(), ask);
+        let Some(due) = self.data.task(task_id).and_then(|t| t.due) else {
+            return;
+        };
+        let today = Self::now().date();
+        let text = trf(
+            "Scheduled for {}. Due {}.",
+            &[&fmt_date(day, today), &fmt_date(due, today)],
+        );
+        self.ask_about_due(ctx, text, ask);
     }
 
     /// After a task was unscheduled and kept a due date that may have come
@@ -2180,6 +2194,7 @@ impl App {
         // unscheduling could be undone from its message before it asked
         let undo = matches!(ask, AskDue::Remove { .. }) && self.data.prefs.undo_grace_s > 0;
         self.toast = Some(Toast {
+            paused_at: None,
             text,
             life: 10.0,
             until: f64::INFINITY,

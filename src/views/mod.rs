@@ -15,6 +15,16 @@ use eframe::egui::{
     RichText, Sense, Stroke, StrokeKind,
 };
 
+impl App {
+    fn calendar_deadlines(&self, day: NaiveDate) -> Vec<u64> {
+        if self.data.prefs.due_on_calendar {
+            self.data.deadlines_on(day)
+        } else {
+            Vec::new()
+        }
+    }
+}
+
 mod agenda;
 mod menu;
 mod month;

@@ -629,6 +629,18 @@ impl App {
                 self.selected = None;
             } else if self.show_prefs {
                 self.show_prefs = false;
+            } else if let Some(f) = &self.flyer {
+                if !egui::Popup::is_any_open(ctx)
+                    && self.renaming.is_none()
+                    && self.list_edit.is_none()
+                    && self.new_list_draft.is_none()
+                    && !crate::subtasks::is_typing(ctx)
+                {
+                    let id = crate::ids::rail_icon(f.shelf);
+                    ctx.memory_mut(|m| m.request_focus(id));
+                    ctx.data_mut(|d| d.insert_temp(id.with("dismissed"), true));
+                    self.flyer = None;
+                }
             } else {
                 self.selected = None;
             }

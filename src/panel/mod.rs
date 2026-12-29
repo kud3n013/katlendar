@@ -185,10 +185,23 @@ pub fn icon_btn(
         FontId::proportional(size),
         mix(muted, text, 0.6 * glow),
     );
+    focus_button(ui, &resp, tip);
     if tip.is_empty() {
         resp
     } else {
         resp.on_hover_text(tip)
+    }
+}
+
+fn focus_button(ui: &egui::Ui, resp: &egui::Response, label: &str) {
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, resp.enabled(), label));
+    if resp.has_focus() {
+        theme::stroke_squircle(
+            ui.painter(),
+            resp.rect,
+            theme::radius::BLOCK,
+            Stroke::new(theme::stroke::FOCUS, ui.visuals().text_color()),
+        );
     }
 }
 
@@ -208,7 +221,7 @@ fn row_btn(
     hot: Color32,
     (muted, text): (Color32, Color32),
 ) {
-    let on = resp.hovered() || held;
+    let on = resp.hovered() || resp.has_focus() || held;
     if glow <= 0.0 && !on {
         return;
     }
@@ -587,7 +600,7 @@ impl App {
                     )
                 };
                 let view = self.morph.view;
-                for (shelf, glyph, color) in &shelves {
+                for (shelf, glyph, color, _) in &shelves {
                     let from = self.morph.rail.get(shelf).copied();
                     let to = self.morph.panel.get(shelf).copied();
                     // an icon with no place on one side fades there instead
@@ -1248,6 +1261,11 @@ impl App {
             let add = ui
                 .interact(pr, ids::list_add(lid), Sense::click())
                 .on_hover_text(tr("New task"));
+            focus_button(
+                ui,
+                &add,
+                &trf("New task in {}", &[&self.data.list_title(lid)]),
+            );
             row_btn(
                 ui,
                 pr,
@@ -1267,6 +1285,7 @@ impl App {
             let b = ui
                 .interact(pr, ids::section(&format!("{key}_archive")), Sense::click())
                 .on_hover_text(tr("Archive completed tasks"));
+            focus_button(ui, &b, tr("Archive completed tasks"));
             row_btn(
                 ui,
                 pr,
@@ -1311,6 +1330,11 @@ impl App {
             let dots = ui
                 .interact(dr, ids::list_dots(lid), Sense::click())
                 .on_hover_text(tr("Edit or remove"));
+            focus_button(
+                ui,
+                &dots,
+                &trf("Edit or remove {}", &[&self.data.list_title(lid)]),
+            );
             let menu = egui::Popup::menu(&dots);
             let open = menu.is_open();
             row_btn(
@@ -1673,18 +1697,30 @@ impl App {
 
     /// Everything the rail has a button for, in order, with its icon and
     /// colour: the pinned groups, the lists, then Completed.
-    fn shelves(&self, today: NaiveDate) -> Vec<(Shelf, String, Color32)> {
-        let mut out: Vec<(Shelf, String, Color32)> = self
+    fn shelves(&self, today: NaiveDate) -> Vec<(Shelf, String, Color32, String)> {
+        let mut out: Vec<(Shelf, String, Color32, String)> = self
             .due_groups(today, None)
             .into_iter()
-            .map(|(key, _, icon, color, _)| (Shelf::Due(key), icon.to_string(), color))
+            .map(|(key, name, icon, color, _)| {
+                (Shelf::Due(key), icon.to_string(), color, name.to_string())
+            })
             .collect();
         for lid in std::iter::once(0).chain(self.data.lists.iter().map(|l| l.id)) {
             let (_, color, glyph) = self.data.list_look(lid);
-            out.push((Shelf::List(lid), glyph, rgb(color)));
+            out.push((
+                Shelf::List(lid),
+                glyph,
+                rgb(color),
+                self.data.list_title(lid),
+            ));
         }
         if !self.done_ids().is_empty() {
-            out.push((Shelf::Done, icons::CHECK.to_string(), self.pal.muted));
+            out.push((
+                Shelf::Done,
+                icons::CHECK.to_string(),
+                self.pal.muted,
+                tr("Completed").into(),
+            ));
         }
         out
     }
@@ -1857,6 +1893,8 @@ impl App {
                                     ui.allocate_exact_size(vec2(24.0, 22.0), Sense::click());
                                 let bin = bin.on_hover_text(tr("Delete task"));
                                 let dots = dots.on_hover_text(tr("Edit…"));
+                                focus_button(ui, &dots, &trf("Edit task {}", &[&t.title]));
+                                focus_button(ui, &bin, &trf("Delete task {}", &[&t.title]));
                                 ui.add_space(theme::space::TIGHT);
                                 let title_width = ui.available_width();
                                 ui.allocate_ui_with_layout(
