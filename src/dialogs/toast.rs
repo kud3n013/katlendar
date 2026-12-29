@@ -1,6 +1,7 @@
 //! The message at the bottom of the window, with its undo button.
 
 use super::*;
+use crate::AskDue;
 
 impl App {
     pub fn dlg_toast_public(&mut self, ctx: &egui::Context) {
@@ -27,6 +28,21 @@ impl App {
         }
     }
 
+    /// Does what a due-date question asked about, or keeps the date. A date
+    /// that is kept is the person's own from then on.
+    pub(super) fn answer_due(&mut self, ask: AskDue, yes: bool) {
+        // part of the undo step that led to the question, not one of its own
+        self.same_step();
+        match ask {
+            AskDue::Move { task, day } if yes => self.data.move_due_along(task, day),
+            AskDue::Move { task, .. } | AskDue::Remove { task } => {
+                let due = self.data.task(task).and_then(|t| t.due).filter(|_| !yes);
+                let _ = self.data.run(Command::SetDue { task, due }, Self::now());
+            }
+        }
+        self.commit();
+    }
+
     fn draw_toast(&mut self, ctx: &egui::Context, lift: f32) {
         let now = ctx.input(|i| i.time);
         let Some(t) = &mut self.toast else { return };
@@ -43,7 +59,7 @@ impl App {
         let warn = t.warn;
         // the countdown line runs smoothly, so it repaints often
         ctx.request_repaint_after(std::time::Duration::from_millis(33));
-        let (text, undo, move_due) = (t.text.clone(), t.undo, t.move_due);
+        let (text, undo, ask_due) = (t.text.clone(), t.undo, t.ask_due);
         let (born, until) = (t.born, t.until);
         // fades and rises in, fades out
         let a_in = (((now - born) as f32) / motion::NORMAL.secs()).clamp(0.0, 1.0);
@@ -52,7 +68,7 @@ impl App {
         if alpha < 1.0 {
             ctx.request_repaint();
         }
-        let (mut do_undo, mut do_move, mut dismiss) = (false, false, false);
+        let (mut do_undo, mut do_it, mut keep) = (false, false, false);
         // a warning wears a bright orange edge and sign, so it is not missed
         let mut bar = crate::controls::bar_frame(&ctx.global_style());
         if warn {
@@ -89,16 +105,20 @@ impl App {
                         {
                             do_undo = true;
                         }
-                        if move_due.is_some() {
+                        if let Some(ask) = ask_due {
+                            let it = match ask {
+                                AskDue::Move { .. } => tr("Move due date"),
+                                AskDue::Remove { .. } => tr("Remove due date"),
+                            };
                             if ui
                                 .add(crate::controls::compact(
                                     ui,
                                     crate::controls::Btn::Secondary,
-                                    tr("Move due date"),
+                                    it,
                                 ))
                                 .clicked()
                             {
-                                do_move = true;
+                                do_it = true;
                             }
                             if ui
                                 .add(crate::controls::compact(
@@ -108,7 +128,7 @@ impl App {
                                 ))
                                 .clicked()
                             {
-                                dismiss = true;
+                                keep = true;
                             }
                         }
                     });
@@ -128,21 +148,8 @@ impl App {
             });
         if do_undo {
             self.do_undo(ctx);
-        } else if do_move {
-            if let Some((task, day)) = move_due {
-                // part of the scheduling's undo step, so no step of its own
-                self.same_step();
-                let _ = self.data.run(
-                    Command::SetDue {
-                        task,
-                        due: Some(day),
-                    },
-                    Self::now(),
-                );
-                self.commit();
-            }
-            self.toast = None;
-        } else if dismiss {
+        } else if let Some(ask) = ask_due.filter(|_| do_it || keep) {
+            self.answer_due(ask, do_it);
             self.toast = None;
         }
     }

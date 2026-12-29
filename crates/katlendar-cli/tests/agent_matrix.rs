@@ -61,6 +61,35 @@ fn json_collections_response_does_not_contain_private_url_or_secret() {
 }
 
 #[test]
+fn collections_mark_the_read_only_ones() {
+    let root = root("read-only");
+    let mut data = Data::sample(chrono::NaiveDate::from_ymd_opt(2026, 12, 14).unwrap());
+    data.lists[0].read_only = true;
+    let data_file = root.join("data/katlendar/data.json");
+    let config_file = root.join("config/katlendar/config.json");
+    data.save_to(&data_file, &config_file);
+    let output = Command::new(env!("CARGO_BIN_EXE_katlendar-cli"))
+        .arg("collections")
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_RUNTIME_DIR", root.join("runtime"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "stderr: {:?}", output.stderr);
+    let text = String::from_utf8(output.stdout).unwrap();
+    // a calendar and a list can have the same id
+    let (calendars, lists) = text.split_once("Task lists:").unwrap();
+    let line = |id: u64| {
+        let id = format!("[#{id}]");
+        lists.lines().find(|l| l.contains(&id)).unwrap()
+    };
+    assert!(!calendars.contains("read-only"), "{text}");
+    assert!(line(data.lists[0].id).ends_with("  read-only"), "{text}");
+    assert!(line(data.lists[1].id).ends_with(']'), "{text}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn cli_uses_live_gui_ipc_when_endpoint_is_present() {
     let root = root("ipc");
     let runtime = root.join("runtime");
@@ -90,6 +119,7 @@ fn cli_uses_live_gui_ipc_when_endpoint_is_present() {
                             id: 77,
                             name: "From GUI".into(),
                             color: [1, 2, 3],
+                            read_only: Some(true),
                         }],
                         lists: vec![],
                     },
@@ -108,6 +138,7 @@ fn cli_uses_live_gui_ipc_when_endpoint_is_present() {
     let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["answer"], "collections");
     assert_eq!(value["calendars"][0]["name"], "From GUI");
+    assert_eq!(value["calendars"][0]["read_only"], true);
     let _ = std::fs::remove_dir_all(root);
 }
 
