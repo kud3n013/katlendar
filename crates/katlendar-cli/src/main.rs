@@ -2,7 +2,7 @@
 use chrono::NaiveDateTime;
 use chrono::{Local, NaiveDate};
 use katlendar_core::agent::{Client, Error as AgentError};
-use katlendar_core::api::{Answer, Command, NoteOf, Outcome, Query, Refusal};
+use katlendar_core::api::{Answer, Collection, Command, NoteOf, Outcome, Query, Refusal};
 use katlendar_core::checklist::Spot;
 use katlendar_core::focus::{wait, FocusAction, FocusState};
 use katlendar_core::store::OpenError;
@@ -308,6 +308,14 @@ fn print_json(value: serde_json::Value) {
 fn color(c: [u8; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
 }
+fn collection_line(c: &Collection) -> String {
+    let read_only = if c.read_only == Some(true) {
+        "  read-only"
+    } else {
+        ""
+    };
+    format!("  {}  {}  [#{}]{read_only}", c.name, color(c.color), c.id)
+}
 fn print_answer(answer: Answer, json_output: bool) {
     if json_output {
         print_json(serde_json::to_value(answer).unwrap());
@@ -365,12 +373,12 @@ fn print_answer(answer: Answer, json_output: bool) {
         Answer::Collections { calendars, lists } => {
             println!("Calendars:");
             for c in calendars {
-                println!("  {}  {}  [#{}]", c.name, color(c.color), c.id);
+                println!("{}", collection_line(&c));
             }
             println!("Task lists:");
             println!("  Inbox  [#0]");
             for l in lists {
-                println!("  {}  {}  [#{}]", l.name, color(l.color), l.id);
+                println!("{}", collection_line(&l));
             }
         }
         Answer::FocusTimer { timer } => println!("{}", timer.line()),

@@ -489,7 +489,7 @@ impl Data {
             if self.prefs.auto_due {
                 if let Some(tt) = self.task_mut(t.id) {
                     if tt.due.is_none() {
-                        tt.due = Some(start.date());
+                        tt.due_from_scheduling(start.date());
                     }
                 }
             }

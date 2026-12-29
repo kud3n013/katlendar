@@ -1315,3 +1315,102 @@ fn deleting_a_task_that_is_not_there_says_nothing_and_keeps_the_undo() {
     assert!(app.toast.is_none(), "no false message");
     assert_eq!(app.undo.len(), steps, "no step that undoes nothing");
 }
+
+/// The message at the bottom of a window, over this app.
+fn toast_window(app: App) -> egui_kittest::Harness<'static, App> {
+    egui_kittest::Harness::builder()
+        .with_size(egui::vec2(800.0, 300.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .build_ui_state(|ui, app: &mut App| app.dlg_toast_public(ui.ctx()), app)
+}
+
+/// Unscheduling asks about a due date that may have come from scheduling;
+/// one undo takes back the session and the answer.
+#[test]
+fn unscheduling_asks_about_a_due_date_of_nobodys() {
+    use egui_kittest::kittest::Queryable;
+    for (answer, stays) in [("Remove due date", false), ("Keep", true), ("Undo", true)] {
+        let (mut app, tid, sid) = app_with_task();
+        let day = app.data.event(sid).unwrap().start.date();
+        app.data.task_mut(tid).unwrap().due = Some(day);
+        let steps = app.undo.len();
+        app.delete_event(&egui::Context::default(), sid);
+        assert_eq!(app.data.task(tid).unwrap().due, Some(day), "only asked");
+        let mut h = toast_window(app);
+        h.run_steps(3);
+        let said = format!(
+            "Unscheduled, but still due {}.",
+            fmt_date(day, App::now().date())
+        );
+        h.get_by_label(&said);
+        h.get_by_label(answer).click();
+        h.run_steps(3);
+        let app = h.state_mut();
+        assert_eq!(app.data.task(tid).unwrap().due.is_some(), stays, "{answer}");
+        assert_eq!(app.data.event(sid).is_some(), answer == "Undo");
+        if answer == "Undo" {
+            continue;
+        }
+        assert!(app.toast.is_none());
+        let by = app.data.task(tid).unwrap().due_by();
+        assert_eq!(by, stays.then_some(DueBy::Person));
+        assert_eq!(app.undo.len(), steps + 1, "one step");
+        app.do_undo(&egui::Context::default());
+        assert!(app.data.event(sid).is_some());
+        assert_eq!(app.data.task(tid).unwrap().due, Some(day));
+    }
+}
+
+/// A due date that only scheduling gave goes without a question: the
+/// message says so, and its undo brings back both.
+#[test]
+fn unscheduling_takes_schedulings_due_date_along() {
+    use egui_kittest::kittest::Queryable;
+    let (mut app, tid, sid) = app_with_task();
+    app.data.task_mut(tid).unwrap().due = None;
+    let day = app.data.event(sid).unwrap().start.date();
+    app.data.after_task_scheduled(tid, day);
+    app.delete_event(&egui::Context::default(), sid);
+    assert_eq!(app.data.task(tid).unwrap().due, None);
+    let mut h = toast_window(app);
+    h.run_steps(3);
+    h.get_by_label("Session unscheduled; due date removed");
+    assert!(h.query_by_label("Keep").is_none());
+    h.get_by_label("Undo").click();
+    h.run_steps(3);
+    let app = h.state_mut();
+    assert_eq!(app.data.event(sid).unwrap().task_id, Some(tid));
+    assert_eq!(app.data.task(tid).unwrap().due, Some(day));
+    assert_eq!(
+        app.data.task(tid).unwrap().due_by(),
+        Some(DueBy::Scheduling)
+    );
+}
+
+/// "Move due date" and "Keep" of the question's counterpart.
+#[test]
+fn an_answer_to_scheduled_after_its_due_date_says_whose_it_is() {
+    use egui_kittest::kittest::Queryable;
+    for (answer, by) in [
+        ("Move due date", DueBy::Scheduling),
+        ("Keep", DueBy::Person),
+    ] {
+        let (mut app, tid, sid) = app_with_task();
+        let day = app.data.event(sid).unwrap().start.date();
+        app.data.task_mut(tid).unwrap().due = None;
+        app.data.after_task_scheduled(tid, day);
+        let later = day + Duration::days(2);
+        app.snapshot();
+        app.after_task_scheduled(&egui::Context::default(), tid, later);
+        app.commit();
+        let mut h = toast_window(app);
+        h.run_steps(3);
+        h.get_by_label("Scheduled after its due date.");
+        h.get_by_label(answer).click();
+        h.run_steps(3);
+        let t = h.state().data.task(tid).unwrap();
+        let moved = by == DueBy::Scheduling;
+        assert_eq!(t.due, Some(if moved { later } else { day }));
+        assert_eq!(t.due_by(), Some(by), "{answer}");
+    }
+}
