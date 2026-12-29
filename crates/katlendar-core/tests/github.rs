@@ -4,7 +4,7 @@
 //! task outlives the sync.
 
 use chrono::{Duration, NaiveDate, NaiveDateTime};
-use katlendar_core::api::{Command, Refusal};
+use katlendar_core::api::{Command, Outcome, Refusal};
 use katlendar_core::edits::Shadow;
 use katlendar_core::model::*;
 use katlendar_core::sync::{github::GitHub, SyncEngine, Taken};
@@ -539,6 +539,157 @@ fn tasks_from_before_milestones_take_the_date_unless_they_have_one() {
         assert_eq!(a.task("T3").due, day(1, 10), "theirs, although the same");
     }
     assert_eq!(a.task("T1").due, day(1, 20));
+}
+
+/// An issue without a milestone, scheduled for the 22nd, which gives it that
+/// day as its due date; with its task and the block.
+fn scheduled() -> (App, u64, u64) {
+    let mut a = App::new(vec![issue(1, "One")]);
+    a.d.prefs.auto_due = true;
+    let task = a.task("One").id;
+    schedule(&mut a, task);
+    a.sync();
+    a.restart();
+    a.sync();
+    assert_eq!(a.task("One").due_by(), Some(DueBy::Scheduling));
+    let event = a.d.events.iter().find(|e| e.task_id == Some(task));
+    let event = event.unwrap().id;
+    (a, task, event)
+}
+
+fn schedule(a: &mut App, task: u64) {
+    let start = a.now + Duration::days(1);
+    a.run(Command::ScheduleTask { task, start }).unwrap();
+    assert_eq!(a.task("One").due, Some(start.date()));
+}
+
+/// Deletes the block and says what that did to the due date.
+fn unschedule(a: &mut App, id: u64) -> Option<DueLeft> {
+    let done = a.d.run(Command::DeleteEvent { id }, a.now).unwrap();
+    a.shadow.note(&mut a.d);
+    match done {
+        Outcome::EventDeleted { due, .. } => due,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_milestones_date_replaces_one_that_only_scheduling_gave() {
+    // another day than the block's, and the very same one
+    for (at, due) in [
+        ("2027-01-10T00:00:00Z", day(1, 10)),
+        (
+            "2026-12-22T00:00:00Z",
+            NaiveDate::from_ymd_opt(2026, 12, 22),
+        ),
+    ] {
+        let (mut a, task, event) = scheduled();
+        a.change(1, |i| i.milestone = Some((at, true)));
+        a.sync();
+        assert_eq!((a.task("One").due, a.task("One").due_by()), (due, None));
+        // unscheduling takes only scheduling's own dates along
+        let left = unschedule(&mut a, event);
+        assert!(left.is_none_or(|l| !l.removed), "{at}");
+        for _ in 0..2 {
+            a.sync();
+            a.restart();
+            assert_eq!(a.task("One").due, due, "{at}");
+        }
+        // it follows the milestone like any other
+        a.change(1, |i| i.milestone = Some(("2027-01-20T00:00:00Z", true)));
+        a.sync();
+        assert_eq!(a.task("One").due, day(1, 20));
+        a.change(1, |i| i.milestone = None);
+        a.sync();
+        assert_eq!(a.task("One").due, None);
+        // and scheduling may give one again, which a sync leaves alone
+        schedule(&mut a, task);
+        a.sync();
+        assert_eq!(a.task("One").due_by(), Some(DueBy::Scheduling));
+    }
+}
+
+#[test]
+fn unscheduled_before_the_milestone_came_it_takes_the_date_too() {
+    let (mut a, _, event) = scheduled();
+    assert!(unschedule(&mut a, event).unwrap().removed);
+    a.change(1, |i| i.milestone = Some(("2027-01-10T00:00:00Z", true)));
+    a.sync();
+    assert_eq!(a.task("One").due, day(1, 10));
+}
+
+#[test]
+fn a_date_the_person_set_or_removed_outlives_scheduling_and_milestones() {
+    // set over scheduling's
+    let (mut a, task, event) = scheduled();
+    let own = day(2, 1);
+    a.run(Command::SetDue { task, due: own }).unwrap();
+    a.change(1, |i| i.milestone = Some(("2027-01-10T00:00:00Z", true)));
+    a.sync();
+    assert_eq!(unschedule(&mut a, event), None);
+    a.sync();
+    a.restart();
+    a.sync();
+    assert_eq!(a.task("One").due, own);
+    // the milestone's removed, then scheduled, with and without a sync
+    // between: the milestone's does not come back
+    for sync in [true, false] {
+        let mut a = App::new(vec![Issue {
+            milestone: Some(("2027-01-10T00:00:00Z", true)),
+            ..issue(1, "One")
+        }]);
+        a.d.prefs.auto_due = true;
+        let task = a.task("One").id;
+        a.run(Command::SetDue { task, due: None }).unwrap();
+        if sync {
+            a.sync();
+        }
+        schedule(&mut a, task);
+        a.change(1, |i| i.milestone = Some(("2027-01-12T00:00:00Z", true)));
+        for _ in 0..2 {
+            a.sync();
+            a.restart();
+            assert_eq!(a.task("One").due_by(), Some(DueBy::Scheduling));
+        }
+        let event = a.d.events.iter().find(|e| e.task_id == Some(task));
+        let event = event.unwrap().id;
+        assert!(unschedule(&mut a, event).unwrap().removed);
+        a.sync();
+        assert_eq!(a.task("One").due, None);
+    }
+}
+
+#[test]
+fn the_answer_about_a_milestones_date_after_unscheduling_holds() {
+    for remove in [true, false] {
+        // the milestone's date is the day of the block, so it is asked about
+        let (mut a, task, event) = scheduled();
+        a.change(1, |i| i.milestone = Some(("2026-12-22T00:00:00Z", true)));
+        a.sync();
+        let due = a.task("One").due;
+        let left = unschedule(&mut a, event).expect("a question");
+        assert!(!left.removed);
+        // the two answers, as the message gives them
+        let answer = due.filter(|_| !remove);
+        a.run(Command::SetDue { task, due: answer }).unwrap();
+        for _ in 0..2 {
+            a.sync();
+            a.restart();
+            assert_eq!(a.task("One").due, answer);
+        }
+        // it is the person's now, so it stays when the milestone moves
+        a.change(1, |i| i.milestone = Some(("2027-01-20T00:00:00Z", true)));
+        a.sync();
+        assert_eq!(a.task("One").due, answer);
+        // out of the milestone and into another: one that was removed is
+        // forgotten then, one that was kept is still theirs
+        a.change(1, |i| i.milestone = None);
+        a.sync();
+        assert_eq!(a.task("One").due, answer);
+        a.change(1, |i| i.milestone = Some(("2027-03-01T00:00:00Z", true)));
+        a.sync();
+        assert_eq!(a.task("One").due, answer.or(day(3, 1)));
+    }
 }
 
 #[test]

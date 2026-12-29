@@ -164,9 +164,25 @@ fn take_changes(t: &mut Task, was: &Seen, now: &Seen) -> Option<String> {
     // wins: once it is the person's it stays theirs, also when it is the
     // same day as the milestone's. With no date on either side there is
     // nothing to keep, and a later milestone's is taken.
-    let own_due = (was.own_due || t.due != was.due) && (t.due.is_some() || now.due.is_some());
-    if !own_due {
-        t.due = now.due;
+    //
+    // A date that only scheduling gave is no date of the person's and makes
+    // way. Scheduling gives one only where there is none, so if there was a
+    // milestone's before, the person had removed that.
+    let by = t.due_by();
+    let scheduling = by == Some(DueBy::Scheduling);
+    let changed = match by {
+        Some(DueBy::Person) => true,
+        Some(DueBy::Scheduling) => was.due.is_some(),
+        None => t.due != was.due,
+    };
+    let own_due =
+        (was.own_due || changed) && (now.due.is_some() || (t.due.is_some() && !scheduling));
+    if !own_due && (now.due.is_some() || !scheduling) {
+        if scheduling {
+            // also when it is the same day: from now on it is the service's
+            t.due_by = None;
+        }
+        t.due_from_service(now.due);
     }
     if was.title != now.title {
         t.title = now.title.clone();
