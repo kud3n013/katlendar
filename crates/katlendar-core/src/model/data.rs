@@ -581,23 +581,27 @@ impl Data {
             .count()
     }
     /// Removes the events of the event `id`'s repeat that `scope` names,
-    /// it among them; returns how many went.
-    pub fn delete_from_series(&mut self, id: u64, scope: SeriesScope) -> usize {
-        let Some(e) = self.event(id) else { return 0 };
+    /// it among them; returns those that went.
+    pub fn delete_from_series(&mut self, id: u64, scope: SeriesScope) -> Vec<Event> {
+        let Some(e) = self.event(id) else {
+            return vec![];
+        };
         let (series, from) = (e.series, e.start.date());
-        let before = self.events.len();
-        self.events.retain(|e| {
-            let reached = e.id == id
+        let reached = |e: &Event| {
+            e.id == id
                 || (e.series.is_some()
                     && e.series == series
                     && match scope {
                         SeriesScope::This => false,
                         SeriesScope::All => true,
                         SeriesScope::Following => e.start.date() >= from,
-                    });
-            !reached
-        });
-        before - self.events.len()
+                    })
+        };
+        let (gone, stay) = std::mem::take(&mut self.events)
+            .into_iter()
+            .partition(reached);
+        self.events = stay;
+        gone
     }
     /// Saves `new`, the edited event `new.id` that was `base`, to the
     /// events of its repeat that `scope` names. "This and following" makes
@@ -1085,7 +1089,7 @@ impl Data {
             if let Some(place) = f.place {
                 t.place = super::place::from_server(t.place.take(), place);
             }
-            t.due = f.due;
+            t.due_from_service(f.due);
             t.priority = f.priority;
             t.done = f.done;
             t.uid = Some(f.uid);

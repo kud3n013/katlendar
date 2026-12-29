@@ -286,11 +286,17 @@ pub enum Outcome {
     },
     TaskDeleted,
     /// `session`: the event was a task's block, so the task lost a session.
+    /// `due`: what that did to the task's due date, if anything.
     EventDeleted {
         session: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        due: Option<DueLeft>,
     },
+    /// `due` as in `EventDeleted`, for a repeat of a task's blocks.
     SeriesDeleted {
         count: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        due: Option<DueLeft>,
     },
     /// The block `event` was made. `ask_due`: it lies after the task's due
     /// date and the settings say to ask whether the due date moves to it.
@@ -438,6 +444,11 @@ pub struct Collection {
     pub id: u64,
     pub name: String,
     pub color: [u8; 3],
+    /// Commands that put something in it are refused, and in a calendar
+    /// those that change its events too. None when the window that answered
+    /// is older than this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_only: Option<bool>,
 }
 
 /// A subtask as a query shows it.
@@ -487,6 +498,14 @@ pub enum Answer {
 
 /// How a time is written in the messages below.
 const WHEN: &str = "%a, %b %-d, %H:%M";
+
+/// What was deleted, and that the task's due date went with it.
+fn and_due(what: String, due: &Option<DueLeft>) -> String {
+    match due {
+        Some(DueLeft { removed: true, .. }) => trf("{}; due date removed", &[&what]),
+        _ => what,
+    }
+}
 
 impl Outcome {
     /// What the window says about it, if anything.
@@ -539,11 +558,18 @@ impl Outcome {
                 )
             }
             Outcome::TaskDeleted => tr("Task deleted").into(),
-            Outcome::EventDeleted { session: true } => tr("Session unscheduled").into(),
-            Outcome::EventDeleted { session: false } => tr("Event deleted").into(),
-            Outcome::SeriesDeleted { count } => {
-                trn(*count, "Event deleted", "Deleted {} events", &[count])
+            Outcome::EventDeleted { session, due } => {
+                let what = if *session {
+                    tr("Session unscheduled")
+                } else {
+                    tr("Event deleted")
+                };
+                and_due(what.into(), due)
             }
+            Outcome::SeriesDeleted { count, due } => and_due(
+                trn(*count, "Event deleted", "Deleted {} events", &[count]),
+                due,
+            ),
             Outcome::SessionMoved { start } => trf("Moved to {}", &[&start.format(WHEN)]),
             Outcome::FollowUpBooked { start, .. } => trf("Follow-up on {}", &[&start.format(WHEN)]),
             Outcome::SessionSplit {
@@ -709,14 +735,19 @@ impl Data {
             Command::DeleteEvent { id } => {
                 let e = self.event(id).ok_or(Refusal::NotFound)?;
                 self.refuse_locked(e)?;
-                let session = e.task_id.is_some();
+                let gone = e.clone();
                 self.events.retain(|e| e.id != id);
-                Ok(Outcome::EventDeleted { session })
+                Ok(Outcome::EventDeleted {
+                    session: gone.task_id.is_some(),
+                    due: self.after_unscheduled(&[gone]),
+                })
             }
             Command::DeleteFromSeries { id, scope } => {
                 self.refuse_locked(self.event(id).ok_or(Refusal::NotFound)?)?;
+                let gone = self.delete_from_series(id, scope);
                 Ok(Outcome::SeriesDeleted {
-                    count: self.delete_from_series(id, scope),
+                    count: gone.len(),
+                    due: self.after_unscheduled(&gone),
                 })
             }
             Command::ScheduleTask { task, start } => {
@@ -770,6 +801,7 @@ impl Data {
                     None => {
                         let mut n = task;
                         n.detach();
+                        n.own_new_due();
                         self.tasks.insert(0, n);
                     }
                 }
@@ -783,7 +815,9 @@ impl Data {
                 Ok(Outcome::FrameDeleted)
             }
             Command::SetDue { task, due } => {
-                self.task_mut(task).ok_or(Refusal::NotFound)?.due = due;
+                self.task_mut(task)
+                    .ok_or(Refusal::NotFound)?
+                    .choose_due(due);
                 Ok(Outcome::DueSet)
             }
             Command::AddCalendar { name } => {
@@ -910,6 +944,7 @@ impl Data {
                         id: c.id,
                         name: c.name.clone(),
                         color: c.color,
+                        read_only: Some(!c.writable()),
                     })
                     .collect(),
                 lists: self
@@ -919,6 +954,7 @@ impl Data {
                         id: l.id,
                         name: l.name.clone(),
                         color: l.color,
+                        read_only: Some(l.read_only),
                     })
                     .collect(),
             },
@@ -974,7 +1010,7 @@ impl Data {
                 if let Some(left) = t.repeat_end.after_one(new_due).filter(|_| new_due > due) {
                     let mut n = t.clone();
                     n.done = false;
-                    n.due = Some(new_due);
+                    (n.due, n.due_by) = (Some(new_due), None);
                     n.earliest = t.earliest.map(|e| e + (new_due - due));
                     n.repeat_end = left;
                     next = Some(n);
@@ -1137,9 +1173,9 @@ impl Data {
         let (auto_due, due_move) = (self.prefs.auto_due, self.prefs.due_move);
         let t = self.task_mut(task_id)?;
         match t.due {
-            None if auto_due => t.due = Some(day),
+            None if auto_due => t.due_from_scheduling(day),
             Some(due) if day > due => match due_move {
-                DueMove::Always => t.due = Some(day),
+                DueMove::Always => t.due_along(day),
                 DueMove::Never => {}
                 DueMove::Ask => return Some(day),
             },
@@ -1332,26 +1368,27 @@ impl Data {
         // the task's, so its other blocks share it
         ev.calendar = self.task_calendar();
         let color = ev.color.take().or(task.color);
-        self.tasks.insert(
-            0,
-            Task {
-                id: task_id,
-                color,
-                title: ev.title.clone(),
-                notes: ev.notes.clone(),
-                place: ev.place.clone(),
-                duration_min: Some(ev.minutes()),
-                // a repeat counts from the due date: without one, the block's day
-                due: due.or((repeat != Repeat::None).then_some(day)),
-                repeat,
-                repeat_end: if repeat == Repeat::None {
-                    Ends::Never
-                } else {
-                    ends
-                },
-                ..task
+        let mut task = Task {
+            id: task_id,
+            color,
+            title: ev.title.clone(),
+            notes: ev.notes.clone(),
+            place: ev.place.clone(),
+            duration_min: Some(ev.minutes()),
+            repeat,
+            repeat_end: if repeat == Repeat::None {
+                Ends::Never
+            } else {
+                ends
             },
-        );
+            ..task
+        };
+        task.choose_due(due);
+        // a repeat counts from the due date: without one, the block's day
+        if due.is_none() && repeat != Repeat::None {
+            task.due_from_scheduling(day);
+        }
+        self.tasks.insert(0, task);
         ev.task_id = Some(task_id);
         let event = ev.id;
         self.events.push(ev);
@@ -1400,15 +1437,14 @@ impl Data {
                     ev.title = tr("New task").into();
                 }
                 let duration_min = new.duration_min.or(Some(ev.minutes()));
-                self.tasks.insert(
-                    0,
-                    Task {
-                        title: ev.title.clone(),
-                        notes: ev.notes.clone(),
-                        duration_min,
-                        ..new.clone()
-                    },
-                );
+                let mut new = Task {
+                    title: ev.title.clone(),
+                    notes: ev.notes.clone(),
+                    duration_min,
+                    ..new.clone()
+                };
+                new.own_new_due();
+                self.tasks.insert(0, new);
             }
         }
         // a block's name and note are its task's, and so its other blocks'
