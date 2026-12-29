@@ -22,6 +22,7 @@ impl App {
         let late = chrono::NaiveTime::from_hms_opt(22, 58, 0).unwrap();
         let time_w = widest(format!("{} – {}", p.fmt_time(late), p.fmt_time(late)))
             .max(widest(tr("All day").into()))
+            .max(widest(tr("Due").into()))
             .ceil();
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -73,12 +74,43 @@ impl App {
                             let mut evs: Vec<Event> =
                                 self.data.all_day_on(*d).into_iter().cloned().collect();
                             evs.extend(self.data.timed_on(*d).into_iter().cloned());
-                            if evs.is_empty() {
+                            let deadlines = self.calendar_deadlines(*d);
+                            if evs.is_empty() && deadlines.is_empty() {
                                 ui.label(
                                     RichText::new(tr("Nothing planned"))
                                         .size(theme::size::SMALL)
                                         .color(muted),
                                 );
+                            }
+                            for id in deadlines {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = theme::space::ITEM;
+                                    ui.add_sized(
+                                        lead,
+                                        egui::Label::new(RichText::new(icons::FLAG).color(muted)),
+                                    );
+                                    ui.allocate_ui_with_layout(
+                                        vec2(time_w, lead.y),
+                                        Layout::left_to_right(Align::Center),
+                                        |ui| {
+                                            ui.set_min_size(vec2(time_w, lead.y));
+                                            ui.label(RichText::new(tr("Due")).color(muted));
+                                        },
+                                    );
+                                    if let Some(task) = self.data.task(id) {
+                                        let r = crate::controls::pick(
+                                            ui,
+                                            false,
+                                            RichText::new(&task.title),
+                                        );
+                                        if r.clicked() {
+                                            self.peek_task(id, r.rect);
+                                        }
+                                        if r.double_clicked() {
+                                            self.edit_task(id);
+                                        }
+                                    }
+                                });
                             }
                             for e in evs {
                                 ui.horizontal(|ui| {
@@ -194,5 +226,31 @@ mod tests {
             h.run_steps(3);
             assert_eq!(h.state().data.task(task).unwrap().done, done);
         }
+    }
+
+    #[test]
+    fn a_deadline_without_a_session_counts_as_planned() {
+        let mut app = App::new(Some("unused.png".into()));
+        app.view = View::Agenda;
+        app.data.events.clear();
+        let day = app.visible_days()[0];
+        app.data.tasks.truncate(1);
+        let task = &mut app.data.tasks[0];
+        task.done = false;
+        task.choose_due(Some(day));
+        task.title = "File report".into();
+        app.data.prefs.due_on_calendar = true;
+        let mut h = Harness::builder()
+            .with_size(vec2(900.0, 1400.0))
+            .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+            .build_ui_state(|ui, app: &mut App| app.ui_agenda(ui), app);
+        h.run_steps(3);
+        h.get_by_label("Due");
+        h.get_by_label("File report");
+        let empty = h.get_all_by_label("Nothing planned").count();
+        h.state_mut().data.prefs.due_on_calendar = false;
+        h.run_steps(2);
+        assert!(h.query_by_label("Due").is_none());
+        assert_eq!(h.get_all_by_label("Nothing planned").count(), empty + 1);
     }
 }

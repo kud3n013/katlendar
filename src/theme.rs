@@ -135,8 +135,13 @@ pub fn accent_text(accent: Color32, dark: bool) -> Color32 {
     } else {
         (INK, Color32::from_rgb(0xf7, 0xf7, 0xf7))
     };
+    readable_on(accent, text, on)
+}
+
+/// Keep the preferred ink as close as possible on a tinted surface.
+pub fn readable_on(ink: Color32, text: Color32, on: Color32) -> Color32 {
     (0..=20)
-        .map(|i| mix(accent, text, i as f32 / 20.0))
+        .map(|i| mix(ink, text, i as f32 / 20.0))
         .find(|c| contrast(*c, on) >= 4.5)
         .unwrap_or(text)
 }
@@ -429,6 +434,28 @@ mod tests {
                     let c = Color32::from_rgb(r, g, b);
                     assert!(contrast(on(c), c) >= 3.9, "{c:?}");
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn frame_labels_read_over_tinted_days() {
+    for dark in [false, true] {
+        let p = Palette::new(dark);
+        for bg in [p.bg, p.weekend, p.today] {
+            for color in [
+                Color32::WHITE,
+                Color32::BLACK,
+                Color32::from_rgb(25, 190, 195),
+            ] {
+                let wash = if dark {
+                    mix(color, Color32::WHITE, 0.25).gamma_multiply(0.14)
+                } else {
+                    color.gamma_multiply(0.09)
+                };
+                let surface = bg.blend(wash);
+                assert!(contrast(readable_on(p.muted, p.text, surface), surface) >= 4.5);
             }
         }
     }

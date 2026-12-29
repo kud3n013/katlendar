@@ -52,6 +52,12 @@ impl App {
             t.born = now;
             t.until = now + t.life;
         }
+        let paused = t.paused_at.take();
+        if let Some(at) = paused {
+            let pause = now - at;
+            t.until += pause;
+            t.born += pause;
+        }
         if now > t.until {
             self.toast = None;
             return;
@@ -64,7 +70,12 @@ impl App {
         // fades and rises in, fades out
         let a_in = (((now - born) as f32) / motion::NORMAL.secs()).clamp(0.0, 1.0);
         let a_out = (((until - now) as f32) / motion::NORMAL.secs()).clamp(0.0, 1.0);
-        let alpha = a_in.min(a_out);
+        // Hovering during a fade must not freeze a half-visible question.
+        let alpha = if paused.is_some() {
+            1.0
+        } else {
+            a_in.min(a_out)
+        };
         if alpha < 1.0 {
             ctx.request_repaint();
         }
@@ -76,7 +87,7 @@ impl App {
         }
         let accent = self.pal.accent;
         let left = (((until - now) / (until - born).max(0.001)) as f32).clamp(0.0, 1.0);
-        egui::Area::new(ids::toast())
+        let area = egui::Area::new(ids::toast())
             .anchor(
                 Align2::CENTER_BOTTOM,
                 [0.0, -24.0 - lift + (1.0 - a_in) * 16.0],
@@ -85,7 +96,7 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_opacity(alpha);
                 let frame = bar.show(ui, |ui| {
-                    crate::controls::bar_row(ui, 0.0, |ui| {
+                    let contents = |ui: &mut egui::Ui| {
                         if warn {
                             ui.label(
                                 RichText::new(icons::ALERT)
@@ -131,7 +142,13 @@ impl App {
                                 keep = true;
                             }
                         }
-                    });
+                    };
+                    if ask_due.is_some() {
+                        ui.set_max_width((ctx.content_rect().width() - 64.0).max(1.0));
+                        ui.horizontal_wrapped(contents);
+                    } else {
+                        crate::controls::bar_row(ui, 0.0, contents);
+                    }
                 });
                 // the time left shows as a theme-coloured line that runs out
                 {
@@ -146,6 +163,16 @@ impl App {
                     );
                 }
             });
+        if ask_due.is_some()
+            && a_in >= 1.0
+            && (area.response.contains_pointer()
+                || ctx
+                    .memory(|m| m.focused())
+                    .and_then(|id| ctx.read_response(id))
+                    .is_some_and(|r| r.layer_id == area.response.layer_id))
+        {
+            t.paused_at = Some(now);
+        }
         if do_undo {
             self.do_undo(ctx);
         } else if let Some(ask) = ask_due.filter(|_| do_it || keep) {

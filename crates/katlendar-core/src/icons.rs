@@ -6,6 +6,7 @@ pub const MENU: &str = "\u{e115}"; // menu
 pub const CHEVRON_LEFT: &str = "\u{e06e}"; // chevron-left
 pub const CHEVRON_RIGHT: &str = "\u{e06f}"; // chevron-right
 pub const CHEVRON_DOWN: &str = "\u{e06d}"; // chevron-down
+pub const CHEVRON_UP: &str = "\u{e070}"; // chevron-up
 pub const REFRESH: &str = "\u{e145}"; // refresh-cw
 pub const SETTINGS: &str = "\u{e154}"; // settings
 pub const PLUS: &str = "\u{e13d}"; // plus

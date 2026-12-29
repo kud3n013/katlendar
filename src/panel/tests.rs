@@ -13,7 +13,13 @@ fn panel(size: egui::Vec2, open: bool) -> Harness<'static, App> {
         .with_size(size)
         .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
         .with_accessibility_check(false)
-        .build_ui_state(|ui, app: &mut App| app.ui_sidebar(ui), app);
+        .build_ui_state(
+            |ui, app: &mut App| {
+                app.keys(ui.ctx());
+                app.ui_sidebar(ui)
+            },
+            app,
+        );
     h.run_steps(3);
     h
 }
@@ -866,4 +872,34 @@ fn cancel_drops_a_new_list() {
     h.run_steps(3);
     assert!(h.state().new_list_draft.is_none());
     assert_eq!(h.state().data.lists.len(), lists);
+}
+
+#[test]
+fn rail_opens_from_keyboard_and_returns_focus() {
+    let mut h = panel(vec2(500.0, 900.0), false);
+    let id = ids::rail_icon(Shelf::List(0));
+    h.ctx.memory_mut(|m| m.request_focus(id));
+    h.run_steps(2);
+    assert!(h.state().flyer.is_none());
+    for key in [egui::Key::Enter, egui::Key::Space] {
+        h.key_press(key);
+        h.run_steps(6);
+        assert_eq!(h.state().flyer.as_ref().unwrap().shelf, Shelf::List(0));
+        h.hover_at(h.ctx.read_response(id).unwrap().rect.center());
+        h.run_steps(2);
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        assert!(h.state().flyer.is_none());
+        assert!(h.ctx.memory(|m| m.has_focus(id)));
+    }
+}
+
+#[test]
+fn task_actions_are_named_and_focusable_without_hover() {
+    let mut h = panel(vec2(500.0, 1400.0), true);
+    for action in ["Edit task Send the invoice", "Delete task Send the invoice"] {
+        h.get_all_by_label(action).next().unwrap().focus();
+        h.run_steps(2);
+        assert!(h.get_all_by_label(action).any(|n| n.is_focused()));
+    }
 }

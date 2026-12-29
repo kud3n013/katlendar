@@ -1405,12 +1405,42 @@ fn an_answer_to_scheduled_after_its_due_date_says_whose_it_is() {
         app.commit();
         let mut h = toast_window(app);
         h.run_steps(3);
-        h.get_by_label("Scheduled after its due date.");
+        let today = App::now().date();
+        h.get_by_label(&format!(
+            "Scheduled for {}. Due {}.",
+            fmt_date(later, today),
+            fmt_date(day, today)
+        ));
         h.get_by_label(answer).click();
         h.run_steps(3);
         let t = h.state().data.task(tid).unwrap();
         let moved = by == DueBy::Scheduling;
         assert_eq!(t.due, Some(if moved { later } else { day }));
         assert_eq!(t.due_by(), Some(by), "{answer}");
+    }
+}
+
+#[test]
+fn a_due_question_waits_under_pointer_or_keyboard() {
+    use egui_kittest::kittest::Queryable;
+    for keyboard in [false, true] {
+        let (mut app, tid, sid) = app_with_task();
+        let day = app.data.event(sid).unwrap().start.date();
+        app.data.task_mut(tid).unwrap().due = Some(day);
+        app.delete_event(&egui::Context::default(), sid);
+        let mut h = toast_window(app);
+        h.run_steps(3);
+        let keep = h.get_by_label("Keep");
+        if keyboard {
+            keep.focus();
+        } else {
+            keep.hover();
+        }
+        h.run_steps(50);
+        assert!(h.state().toast.is_some());
+        h.get_by_label("Keep").click();
+        h.run_steps(3);
+        assert!(h.state().toast.is_none());
+        assert_eq!(h.state().data.task(tid).unwrap().due, Some(day));
     }
 }

@@ -3,6 +3,22 @@
 
 use super::*;
 
+fn month_range(first: NaiveDate, last: NaiveDate, tiny: bool) -> (String, Option<i32>) {
+    if first.year() != last.year() {
+        let fmt = if tiny { "%b ’%y" } else { "%b %Y" };
+        return (
+            format!("{} – {}", first.format(fmt), last.format(fmt)),
+            None,
+        );
+    }
+    let month = if first.month() != last.month() {
+        format!("{} – {}", first.format("%b"), last.format("%b"))
+    } else {
+        first.format("%B").to_string()
+    };
+    (month, (!tiny).then(|| last.year()))
+}
+
 impl App {
     /// The small month for jumping to a date.
     fn ui_quick_nav(&mut self, ctx: &egui::Context, at: egui::Pos2) {
@@ -186,12 +202,7 @@ impl App {
                             days.last().copied().unwrap_or(self.anchor),
                         ),
                     };
-                    let month = if first.month() != last.month() {
-                        format!("{} – {}", first.format("%b"), last.format("%b"))
-                    } else {
-                        first.format("%B").to_string()
-                    };
-                    let tiny = ui.available_width() < 560.0;
+                    let (month, year) = month_range(first, last, ui.available_width() < 560.0);
                     ui.spacing_mut().item_spacing.x = theme::space::TIGHT;
                     // back, today and forward, beside the dates they move
                     let ctx = ui.ctx().clone();
@@ -231,7 +242,7 @@ impl App {
                     }
                     ui.add_space(theme::space::ITEM);
                     // the dates shown; clicking them opens the small month
-                    let r = self.date_title(ui, &month, (!tiny).then(|| last.year()));
+                    let r = self.date_title(ui, &month, year);
                     if r.clicked() {
                         self.quick_nav = !self.quick_nav;
                     }
@@ -249,4 +260,22 @@ impl App {
     }
 
     // --------------------------------------------------------- task panel
+}
+
+#[test]
+fn new_year_names_both_years() {
+    let first = NaiveDate::from_ymd_opt(2026, 12, 27).unwrap();
+    let last = first + Duration::days(6);
+    assert_eq!(
+        month_range(first, last, false),
+        ("Dec 2026 – Jan 2027".into(), None)
+    );
+    assert_eq!(
+        month_range(first, last, true),
+        ("Dec ’26 – Jan ’27".into(), None)
+    );
+    assert_eq!(
+        month_range(first, first, false),
+        ("December".into(), Some(2026))
+    );
 }
