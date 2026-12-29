@@ -247,6 +247,112 @@ fn the_focus_timer_is_read_and_controlled_over_mcp() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// Every object a schema describes that names its fields takes no others.
+fn assert_closed(tool: &str, schema: &serde_json::Value) {
+    if schema.get("properties").is_some_and(|p| p.is_object()) {
+        assert_eq!(schema["additionalProperties"], false, "{tool}: {schema}");
+    }
+    match schema {
+        serde_json::Value::Object(o) => o.values().for_each(|v| assert_closed(tool, v)),
+        serde_json::Value::Array(a) => a.iter().for_each(|v| assert_closed(tool, v)),
+        _ => {}
+    }
+}
+
+/// Goes over the tools the server lists, so one added later without
+/// `deny_unknown_fields` fails here.
+#[test]
+fn every_tool_refuses_an_argument_it_does_not_know() {
+    let root = std::env::temp_dir().join(format!(
+        "katlendar-mcp-unknown-{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let data_file = root.join("data/katlendar/data.json");
+    let config_file = root.join("config/katlendar/config.json");
+    let mut data = Data::sample(chrono::NaiveDate::from_ymd_opt(2026, 12, 14).unwrap());
+    data.events.clear();
+    data.lists[0].read_only = true;
+    data.save_to(&data_file, &config_file);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_katlendar-mcp"))
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_RUNTIME_DIR", root.join("runtime"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let mut ask = |lines: String| -> serde_json::Value {
+        writeln!(input, "{lines}").unwrap();
+        let mut line = String::new();
+        output.read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    };
+    ask(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}"#.into());
+    let listed = ask(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#.into());
+    let mut call = |params: serde_json::Value| -> serde_json::Value {
+        ask(
+            json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": params})
+                .to_string(),
+        )
+    };
+    let before = std::fs::read(&data_file).unwrap();
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert!(tools.len() > 30, "{}", tools.len());
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        let schema = &tool["inputSchema"];
+        let known = schema["properties"].as_object();
+        let known = known.unwrap_or_else(|| panic!("{name} lists no properties"));
+        assert_closed(name, schema);
+        let reply = call(json!({"name": name, "arguments": {"no_such_argument": 1}}));
+        assert_eq!(reply["result"]["isError"], true, "{name}: {reply}");
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+        for said in known.keys().map(String::as_str).chain(["no_such_argument"]) {
+            assert!(text.contains(&format!("`{said}`")), "{name}: {text}");
+        }
+    }
+    // beside right ones too
+    let misspelt = json!({"title": "Misspelt", "minutes": 30});
+    let reply = call(json!({"name": "create_task", "arguments": misspelt}));
+    let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("`minutes`") && text.contains("`duration`"));
+    assert_eq!(
+        std::fs::read(&data_file).unwrap(),
+        before,
+        "nothing changed"
+    );
+
+    // no arguments at all, and null for those that may be left out
+    let mut answer = |params: serde_json::Value| -> serde_json::Value {
+        let reply = call(params);
+        let text = reply["result"]["content"][0]["text"].as_str();
+        serde_json::from_str(text.unwrap_or_else(|| panic!("{reply}"))).unwrap()
+    };
+    let said = answer(json!({"name": "collections"}));
+    assert_eq!(said["lists"][0]["read_only"], true, "{said}");
+    assert_eq!(said["lists"][1]["read_only"], false, "{said}");
+    let said = answer(json!({"name": "focus_timer", "arguments": {}}));
+    assert_eq!(said["state"], "off", "{said}");
+    let said = answer(json!({"name": "start_focus_timer"}));
+    assert_eq!(said["refusal"]["refusal"], "nothing_planned_now", "{said}");
+    let nulls = json!({"title": "Nulls", "notes": null, "due": null, "earliest": null,
+        "duration": null, "priority": null, "list": null, "tags": null, "start": null});
+    let said = answer(json!({"name": "create_task", "arguments": nulls}));
+    assert_eq!(said["ok"], true, "{said}");
+
+    drop(input);
+    assert!(child.wait().unwrap().success());
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[test]
 #[ignore = "pending MCP client wiring through shared GUI-first agent client"]
 fn mcp_reads_and_writes_through_live_gui_ipc_before_store_fallback() {

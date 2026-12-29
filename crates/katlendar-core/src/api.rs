@@ -444,6 +444,11 @@ pub struct Collection {
     pub id: u64,
     pub name: String,
     pub color: [u8; 3],
+    /// Commands that put something in it are refused, and in a calendar
+    /// those that change its events too. None when the window that answered
+    /// is older than this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_only: Option<bool>,
 }
 
 /// A subtask as a query shows it.
@@ -939,6 +944,7 @@ impl Data {
                         id: c.id,
                         name: c.name.clone(),
                         color: c.color,
+                        read_only: Some(!c.writable()),
                     })
                     .collect(),
                 lists: self
@@ -948,6 +954,7 @@ impl Data {
                         id: l.id,
                         name: l.name.clone(),
                         color: l.color,
+                        read_only: Some(l.read_only),
                     })
                     .collect(),
             },

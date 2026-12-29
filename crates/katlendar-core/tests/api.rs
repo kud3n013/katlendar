@@ -136,6 +136,80 @@ fn commands_and_answers_travel_as_json() {
         .contains("\"answer\":\"collections\""));
 }
 
+/// What `collections` calls read-only is what the commands refuse.
+#[test]
+fn read_only_collections_are_those_that_refuse() {
+    let mut d = Data::sample(day());
+    // subscribed, synced and read-only there, synced, and one's own
+    d.calendars[0].url = Some("https://example.test/feed.ics".into());
+    d.calendars[1].account = Some(900);
+    d.calendars[1].read_only = true;
+    d.calendars[2].account = Some(900);
+    d.lists[0].account = Some(900);
+    d.lists[0].read_only = true;
+    let Answer::Collections { calendars, lists } = d.ask(Query::Collections) else {
+        panic!()
+    };
+    let marks = |all: &[Collection]| all.iter().map(|c| c.read_only).collect::<Vec<_>>();
+    assert_eq!(
+        marks(&calendars)[..3],
+        [Some(true), Some(true), Some(false)]
+    );
+    assert_eq!(marks(&lists)[..2], [Some(true), Some(false)]);
+    for c in calendars {
+        let request = EventRequest {
+            title: "Probe".into(),
+            start: at(9, 0),
+            end: at(10, 0),
+            calendar: Some(c.id),
+            all_day: false,
+            notes: String::new(),
+        };
+        let said = d.run(Command::CreateEvent { request }, at(9, 0));
+        let refused = said == Err(Refusal::InvalidCalendar);
+        assert_eq!(c.read_only, Some(refused), "{}: {said:?}", c.name);
+    }
+    for l in lists {
+        let request = TaskRequest {
+            title: "Probe".into(),
+            list: Some(l.id),
+            ..Default::default()
+        };
+        let said = d.run(Command::CreateTask { request }, at(9, 0));
+        let refused = said == Err(Refusal::InvalidList);
+        assert_eq!(l.read_only, Some(refused), "{}: {said:?}", l.name);
+    }
+}
+
+/// The window and the helper programs can be of different versions.
+#[test]
+fn collections_are_read_across_versions() {
+    let old = r#"{"answer":"collections","calendars":[{"id":1,"name":"Main","color":[1,2,3]}],"lists":[]}"#;
+    let answer: Answer = serde_json::from_str(old).unwrap();
+    let Answer::Collections { calendars, .. } = &answer else {
+        panic!()
+    };
+    assert_eq!(calendars[0].read_only, None, "not known, so not claimed");
+    assert_eq!(serde_json::to_string(&answer).unwrap(), old);
+
+    // `Collection` as it was before the field
+    #[derive(serde::Deserialize)]
+    struct Old {
+        id: u64,
+        name: String,
+        color: [u8; 3],
+    }
+    let new = Collection {
+        read_only: Some(true),
+        ..calendars[0].clone()
+    };
+    let text = serde_json::to_string(&new).unwrap();
+    assert!(text.contains(r#""read_only":true"#), "{text}");
+    let read: Old = serde_json::from_str(&text).unwrap();
+    assert_eq!((read.id, read.name.as_str()), (1, "Main"));
+    assert_eq!(read.color, [1, 2, 3]);
+}
+
 #[test]
 fn a_store_saves_each_change_and_keeps_one_writer() {
     let dir = std::env::temp_dir().join(format!("katlendar-store-{}", std::process::id()));
