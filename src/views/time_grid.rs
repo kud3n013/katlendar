@@ -138,7 +138,7 @@ impl App {
         }
         self.snapshot();
         if let Some(t) = self.data.task_mut(tid) {
-            t.due = Some(d);
+            t.choose_due(Some(d));
         }
         self.commit();
         self.say(
@@ -158,7 +158,7 @@ impl App {
         }
         self.snapshot();
         if let Some(t) = self.data.task_mut(tid) {
-            t.due = Some(day);
+            t.choose_due(Some(day));
         }
         self.data.order_deadlines(day, order);
         self.commit();

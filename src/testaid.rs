@@ -143,6 +143,9 @@ pub struct Aids {
     pub unsaved: Option<String>,
     /// `KATLENDAR_SAY=<text>`: that message shows *(picture)*
     pub say: Option<String>,
+    /// `KATLENDAR_DUE=move|remove|removed`: a task was just put after its due
+    /// date, or unscheduled with a due date that may go or went *(picture)*
+    pub due: Option<String>,
     /// `KATLENDAR_UPDATE=<version>`: the notice that that version is out *(picture)*
     pub update: Option<String>,
     /// `KATLENDAR_PACMAN=1` with it: as a copy pacman installed words it *(picture)*
@@ -241,6 +244,7 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         ask_remove: set("ASK_REMOVE"),
         unsaved: set("UNSAVED"),
         say: set("SAY"),
+        due: set("DUE"),
         update: set("UPDATE"),
         pacman: set("PACMAN").is_some(),
         repeat: set("REPEAT"),
