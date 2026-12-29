@@ -522,6 +522,7 @@ mod tests {
                     id: 1,
                     name: "Main".into(),
                     color: [1, 2, 3],
+                    read_only: Some(true),
                 }],
                 lists: vec![],
             }),
@@ -545,6 +546,7 @@ mod tests {
         let (status, body) = route(&get("/v1/collections", true), TOKEN, day(), &echo);
         assert_eq!(status, 200);
         assert_eq!(body["calendars"][0]["name"], "Main");
+        assert_eq!(body["calendars"][0]["read_only"], true);
     }
 
     #[test]

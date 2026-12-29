@@ -14,7 +14,15 @@ use rmcp::{
 };
 use serde::{Deserialize, Serialize};
 
+// Every tool's arguments deny unknown fields, those of a tool that takes none
+// too: an argument passed over would leave the agent believing it was heard.
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+// clients expect `properties` in every schema, and an empty struct has none
+#[schemars(extend("properties" = {}))]
+pub struct NoArgs {}
+#[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct AgendaArgs {
     /// ISO date, for example 2026-12-12.
     pub from: String,
@@ -22,6 +30,7 @@ pub struct AgendaArgs {
     pub days: u32,
 }
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TasksArgs {
     /// Optional task-list id.
     pub list: Option<u64>,
@@ -29,11 +38,11 @@ pub struct TasksArgs {
     pub open: bool,
 }
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct IdArgs {
     /// The task or event id.
     pub id: u64,
 }
-// the task may be left out, so a misspelt name would start another one
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StartFocusTimerArgs {
@@ -41,6 +50,7 @@ pub struct StartFocusTimerArgs {
     pub task: Option<u64>,
 }
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TaskFocusTimerArgs {
     /// The task id.
     pub task: u64,
@@ -48,6 +58,7 @@ pub struct TaskFocusTimerArgs {
     pub on: bool,
 }
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ScheduleArgs {
     /// The task id.
     pub task: u64,
@@ -55,6 +66,7 @@ pub struct ScheduleArgs {
     pub start: String,
 }
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct DueArgs {
     /// The task id.
     pub task: u64,
@@ -62,6 +74,7 @@ pub struct DueArgs {
     pub due: Option<String>,
 }
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SubtaskArgs {
     /// The task id.
     pub task: u64,
@@ -71,6 +84,7 @@ pub struct SubtaskArgs {
     pub done: bool,
 }
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct MoveSubtaskArgs {
     /// The task id.
     pub task: u64,
@@ -86,6 +100,7 @@ pub struct MoveSubtaskArgs {
     pub under: Option<usize>,
 }
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct AddSubtaskArgs {
     /// The task id.
     pub task: u64,
@@ -99,11 +114,13 @@ pub struct AddSubtaskArgs {
     pub under: Option<usize>,
 }
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SubtasksArgs {
     /// The task id.
     pub task: u64,
 }
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct DeleteSubtaskArgs {
     /// The task id.
     pub task: u64,
@@ -111,6 +128,7 @@ pub struct DeleteSubtaskArgs {
     pub index: usize,
 }
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct RenameTaskArgs {
     /// The task id.
     pub id: u64,
@@ -118,6 +136,7 @@ pub struct RenameTaskArgs {
     pub title: String,
 }
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct RenameSubtaskArgs {
     /// The task id.
     pub task: u64,
@@ -127,6 +146,7 @@ pub struct RenameSubtaskArgs {
     pub text: String,
 }
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct MoveTaskArgs {
     /// The task to move.
     pub id: u64,
@@ -138,11 +158,13 @@ pub struct MoveTaskArgs {
     pub list: Option<u64>,
 }
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct NameArgs {
     /// Name to add.
     pub name: String,
 }
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct PlanArgs {
     /// Optional task-list id; omit to plan all open tasks.
     pub list: Option<u64>,
@@ -150,6 +172,7 @@ pub struct PlanArgs {
     pub now: Option<String>,
 }
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct FreeTimeArgs {
     /// Local date and time to search from.
     pub from: String,
@@ -159,6 +182,7 @@ pub struct FreeTimeArgs {
     pub task: Option<u64>,
 }
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CreateTaskArgs {
     /// Task title.
     pub title: String,
@@ -180,6 +204,7 @@ pub struct CreateTaskArgs {
     pub start: Option<String>,
 }
 #[derive(Debug, Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CreateEventArgs {
     /// Event title.
     pub title: String,
@@ -399,9 +424,12 @@ impl KatlendarMcp {
     }
     #[tool(
         name = "collections",
-        description = "Read calendar and task-list ids, names, and colours before issuing mutations."
+        description = "Read calendar and task-list ids, names, colours and read_only before issuing mutations. read_only true: events can't be created, changed or deleted in that calendar, and tasks can't be created in or moved to that list; such a call is refused. A window older than this server leaves read_only out."
     )]
-    pub async fn collections(&self) -> Result<CallToolResult, McpError> {
+    pub async fn collections(
+        &self,
+        Parameters(NoArgs {}): Parameters<NoArgs>,
+    ) -> Result<CallToolResult, McpError> {
         Self::query(Query::Collections)
     }
     #[tool(
@@ -483,7 +511,7 @@ impl KatlendarMcp {
     }
     #[tool(
         name = "delete_event",
-        description = "Delete one event or unschedule one task session. Mutating; locked/read-only events return a structured refusal."
+        description = "Delete one event or unschedule one task session. Mutating; locked/read-only events return a structured refusal. After a task's last session, the outcome's due says what became of its due date (day): with removed true it went too, as only scheduling had set it; with removed false it is still there and may be left over from scheduling, so ask the user whether to clear it with set_due."
     )]
     pub async fn delete_event(
         &self,
@@ -829,7 +857,10 @@ impl KatlendarMcp {
         name = "focus_timer",
         description = "Read the focus timer: state (off, work or break), paused, task id and title, block (the event id it lasts as long as), round, until (UTC, when this part ends), left_s and length_s (seconds left of this part, and its length), ends (UTC, when the block ends), worked_s (seconds worked on the task in all) and planned_min. enabled is false when the timer is turned off in the settings. rev goes up with every change. Read-only."
     )]
-    pub async fn focus_timer(&self) -> Result<CallToolResult, McpError> {
+    pub async fn focus_timer(
+        &self,
+        Parameters(NoArgs {}): Parameters<NoArgs>,
+    ) -> Result<CallToolResult, McpError> {
         Self::query(Query::FocusTimer {
             now: Local::now().naive_local(),
         })
@@ -848,28 +879,40 @@ impl KatlendarMcp {
         name = "pause_focus_timer",
         description = "Pause the focus timer. Mutating; pausing a paused one changes nothing. Returns the timer, or a no_timer refusal when none is on. A paused timer still ends when its block does."
     )]
-    pub async fn pause_focus_timer(&self) -> Result<CallToolResult, McpError> {
+    pub async fn pause_focus_timer(
+        &self,
+        Parameters(NoArgs {}): Parameters<NoArgs>,
+    ) -> Result<CallToolResult, McpError> {
         Self::focus(FocusAction::Pause)
     }
     #[tool(
         name = "continue_focus_timer",
         description = "Continue the paused focus timer with the time it had left. Mutating; a running one is left as it is. Returns the timer, or a no_timer refusal when none is on."
     )]
-    pub async fn continue_focus_timer(&self) -> Result<CallToolResult, McpError> {
+    pub async fn continue_focus_timer(
+        &self,
+        Parameters(NoArgs {}): Parameters<NoArgs>,
+    ) -> Result<CallToolResult, McpError> {
         Self::focus(FocusAction::Continue)
     }
     #[tool(
         name = "skip_break",
         description = "End the focus timer's break and start the next round of work. Mutating; returns the timer, or a no_break refusal while work is on."
     )]
-    pub async fn skip_break(&self) -> Result<CallToolResult, McpError> {
+    pub async fn skip_break(
+        &self,
+        Parameters(NoArgs {}): Parameters<NoArgs>,
+    ) -> Result<CallToolResult, McpError> {
         Self::focus(FocusAction::SkipBreak)
     }
     #[tool(
         name = "stop_focus_timer",
         description = "Stop the focus timer. It does not start by itself again in the blocks that are on now. Mutating; the task stays open (tick it off with toggle_task, which ends its timer too). Returns the timer."
     )]
-    pub async fn stop_focus_timer(&self) -> Result<CallToolResult, McpError> {
+    pub async fn stop_focus_timer(
+        &self,
+        Parameters(NoArgs {}): Parameters<NoArgs>,
+    ) -> Result<CallToolResult, McpError> {
         Self::focus(FocusAction::Stop)
     }
     #[tool(

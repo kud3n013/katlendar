@@ -316,20 +316,22 @@ impl App {
         }
         let id = self.data.new_id();
         let start = q.start(now);
-        self.data.tasks.insert(
-            0,
-            Task {
-                id,
-                title: q.title,
-                repeat: q.repeat,
-                due: q.due,
-                priority: q.priority,
-                duration_min: q.duration_min,
-                tags: q.tags,
-                list,
-                ..Default::default()
-            },
-        );
+        let mut task = Task {
+            id,
+            title: q.title,
+            repeat: q.repeat,
+            priority: q.priority,
+            duration_min: q.duration_min,
+            tags: q.tags,
+            list,
+            ..Default::default()
+        };
+        // of "fri 15:00" it can't be told whether friday is a deadline too
+        match start {
+            Some(_) => task.due = q.due,
+            None => task.choose_due(q.due),
+        }
+        self.data.tasks.insert(0, task);
         if let Some(start) = start {
             self.place_task(ctx, id, start);
         }
