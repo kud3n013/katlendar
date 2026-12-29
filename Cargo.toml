@@ -39,7 +39,7 @@ zbus = { version = "5", default-features = false, features = ["async-io", "block
 
 # the tray icon on Windows and macOS
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
-tray-icon = { version = "0.27.0", default-features = false }
+tray-icon = { version = "0.29.0", default-features = false }
 
 # toast notifications
 [target.'cfg(windows)'.dependencies]
