@@ -132,7 +132,9 @@ impl Data {
         if let Some(j) = at(self, new) {
             let other = self.tasks.remove(j);
             if let Some(t) = self.task_mut(id) {
-                t.due = t.due.or(other.due);
+                if t.due.is_none() {
+                    (t.due, t.due_by) = (other.due, other.due_by);
+                }
                 t.duration_min = t.duration_min.or(other.duration_min);
                 t.earliest = t.earliest.or(other.earliest);
                 if t.priority == 0 {

@@ -70,9 +70,21 @@ fn an_id_that_matches_nothing_is_refused_over_mcp() {
     let config_file = config_home.join("katlendar/config.json");
     std::fs::create_dir_all(data_file.parent().unwrap()).unwrap();
     std::fs::create_dir_all(config_file.parent().unwrap()).unwrap();
-    let data = Data::sample(chrono::NaiveDate::from_ymd_opt(2026, 12, 14).unwrap());
+    let mut data = Data::sample(chrono::NaiveDate::from_ymd_opt(2026, 12, 14).unwrap());
+    let (task, given, unknown) = (data.tasks[0].id, data.tasks[1].id, data.tasks[2].id);
+    let noon = chrono::NaiveDate::from_ymd_opt(2026, 12, 16)
+        .unwrap()
+        .and_hms_opt(12, 0, 0)
+        .unwrap();
+    data.events.retain(|e| e.task_id.is_none());
+    for id in [given, unknown] {
+        let t = data.task_mut(id).unwrap();
+        (t.due, t.done, t.repeat) = (None, false, Default::default());
+        data.place_task(id, noon).unwrap();
+    }
+    // as in data from before it was kept who set a date
+    data.task_mut(unknown).unwrap().due_by = None;
     data.save_to(&data_file, &config_file);
-    let task = data.tasks[0].id;
     let event = data.events.iter().find(|e| e.task_id.is_none()).unwrap().id;
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_katlendar-mcp"))
@@ -112,6 +124,25 @@ fn an_id_that_matches_nothing_is_refused_over_mcp() {
         let said = call(tool, json!({"list": 99_999}));
         assert_eq!(said["refusal"]["refusal"], "invalid_list", "{said}");
     }
+    // unscheduling says what became of the task's due date
+    for (id, removed) in [(given, true), (unknown, false)] {
+        let session = data.events.iter().find(|e| e.task_id == Some(id)).unwrap();
+        let said = call("delete_event", json!({ "id": session.id }));
+        assert_eq!(said["ok"], true, "{said}");
+        assert_eq!(
+            said["result"]["due"],
+            json!({"task": id, "day": session.start.date(), "removed": removed}),
+            "{said}"
+        );
+    }
+    let said = call("tasks", json!({ "open": false }));
+    let due = |id: u64| {
+        let all = said["tasks"].as_array().unwrap_or_else(|| panic!("{said}"));
+        all.iter().find(|t| t["id"] == id).unwrap()["due"].clone()
+    };
+    assert!(due(given).is_null());
+    assert!(due(unknown).is_string(), "only a question");
+
     let said = call("delete_task", json!({ "id": task }));
     assert_eq!(said["ok"], true, "{said}");
     assert_eq!(said["result"]["outcome"], "task_deleted");

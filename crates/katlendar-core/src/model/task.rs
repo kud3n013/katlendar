@@ -13,6 +13,10 @@ pub struct Task {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<Place>,
     pub due: Option<NaiveDate>,
+    /// Who gave it the due date named here; it counts only while that is
+    /// still its due date ([`Task::due_by`]). Never sent to a server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_by: Option<(NaiveDate, DueBy)>,
     /// 0 none, 1-3 high, 4-5 medium, 6-9 low
     pub priority: u8,
     pub duration_min: Option<i64>,
@@ -284,7 +288,9 @@ impl Task {
         self.title = n.title;
         self.notes = n.notes;
         self.place = n.place;
-        self.due = n.due;
+        if self.due != n.due {
+            self.choose_due(n.due);
+        }
         self.priority = n.priority;
         self.duration_min = n.duration_min;
         self.done = n.done;

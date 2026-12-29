@@ -511,7 +511,7 @@ impl KatlendarMcp {
     }
     #[tool(
         name = "delete_event",
-        description = "Delete one event or unschedule one task session. Mutating; locked/read-only events return a structured refusal."
+        description = "Delete one event or unschedule one task session. Mutating; locked/read-only events return a structured refusal. After a task's last session, the outcome's due says what became of its due date (day): with removed true it went too, as only scheduling had set it; with removed false it is still there and may be left over from scheduling, so ask the user whether to clear it with set_due."
     )]
     pub async fn delete_event(
         &self,

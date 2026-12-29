@@ -368,6 +368,15 @@ impl TaskEdit {
     }
 }
 
+/// A question about a task's due date, asked in the message at the bottom.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AskDue {
+    /// it was put on a later day: does its due date move there?
+    Move { task: u64, day: NaiveDate },
+    /// it was unscheduled: does its due date go too?
+    Remove { task: u64 },
+}
+
 pub struct Toast {
     pub text: String,
     /// how long it shows, in seconds from its first draw
@@ -375,7 +384,7 @@ pub struct Toast {
     /// when it goes; set on first draw
     pub until: f64,
     pub undo: bool,
-    pub move_due: Option<(u64, NaiveDate)>,
+    pub ask_due: Option<AskDue>,
     /// something went wrong or was refused: drawn with a warning sign
     pub warn: bool,
     /// when it appeared (set on first draw), for the fade
@@ -1203,6 +1212,9 @@ impl App {
                 .find(|t| t.title.contains(title.as_str()))
                 .map(|t| t.id);
         }
+        if let Some(what) = app.shot.as_ref().and(aid.due.as_deref()) {
+            app.demo_due(what);
+        }
         if let Some(v) = app.shot.as_ref().and(aid.update.as_ref()) {
             app.update = crate::update::Check::Found(crate::update::Release {
                 version: v.clone(),
@@ -1324,7 +1336,7 @@ impl App {
             life: if undo { grace } else { 4.0 },
             until: f64::INFINITY,
             undo,
-            move_due: None,
+            ask_due: None,
             warn: false,
             born: -1.0,
             at: ctx.viewport_id(),
@@ -1355,7 +1367,7 @@ impl App {
             life: 5.0,
             until: f64::INFINITY,
             undo: false,
-            move_due: None,
+            ask_due: None,
             warn: true,
             born: -1.0,
             at: ctx.viewport_id(),
@@ -2065,6 +2077,7 @@ impl App {
             self.selected = None;
         }
         self.tell(ctx, &r);
+        self.ask_due_left(ctx, &r);
     }
 
     pub fn delete_event(&mut self, ctx: &egui::Context, id: u64) {
@@ -2073,6 +2086,7 @@ impl App {
             self.selected = None;
         }
         self.tell(ctx, &r);
+        self.ask_due_left(ctx, &r);
     }
 
     /// Ticks or unticks a task. A task whose due date repeats leaves a
@@ -2118,15 +2132,59 @@ impl App {
         }
     }
 
+    /// The messages about a due date, for a picture: `KATLENDAR_DUE`.
+    fn demo_due(&mut self, what: &str) {
+        let ctx = egui::Context::default();
+        let day = Self::now().date();
+        let open = |t: &&Task| !t.done && t.repeat == Repeat::None;
+        let free = |t: &&Task| open(t) && !self.data.task_is_scheduled(t.id);
+        let Some(id) = self.data.tasks.iter().find(free).map(|t| t.id) else {
+            return;
+        };
+        let due = match what {
+            "move" => day.pred_opt(),
+            "remove" => Some(day),
+            _ => None,
+        };
+        if let Some(t) = self.data.task_mut(id) {
+            (t.due, t.due_by) = (due, None);
+        }
+        self.schedule_task(&ctx, id, day.and_hms_opt(12, 0, 0).unwrap());
+        if let Some(event) = self.selected.filter(|_| what != "move") {
+            self.delete_event(&ctx, event);
+        }
+    }
+
     /// Asks whether a task's due date moves to the later day it was put on.
     fn ask_due(&mut self, ctx: &egui::Context, task_id: u64, day: Option<NaiveDate>) {
         let Some(day) = day else { return };
+        let ask = AskDue::Move { task: task_id, day };
+        self.ask_about_due(ctx, tr("Scheduled after its due date.").into(), ask);
+    }
+
+    /// After a task was unscheduled and kept a due date that may have come
+    /// from scheduling it: asks whether that goes too.
+    fn ask_due_left(&mut self, ctx: &egui::Context, r: &Result<Outcome, Refusal>) {
+        let (Ok(Outcome::EventDeleted { due, .. }) | Ok(Outcome::SeriesDeleted { due, .. })) = r
+        else {
+            return;
+        };
+        if let Some(d) = due.filter(|d| !d.removed) {
+            let day = fmt_date(d.day, Self::now().date());
+            let text = trf("Unscheduled, but still due {}.", &[&day]);
+            self.ask_about_due(ctx, text, AskDue::Remove { task: d.task });
+        }
+    }
+
+    fn ask_about_due(&mut self, ctx: &egui::Context, text: String, ask: AskDue) {
+        // unscheduling could be undone from its message before it asked
+        let undo = matches!(ask, AskDue::Remove { .. }) && self.data.prefs.undo_grace_s > 0;
         self.toast = Some(Toast {
-            text: tr("Scheduled after its due date.").into(),
+            text,
             life: 10.0,
             until: f64::INFINITY,
-            undo: false,
-            move_due: Some((task_id, day)),
+            undo,
+            ask_due: Some(ask),
             warn: true,
             born: -1.0,
             at: ctx.viewport_id(),
