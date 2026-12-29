@@ -568,8 +568,9 @@ impl GitHub {
     }
 
     /// What reviewers want changed in `pull`, which is at `v`. Each one's
-    /// last word counts; a comment is none, and a dismissed review asks for
-    /// nothing any more.
+    /// last word counts, and a dismissed review asks for nothing any more. A
+    /// comment is no such word: someone who was asked to look again and only
+    /// comments still wants the changes, and it is the author's turn again.
     fn changes(&self, v: &Value, pull: &Value) -> Result<Changes, SyncError> {
         let url = v["pull_request"]["url"].as_str().ok_or_else(unread)?;
         // the oldest first

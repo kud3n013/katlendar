@@ -1464,6 +1464,32 @@ fn ones_own_pull_request_comes_in_when_changes_are_wanted() {
 }
 
 #[test]
+fn a_new_review_that_only_comments_makes_it_the_authors_turn_again() {
+    let mut a = App::new(vec![own(2, "Mine")]);
+    a.says(2, 5, "CHANGES_REQUESTED");
+    a.sync();
+    let id = a.plan("Mine");
+    for _ in 0..2 {
+        a.change(2, |i| i.others = vec![5]);
+        a.sync();
+        a.planned("Mine", id);
+        assert!(a.task("Mine").done);
+        // it answers the request, but takes nothing back
+        a.says(2, 5, "COMMENTED");
+        for _ in 0..2 {
+            a.sync();
+            a.restart();
+            a.planned("Mine", id);
+            assert!(!a.task("Mine").done);
+        }
+    }
+    a.says(2, 5, "APPROVED");
+    a.sync();
+    a.planned("Mine", id);
+    assert!(a.task("Mine").done);
+}
+
+#[test]
 fn changes_that_are_dealt_with_in_any_way_end_the_task() {
     type Change = fn(&mut Issue);
     let ways: [(&str, Change); 5] = [
