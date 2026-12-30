@@ -1099,6 +1099,9 @@ impl App {
                     Some(*id),
                 );
             }
+            if self.data.is_bare() {
+                self.first_steps(ui);
+            }
             if !done_ids.is_empty() {
                 divider(ui);
                 self.section(

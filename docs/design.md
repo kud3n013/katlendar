@@ -328,6 +328,9 @@ view a dot. The calendars menu
   layers icon until a sync works. Its tooltip names each account or calendar, why, and when it was
   last read; a click opens Settings › Calendars. An error is said in plain words; its technical
   part stands on a second line (`sync::plain`), shown only in a tooltip there.
+- **The examples line** stands under the toolbar from a first start until the person answers: an
+  outlined row with "These are examples.", Start empty, Connect a calendar and Keep them. An empty
+  app names its first steps under the panel's lists instead (`src/first.rs`).
 - **The focus timer** stands before the layers icon on a `fill` ground, only while it runs or
   has just run out: the task's tick box and name, a ring that fills, the time left in whole
   minutes (seconds only in the last one), pause, and its menu, which can also turn it off. Where
