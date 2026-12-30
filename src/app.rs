@@ -8,6 +8,10 @@ use chrono::{Datelike, Duration, Local, Months, NaiveDate, NaiveDateTime};
 use eframe::egui;
 use std::path::PathBuf;
 
+/// How long after a task was let go on the calendar, in minutes, letting it
+/// go again puts that drop right rather than starting anew.
+const PUT_RIGHT_MIN: i64 = 2;
+
 pub enum Drag {
     Create { anchor: NaiveDateTime, draft: Event },
     Move { id: u64, grab_min: i64 },
@@ -440,6 +444,9 @@ pub struct App {
     /// a task's name, or one of its subtasks, being changed in place in
     /// the task panel
     pub renaming: Option<crate::panel::Renaming>,
+    /// the block a task let go on the calendar has there, and when that was,
+    /// while nothing else was changed since
+    pub dropped: Option<(u64, NaiveDateTime)>,
     /// the deadline lifted off the calendar's all-day rows, when that is
     /// what `drag_task` carries
     pub drag_due: Option<u64>,
@@ -926,6 +933,7 @@ impl App {
             peek: None,
             drag: None,
             drag_task: None,
+            dropped: None,
             drag_to: None,
             drag_next: None,
             renaming: None,
@@ -1294,6 +1302,7 @@ impl App {
     /// is what undo takes back. A change without a snapshot before it, such
     /// as a setting, is no step, and undo leaves it alone.
     pub fn snapshot(&mut self) {
+        self.dropped = None;
         self.settle();
         self.undo.push(self.data.clone());
         if self.undo.len() > 50 {
@@ -2213,15 +2222,44 @@ impl App {
         let _ = self.act(Command::ToggleTask { id });
     }
 
-    /// Puts a task on the calendar and applies the due-date rules.
+    /// Puts a task on the calendar where it was let go and applies the
+    /// due-date rules. Its block goes there; without one that can move, it
+    /// gets a new one.
     pub fn schedule_task(&mut self, ctx: &egui::Context, task_id: u64, start: NaiveDateTime) {
-        if let Ok(Outcome::TaskScheduled { event, ask_due }) = self.act(Command::ScheduleTask {
-            task: task_id,
-            start,
-        }) {
-            self.selected = Some(event);
-            self.ask_due(ctx, task_id, ask_due);
-        }
+        let block = self.block_to_move(task_id);
+        let r = self.act(match block {
+            Some(id) => Command::MoveSession { id, start },
+            None => Command::ScheduleTask {
+                task: task_id,
+                start,
+            },
+        });
+        self.tell(ctx, &r);
+        let (event, ask_due) = match (&r, block) {
+            (Ok(Outcome::TaskScheduled { event, ask_due }), _) => (*event, *ask_due),
+            (Ok(Outcome::SessionMoved { ask_due, .. }), Some(id)) => (id, *ask_due),
+            // let go where it was
+            (Ok(_), Some(id)) => (id, None),
+            _ => return,
+        };
+        self.selected = Some(event);
+        self.dropped = Some((event, Self::now()));
+        self.ask_due(ctx, task_id, ask_due);
+    }
+
+    /// The block that goes along when the task is let go on the calendar:
+    /// the one it was let go with a moment ago, which is being put right,
+    /// also when that was in the past; else `Data::block_to_move`.
+    pub fn block_to_move(&self, task: u64) -> Option<u64> {
+        let now = Self::now();
+        self.dropped
+            .filter(|(_, at)| now - *at < Duration::minutes(PUT_RIGHT_MIN))
+            .map(|(id, _)| id)
+            .filter(|id| {
+                let e = self.data.event(*id);
+                e.is_some_and(|e| e.task_id == Some(task))
+            })
+            .or_else(|| self.data.block_to_move(task, now))
     }
 
     /// Adds the calendar block for a task, without its own undo step.
@@ -2358,7 +2396,7 @@ impl App {
     /// Moves a task session to the next free working time.
     pub fn reschedule_session(&mut self, ctx: &egui::Context, id: u64) {
         let r = self.act(Command::RescheduleSession { id });
-        if let Ok(Outcome::SessionMoved { start }) = r {
+        if let Ok(Outcome::SessionMoved { start, .. }) = r {
             self.anchor_to(start.date());
         }
         self.tell(ctx, &r);

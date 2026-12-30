@@ -37,7 +37,7 @@ fn a_task_goes_on_the_calendar_and_moves_on() {
     };
     assert_eq!(d.event(event).unwrap().task_id, Some(task));
 
-    let Ok(Outcome::SessionMoved { start }) =
+    let Ok(Outcome::SessionMoved { start, .. }) =
         d.run(Command::RescheduleSession { id: event }, at(9, 0))
     else {
         panic!()

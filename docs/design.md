@@ -213,6 +213,12 @@ all over `motion::NORMAL`, easing out:
 - **Settle.** Let go, the task takes the slot's place with nothing sliding back, and its row
   glows `accent` (16 % wash, 70 % edge) fading out over 0.7 s.
 
+Over the calendar's hours the card gets a ghost block under it, as long as the block will be. A task
+that is planned already moves its block instead of getting a second one: the block is see-through
+where it still is, like a skipped one, and glides to its new place when the task is let go. A block
+that is over stays, and the task gets a new one. The rule is `Data::block_to_move`. A deadline's
+flag pulled into the hours does the same, after a question.
+
 With Animations off it all happens at once and nothing glows. `panel::section` does this. A task
 with subtasks of its server under it takes them along.
 

@@ -34,7 +34,12 @@ fn day(setup: impl FnOnce(&mut App)) -> Harness<'static, App> {
             |ui, app: &mut App| {
                 app.keys(ui.ctx());
                 app.ui_sidebar(ui);
-                egui::CentralPanel::default().show(ui, |ui| app.ui_time_grid(ui));
+                egui::CentralPanel::default().show(ui, |ui| match app.view {
+                    View::Month => app.ui_month(ui),
+                    _ => app.ui_time_grid(ui),
+                });
+                let ctx = ui.ctx().clone();
+                app.dlg_due_plan(&ctx);
             },
             app,
         );
@@ -133,6 +138,231 @@ fn a_planned_task_dropped_on_the_panel_is_unscheduled() {
     h.run_steps(3);
     button(&mut h, pos2(120.0, 400.0), false);
     assert_eq!(starts(&h), noon());
+}
+
+/// The row of the task `title` in the panel, or in a list folded out of it.
+fn row(h: &Harness<'static, App>, title: &str) -> egui::Pos2 {
+    use egui_kittest::kittest::{NodeT, Queryable};
+    let edge = h.state().data.prefs.sidebar_w;
+    h.query_all_by_label(title)
+        .filter(|n| n.accesskit_node().role() != egui::accesskit::Role::CheckBox)
+        .map(|n| n.rect().center())
+        .find(|c| c.x < edge)
+        .expect("the task in the panel")
+}
+
+/// Carries the task `title` from the panel to that hour of the day shown.
+fn carry_in(h: &mut Harness<'static, App>, title: &str, hour: f32) {
+    let from = row(h, title);
+    let to = at(h, hour);
+    hold(h, from, to);
+    button(h, to, false);
+}
+
+const CARRIED: &str = "Buy bread";
+
+/// A day so many days from today, with one task in the panel whose blocks
+/// begin at these hours of it and last 45 minutes. The task takes 30.
+fn day_of_a_task(ahead: i64, hours: &[u32]) -> (Harness<'static, App>, u64) {
+    let day = App::now().date() + Duration::days(ahead);
+    let task = 9000;
+    let hours = hours.to_vec();
+    let h = self::day(move |app| {
+        app.anchor = day;
+        app.data.prefs.show_scheduled_tasks = true;
+        app.data.tasks = vec![Task {
+            id: task,
+            title: CARRIED.into(),
+            duration_min: Some(30),
+            ..Default::default()
+        }];
+        let blocks = hours.iter().enumerate().map(|(i, h)| Event {
+            id: DRAGGED + i as u64,
+            title: CARRIED.into(),
+            start: day.and_hms_opt(*h, 0, 0).unwrap(),
+            end: day.and_hms_opt(*h, 45, 0).unwrap(),
+            calendar: app.data.first_own_calendar(),
+            task_id: Some(task),
+            ..Default::default()
+        });
+        app.data.events = blocks.collect();
+    });
+    (h, task)
+}
+
+/// The hour each block of the task begins, and its minutes.
+fn blocks(h: &Harness<'static, App>, task: u64) -> Vec<(u32, i64)> {
+    let mine = h.state().data.events.iter();
+    let mut all: Vec<_> = mine
+        .filter(|e| e.task_id == Some(task))
+        .map(|e| (e.start.hour(), e.minutes()))
+        .collect();
+    all.sort();
+    all
+}
+
+/// However often a task is dropped on the calendar, it has the one block,
+/// which goes along and keeps its length. Each drop is one step to undo.
+#[test]
+fn a_planned_task_dropped_again_moves_its_block() {
+    let (mut h, task) = day_of_a_task(1, &[12]);
+    for hour in [14, 11, 16, 13, 15] {
+        carry_in(&mut h, CARRIED, hour as f32 + 0.05);
+        assert_eq!(blocks(&h, task), [(hour, 45)]);
+        assert_eq!(h.state().selected, Some(DRAGGED));
+        let toast = h.state().toast.as_ref().expect("a message");
+        assert!(toast.undo && toast.text.starts_with("Moved to"));
+    }
+    let ctx = h.ctx.clone();
+    for hour in [13, 16, 11, 14, 12] {
+        h.state_mut().do_undo(&ctx);
+        assert_eq!(blocks(&h, task), [(hour, 45)]);
+    }
+    assert!(h.state().undo.is_empty());
+}
+
+/// One that is not on the calendar gets its block with the first drop.
+#[test]
+fn a_task_dropped_five_times_has_one_block() {
+    let (mut h, task) = day_of_a_task(1, &[]);
+    for hour in [14, 11, 16, 13, 15] {
+        carry_in(&mut h, CARRIED, hour as f32 + 0.05);
+        assert_eq!(blocks(&h, task), [(hour, 30)]);
+    }
+}
+
+/// Of several blocks the next one moves, and the same one again while it is
+/// being put right.
+#[test]
+fn of_several_blocks_the_next_one_moves() {
+    let (mut h, task) = day_of_a_task(1, &[11, 13]);
+    carry_in(&mut h, CARRIED, 15.05);
+    assert_eq!(blocks(&h, task), [(13, 45), (15, 45)]);
+    carry_in(&mut h, CARRIED, 16.05);
+    assert_eq!(blocks(&h, task), [(13, 45), (16, 45)]);
+}
+
+/// Work that is over stays where it was, and the task gets a new block. One
+/// let go in the past by mistake can still be put right.
+#[test]
+fn a_block_that_is_over_stays_when_its_task_is_dropped() {
+    let (mut h, task) = day_of_a_task(-1, &[11]);
+    carry_in(&mut h, CARRIED, 13.05);
+    assert_eq!(blocks(&h, task), [(11, 45), (13, 30)]);
+    carry_in(&mut h, CARRIED, 15.05);
+    assert_eq!(blocks(&h, task), [(11, 45), (15, 30)]);
+    // something else was changed: that drop is settled
+    h.state_mut().snapshot();
+    h.state_mut().commit();
+    carry_in(&mut h, CARRIED, 13.05);
+    assert_eq!(blocks(&h, task), [(11, 45), (13, 30), (15, 30)]);
+}
+
+/// The deadline of a task that has a block asks first, and then that block
+/// moves to where it was let go.
+#[test]
+fn a_deadline_let_go_in_the_hours_moves_the_block_there_is() {
+    let (mut h, task) = day_of_a_task(1, &[12]);
+    let day = h.state().anchor;
+    h.state_mut().data.prefs.due_on_calendar = true;
+    let t = h.state_mut().data.task_mut(task);
+    t.unwrap().choose_due(Some(day));
+    h.run_steps(4);
+    let flag = h.state().blocks.iter().find_map(|b| match b.at {
+        Stop::Due(id) if id == task => Some(b.rect.center()),
+        _ => None,
+    });
+    let to = at(&h, 15.05);
+    hold(&mut h, flag.expect("its flag"), to);
+    button(&mut h, to, false);
+    // nothing moves before the answer
+    assert_eq!(blocks(&h, task), [(12, 45)]);
+    let start = h.state().due_plan.as_ref().expect("a question").start;
+    assert_eq!(start.hour(), 15);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(h.state().due_plan.is_none());
+    assert_eq!(blocks(&h, task), [(15, 45)]);
+    assert_eq!(h.state().data.task(task).unwrap().due, Some(day));
+}
+
+/// On a day of the month a task from the panel gets its due date, as
+/// before, and its block stays.
+#[test]
+fn a_task_dropped_on_the_month_changes_its_due_date_alone() {
+    let (mut h, task) = day_of_a_task(1, &[12]);
+    h.state_mut().view = View::Month;
+    h.run_steps(4);
+    let from = row(&h, CARRIED);
+    let to = pos2(800.0, 500.0);
+    hold(&mut h, from, to);
+    button(&mut h, to, false);
+    assert!(h.state().data.task(task).unwrap().due.is_some());
+    assert_eq!(blocks(&h, task), [(12, 45)]);
+}
+
+/// From a list folded out of the rail it is the same, and a block let go on
+/// the rail or on a panel at the right is off the calendar.
+#[test]
+fn the_rail_and_a_panel_at_the_right_do_the_same() {
+    for (side, open) in [
+        (PanelSide::Left, false),
+        (PanelSide::Right, false),
+        (PanelSide::Right, true),
+    ] {
+        let (mut h, task) = day_of_a_task(1, &[12]);
+        let p = &mut h.state_mut().data.prefs;
+        (p.sidebar_side, p.sidebar_open) = (side, open);
+        h.run_steps(40);
+        let block = |b: &Block| b.at == Stop::Event(DRAGGED);
+        // the last of them, as it is drawn now
+        let column = h.state().blocks.iter().rfind(|b| block(b)).unwrap().rect;
+        let mid = column.center().x;
+        let beside = match (side, open) {
+            (PanelSide::Left, _) => 20.0,
+            (PanelSide::Right, false) => 1180.0,
+            (PanelSide::Right, true) => 1080.0,
+        };
+        let hour = |h: &Harness<'static, App>, hour| pos2(mid, at(h, hour).y);
+        if !open {
+            // the Inbox, folded out by its button
+            let list = |h: &Harness<'static, App>| h.state().flyer.as_ref().map(|f| f.rect);
+            let mut y = 60.0;
+            while list(&h).is_none_or(|r| r.width() < 10.0) && y < 780.0 {
+                y += 12.0;
+                h.input_mut()
+                    .events
+                    .push(egui::Event::PointerMoved(pos2(beside, y)));
+                h.run_steps(3);
+            }
+            let from = {
+                use egui_kittest::kittest::{NodeT, Queryable};
+                let r = list(&h).expect("a list");
+                h.query_all_by_label(CARRIED)
+                    .filter(|n| n.accesskit_node().role() != egui::accesskit::Role::CheckBox)
+                    .map(|n| n.rect().center())
+                    .find(|c| r.contains(*c))
+                    .expect("the task in the list")
+            };
+            let to = hour(&h, 15.05);
+            hold(&mut h, from, to);
+            button(&mut h, to, false);
+            assert_eq!(blocks(&h, task), [(15, 45)], "{side:?}");
+        } else {
+            let to = hour(&h, 15.35);
+            let from = hour(&h, 12.3);
+            hold(&mut h, from, to);
+            button(&mut h, to, false);
+            assert_eq!(blocks(&h, task), [(15, 45)]);
+        }
+        let from = hour(&h, 15.3);
+        hold(&mut h, from, pos2(beside, 400.0));
+        button(&mut h, pos2(beside, 400.0), false);
+        assert!(blocks(&h, task).is_empty(), "{side:?} {open}");
+        let ctx = h.ctx.clone();
+        h.state_mut().do_undo(&ctx);
+        assert_eq!(blocks(&h, task), [(15, 45)]);
+    }
 }
 
 #[test]

@@ -197,6 +197,15 @@ impl App {
             .map(|f| f.name.clone())
     }
 
+    /// How long the block is that a task has where it is let go.
+    fn minutes_there(&self, tid: u64) -> i64 {
+        let block = self.block_to_move(tid).and_then(|id| self.data.event(id));
+        block
+            .map(Event::minutes)
+            .or_else(|| self.data.task(tid)?.duration_min)
+            .unwrap_or(self.data.prefs.default_task_min)
+    }
+
     /// Moves a task's deadline to `d`, undoably; the same day changes nothing.
     pub(super) fn set_due(&mut self, ctx: &egui::Context, tid: u64, d: NaiveDate) {
         if self.data.task(tid).is_none_or(|t| t.due == Some(d)) {
@@ -1359,6 +1368,18 @@ impl App {
                     .find(|it| !it.draft && it.rect.contains(hp))
             })
             .map(|it| it.id);
+        // the block that would go along with a task held over the hours is
+        // faint where it still is
+        let over_hours = |q: &Pos2| {
+            rect.intersect(ui.clip_rect()).contains(*q) && q.x >= x0 && !self.over_flyer(*q)
+        };
+        let held = self.drag_task.filter(|_| {
+            ctx.input(|i| i.pointer.latest_pos())
+                .is_some_and(|q| over_hours(&q))
+        });
+        let leaving = held
+            .or(self.due_plan.as_ref().map(|p| p.task))
+            .and_then(|t| self.block_to_move(t));
         // the words on blocks, which the now line leaves readable
         let mut words: Vec<Rect> = vec![];
         for it in &items {
@@ -1371,7 +1392,7 @@ impl App {
             let done = matches!(it.task, Some((_, true)));
             let fade = Fade {
                 grey: fade_to(&ctx, ("block", it.id), done || it.skipped),
-                see_through: fade_to(&ctx, ("skip", it.id), it.skipped),
+                see_through: fade_to(&ctx, ("skip", it.id), it.skipped || leaving == Some(it.id)),
             };
             // a block covers the words of those under it
             words.retain(|w| !w.intersects(it.rect));
@@ -1379,7 +1400,7 @@ impl App {
                 &painter,
                 &self.pal,
                 it,
-                self.selected == Some(it.id) && !it.draft,
+                self.selected == Some(it.id) && !it.draft && leaving != Some(it.id),
                 glow,
                 fade,
             ));
@@ -1833,11 +1854,7 @@ impl App {
                     && !self.over_flyer(pos)
                 {
                     let start = snap_dt(pos_to(pos), snap, 0);
-                    let mins = self
-                        .data
-                        .task(tid)
-                        .and_then(|t| t.duration_min)
-                        .unwrap_or(p.default_task_min);
+                    let mins = self.minutes_there(tid);
                     let di = days.iter().position(|d| *d == start.date()).unwrap_or(0);
                     let s = (start - midnight(start.date())).num_minutes();
                     let r = Rect::from_min_max(
@@ -1940,11 +1957,7 @@ impl App {
         if let Some(plan) = &self.due_plan {
             let start = plan.start;
             if let Some(di) = days.iter().position(|d| *d == start.date()) {
-                let mins = self
-                    .data
-                    .task(plan.task)
-                    .and_then(|t| t.duration_min)
-                    .unwrap_or(p.default_task_min);
+                let mins = self.minutes_there(plan.task);
                 let s = (start - midnight(start.date())).num_minutes();
                 let r = Rect::from_min_max(
                     pos2(x0 + di as f32 * col_w, y_of(s)),
