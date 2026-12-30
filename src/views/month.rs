@@ -15,7 +15,7 @@ impl App {
         let p = self.data.prefs.clone();
         let today = App::now().date();
         let avail = ui.available_size();
-        let (rect, resp) = ui.allocate_exact_size(avail, Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(avail, Sense::CLICK);
         let painter = ui.painter_at(rect);
         let head_h = 28.0;
         let cw = rect.width() / cols as f32;
