@@ -255,6 +255,9 @@ Pages are built from the helpers in `src/settings/mod.rs` only.
 - Removing something says what went and where its content is now, with Undo.
 - A page or list with nothing in it says so with `nothing_here`.
 - A description is `LABEL` `muted`, also inside a sign-in form.
+- A service has its logo in front of its name, in the service's own colours (`settings::logos`):
+  18 px on the buttons that connect one, 24 px beside an account. A logo of one colour is moved
+  towards `text` until it reads (3:1). A feed and a plain CalDAV server have a `muted` icon.
 
 ### Dialogs and windows
 

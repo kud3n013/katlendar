@@ -82,7 +82,7 @@ impl Key {
     /// A detached signature over `data`, armored.
     pub fn sign(&self, data: &[u8]) -> Result<String, String> {
         let sig = DetachedSignature::sign_binary_data(
-            rand::thread_rng(),
+            &mut rand::rng(),
             &self.key.primary_key,
             &self.pass,
             HashAlgorithm::Sha512,
@@ -134,7 +134,7 @@ impl Key {
             .public_subkeys
             .first()
             .ok_or(tr("This key cannot encrypt."))?;
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let alg = session
             .as_ref()
             .map(|s| s.0)
@@ -243,11 +243,7 @@ pub mod tests {
                 .passphrase(Some(pass.to_string()))
                 .build()
                 .unwrap()]);
-        let key = params
-            .build()
-            .unwrap()
-            .generate(rand::thread_rng())
-            .unwrap();
+        let key = params.build().unwrap().generate(&mut rand::rng()).unwrap();
         key.to_armored_string(Default::default()).unwrap()
     }
 
@@ -255,7 +251,7 @@ pub mod tests {
     pub fn seal(armored_key: &str, data: &[u8]) -> (Vec<u8>, Vec<u8>) {
         let (key, _) = SignedSecretKey::from_string(armored_key).unwrap();
         let public = key.to_public_key();
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let mut b = MessageBuilder::from_bytes("", data.to_vec())
             .seipd_v1(&mut rng, SymmetricKeyAlgorithm::AES256);
         b.encrypt_to_key(&mut rng, &public.public_subkeys[0])
@@ -272,7 +268,7 @@ pub mod tests {
     pub fn seal_armored(armored_key: &str, data: &[u8]) -> String {
         let (key, _) = SignedSecretKey::from_string(armored_key).unwrap();
         let public = key.to_public_key();
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let mut b = MessageBuilder::from_bytes("", data.to_vec())
             .seipd_v1(&mut rng, SymmetricKeyAlgorithm::AES256);
         b.encrypt_to_key(&mut rng, &public.public_subkeys[0])
@@ -284,7 +280,7 @@ pub mod tests {
     pub fn sign(armored_key: &str, pass: &str, data: &[u8]) -> String {
         let (key, _) = SignedSecretKey::from_string(armored_key).unwrap();
         let sig = DetachedSignature::sign_binary_data(
-            rand::thread_rng(),
+            &mut rand::rng(),
             &key.primary_key,
             &Password::from(pass),
             HashAlgorithm::Sha256,
@@ -340,5 +336,64 @@ pub mod tests {
             any(&[other, key], |k| k.decrypt_split(&kp, &data)).unwrap(),
             b"BEGIN:VCALENDAR"
         );
+    }
+
+    /// Test keys, and what Katlendar wrote with them on pgp 0.21.1.
+    const OLD: [&str; 3] = [
+        include_str!("fixtures/pgp-0.21-curve25519.json"),
+        include_str!("fixtures/pgp-0.21-rsa2048.json"),
+        include_str!("fixtures/pgp-0.21-rsa4096.json"),
+    ];
+
+    /// One of them: its key, opened, and its other fields.
+    fn old(json: &str) -> (Key, impl Fn(&str) -> String) {
+        let v: serde_json::Value = serde_json::from_str(json).unwrap();
+        let field = move |name: &str| v[name].as_str().unwrap().to_string();
+        assert!(Key::open(&field("key"), b"wrong").is_err());
+        let key = Key::open(&field("key"), field("passphrase").as_bytes()).unwrap();
+        (key, field)
+    }
+
+    #[test]
+    fn what_older_versions_wrote_still_opens() {
+        let text = "SUMMARY:Čaj ☕\r\n".as_bytes();
+        for (key, field) in OLD.map(old) {
+            assert_eq!(
+                key.decrypt(&field("message")).unwrap(),
+                b"calendar-passphrase"
+            );
+            let kp = b64(&field("key_packet")).unwrap();
+            let data = b64(&field("data")).unwrap();
+            assert_eq!(key.decrypt_split(&kp, &data).unwrap(), text);
+            assert!(key.signed(&field("signature"), text));
+            assert!(!key.signed(&field("signature"), b"other"));
+            // an event from then, changed now
+            let again = key.reseal(&kp, b"second").unwrap();
+            assert_eq!(key.decrypt_split(&kp, &again).unwrap(), b"second");
+        }
+    }
+
+    /// Older Proton accounts, and imported keys, are RSA.
+    #[test]
+    fn rsa_keys_seal_and_sign() {
+        for (armored, bits) in [(OLD[1], 2048), (OLD[2], 4096)] {
+            let (key, field) = old(armored);
+            let (kp, data) = key.seal(b"BEGIN:VCALENDAR").unwrap();
+            assert!(kp.len() > bits / 8, "the session key is wrapped with RSA");
+            assert_eq!(first_packet_len(&kp), Some(kp.len()));
+            assert_eq!(key.decrypt_split(&kp, &data).unwrap(), b"BEGIN:VCALENDAR");
+            assert_eq!(
+                key.decrypt(&seal_armored(&field("key"), b"pass")).unwrap(),
+                b"pass"
+            );
+            let sig = key.sign(b"text").unwrap();
+            assert!(key.signed(&sig, b"text"));
+            assert!(!key.signed(&sig, b"texts"));
+        }
+        // what is sealed to one key does not open with another
+        let ((small, _), (large, _)) = (old(OLD[1]), old(OLD[2]));
+        let (kp, data) = small.seal(b"private").unwrap();
+        assert!(large.decrypt_split(&kp, &data).is_err());
+        assert!(large.reseal(&kp, b"changed").is_err());
     }
 }

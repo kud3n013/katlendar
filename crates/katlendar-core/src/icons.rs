@@ -42,6 +42,7 @@ pub const KEYBOARD: &str = "\u{e284}"; // keyboard
 pub const INFO: &str = "\u{e0f9}"; // info
 pub const CIRCLE: &str = "\u{e076}"; // circle
 pub const SERVER: &str = "\u{e153}"; // server
+pub const RSS: &str = "\u{e14a}"; // rss
 pub const HELP: &str = "\u{e082}"; // circle-help
 pub const LIST_TODO: &str = "\u{e4c3}"; // list-todo
 pub const TAG: &str = "\u{e17f}"; // tag
@@ -112,3 +113,7 @@ pub const NEXTCLOUD: &str = "\u{f8e1}";
 pub const CLICKUP: &str = "\u{f8e2}";
 pub const GITHUB: &str = "\u{f8e3}";
 pub const OBSIDIAN: &str = "\u{f8e4}";
+pub const PROTON: &str = "\u{f8e5}";
+// one glyph for each colour, drawn over each other
+pub const GOOGLE: [&str; 4] = ["\u{f8e6}", "\u{f8e7}", "\u{f8e8}", "\u{f8e9}"];
+pub const MICROSOFT: [&str; 4] = ["\u{f8ea}", "\u{f8eb}", "\u{f8ec}", "\u{f8ed}"];
