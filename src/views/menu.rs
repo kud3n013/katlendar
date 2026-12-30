@@ -342,11 +342,16 @@ pub struct Menu {
     /// how wide the menu's content was last frame; every row is made this
     /// wide so its hover reaches both edges without widening the menu
     width: f32,
+    /// rows are cut to `width` and end in "…"
+    cut: bool,
 }
 
 fn width_id(ui: &egui::Ui) -> egui::Id {
     ui.scope_id().with("menu-width")
 }
+
+/// The tick box at the end of a row.
+const BOX: f32 = 16.0;
 
 impl Menu {
     /// Sets the spacing and padding the menu's rows use.
@@ -360,6 +365,30 @@ impl Menu {
         Menu {
             seps: vec![],
             width,
+            cut: false,
+        }
+    }
+
+    /// For rows in a box `width` wide inside a menu: a longer name is cut.
+    pub fn cut_to(width: f32) -> Self {
+        Menu {
+            seps: vec![],
+            width,
+            cut: true,
+        }
+    }
+
+    /// How wide the menu was last frame.
+    pub fn width(&self) -> f32 {
+        self.width
+    }
+
+    fn fit<'a>(&self, b: egui::Button<'a>) -> egui::Button<'a> {
+        let b = b.min_size(vec2(self.width, 0.0));
+        if self.cut {
+            b.truncate()
+        } else {
+            b
         }
     }
 
@@ -433,7 +462,7 @@ impl Menu {
         if !keys.is_empty() {
             b = b.right_text(at_end(keys_text(keys, keys_ink)));
         }
-        ui.add(b.min_size(vec2(self.width, 0.0)))
+        ui.add(self.fit(b))
     }
 
     /// A row that switches `on`, with a tick box at its far end. Its icon
@@ -445,14 +474,12 @@ impl Menu {
         (icon, color): (&str, Option<egui::Color32>),
         label: &str,
     ) -> egui::Response {
-        const BOX: f32 = 16.0;
         let text = ui.visuals().text_color();
         let words = two_tone(ui, icon, color.unwrap_or(text), label, text);
         let id = egui::IdSalt::new("menu-tick");
-        let row = egui::Button::new(words)
-            .right_text(at_end(egui::Atom::custom(id, egui::Vec2::splat(BOX))))
-            .min_size(vec2(self.width, 0.0))
-            .atom_ui(ui);
+        let b = egui::Button::new(words)
+            .right_text(at_end(egui::Atom::custom(id, egui::Vec2::splat(BOX))));
+        let row = self.fit(b).atom_ui(ui);
         let tick = row.rect(id);
         let mut resp = row.response;
         if resp.clicked() {
@@ -484,6 +511,33 @@ impl Menu {
         resp
     }
 
+    /// How wide a [`Menu::toggle`] is with its label whole.
+    pub fn toggle_width(ui: &egui::Ui, icon: &str, label: &str) -> f32 {
+        let c = ui.visuals().text_color();
+        let words = two_tone(ui, icon, c, label, c);
+        let words = ui.painter().layout_job(words).size().x;
+        let s = ui.spacing();
+        let gaps = theme::space::GROUP + 2.0 * s.icon_spacing;
+        (words + gaps + BOX + 2.0 * s.button_padding.x).ceil() + 1.0
+    }
+
+    /// A [`Menu::sub`] that a click inside leaves open, for one with a
+    /// search; each of its rows closes it itself.
+    pub fn sub_open(
+        &self,
+        ui: &mut egui::Ui,
+        icon: &str,
+        label: &str,
+        add: impl FnOnce(&mut egui::Ui),
+    ) {
+        let close = egui::PopupCloseBehavior::CloseOnClickOutside;
+        let config = egui::containers::menu::MenuConfig::new().close_behavior(close);
+        let words = words(icon, label, false, ui.visuals().dark_mode);
+        egui::containers::menu::SubMenuButton::new(words)
+            .config(config)
+            .ui(ui, add);
+    }
+
     /// A row that opens a smaller menu beside it.
     pub fn sub(&self, ui: &mut egui::Ui, icon: &str, label: &str, add: impl FnOnce(&mut egui::Ui)) {
         ui.menu_button(words(icon, label, false, ui.visuals().dark_mode), add);
@@ -507,6 +561,7 @@ impl Menu {
     /// Draws the lines across the width the menu took.
     pub fn end(self, ui: &mut egui::Ui) {
         ui.add_space(theme::space::HAIR);
+        crate::choices::menu_ends(ui);
         let x = ui.min_rect().x_range();
         ui.ctx().data_mut(|d| d.insert_temp(width_id(ui), x.span()));
         let stroke = ui.visuals().widgets.noninteractive.bg_stroke;

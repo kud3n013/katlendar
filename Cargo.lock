@@ -2502,6 +2502,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tiny_http",
+ "unicode-normalization",
  "ureq",
  "windows-native-keyring-store",
  "windows-sys 0.61.2",

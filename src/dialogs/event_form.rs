@@ -265,13 +265,8 @@ impl App {
     /// The calendar an event or a task's block is in.
     pub(super) fn event_calendar_row(&self, ui: &mut egui::Ui, ev: &mut Event) {
         editor_label(ui, tr("Calendar"), self.pal.muted);
-        calendar_pick(
-            ui,
-            "cal",
-            self.data.calendars.iter().filter(|c| c.writable()),
-            self.data.calendar(ev.calendar),
-            &mut ev.calendar,
-        );
+        let calendars = Choices::calendars(&self.data, Calendar::writable);
+        calendars.dropdown(ui, "cal", None, &mut ev.calendar);
         ui.end_row();
     }
 

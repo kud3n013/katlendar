@@ -2,6 +2,7 @@
 
 use crate::api::{Command, NoteOf, Outcome};
 use crate::checklist::Checklist;
+use crate::choices::Choices;
 use crate::icons;
 use crate::ids;
 use crate::model::*;
@@ -793,6 +794,17 @@ impl App {
             }
         }
         self.save();
+    }
+
+    /// The lists a task can move to, beside its right-click menu.
+    pub(crate) fn move_menu(&mut self, ui: &mut egui::Ui, id: u64, list: u64) {
+        let m = Menu::start(ui);
+        let to = Choices::lists(&self.data, true).picks(ui, &m, list);
+        m.end(ui);
+        if let Some(to) = to {
+            self.move_to_list(id, to);
+            ui.close();
+        }
     }
 
     /// The task panel's right-click menu, on its empty space, its title and
@@ -1877,18 +1889,8 @@ impl App {
         }
         // one that comes from GitHub stays in its list
         if !self.data.is_mirrored(t) {
-            m.sub(ui, icons::ARROW_RIGHT, tr("Move to list"), |ui| {
-                let s = Menu::start(ui);
-                for (lid, name, col) in self.list_items(true) {
-                    let (icon, name) = name.split_once(' ').unwrap_or_default();
-                    let icon = (icon, Some(col));
-                    let on = t.list == lid;
-                    if s.pick(ui, on, icon, name, "").clicked() {
-                        self.move_to_list(id, lid);
-                        ui.close();
-                    }
-                }
-                s.end(ui);
+            m.sub_open(ui, icons::ARROW_RIGHT, tr("Move to list"), |ui| {
+                self.move_menu(ui, id, t.list)
             });
         }
         self.focus_sub(ui, &m, id);
