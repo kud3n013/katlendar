@@ -116,6 +116,12 @@ code point is the app's own and is saved in people's data as a list's icon, so i
 to another meaning. A service's logo comes from `assets/brands/`, a little smaller than
 an icon because it is filled.
 
+Icons are read at 11 to 16 px, mostly on a screen at scale 1, where a line is about one pixel. An
+icon that fills in or runs together there is replaced by a simpler one of Tabler's, or enlarged on
+its own (`SCALES` in `assets/tabler/build.py`). Only where Tabler has neither is one drawn in that
+script (`DRAWN`), on the same grid and with the same line: the calendars button, "Collapse all
+lists", the scheduled mark, "Re-sync" and "Turn off the focus timer". Look at a new icon at scale 1.
+
 ### Motion
 
 | Token | ms | Use |
