@@ -42,6 +42,17 @@ Where this section and the rest differ, this section holds.
 token. Not built: notifications, the activity calendar,
 closing an issue from Katlendar.
 
+**Update 2026-12-28, milestones.** Built: the date of an issue's or pull
+request's milestone is the task's due date, until the person changes it.
+
+- `milestone.due_on` comes with `GET /issues` and the single issue, so it needs
+  no new permission and no further request.
+  https://docs.github.com/en/rest/issues/issues
+- It is a point in time, and the docs don't say which day it means. In 322
+  public milestones it was `T00:00:00Z` for those made since 2017 and between
+  `T04:00:00Z` and `T08:00:00Z` for those from 2011 to 2015. On 12 of their
+  pages, old and new, GitHub showed the date in UTC.
+
 **Update 2026-12-28, signing in.** Built: a GitHub App with the device flow,
 not the OAuth App recommended below. The pasted token stays as a second way.
 

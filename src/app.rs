@@ -797,6 +797,8 @@ impl App {
                     list: 951,
                     uid: Some(id.to_string()),
                     href: Some(format!("https://api.github.com/repos/sam/demo/issues/{id}")),
+                    // the date of its milestone
+                    due: today.succ_opt().filter(|_| id == 952),
                     ..Default::default()
                 });
             }

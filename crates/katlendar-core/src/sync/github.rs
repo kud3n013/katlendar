@@ -37,7 +37,7 @@ use super::{Delta, Provider, RemoteCalendar, SyncError};
 use crate::ics::FeedTask;
 use crate::model::{RemoteKey, Seen};
 use crate::strings::{tr, trf};
-use chrono::NaiveDateTime;
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use serde_json::{json, Value};
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -182,6 +182,21 @@ fn tag_of(label: &str) -> String {
         .to_string()
 }
 
+/// The date of the milestone `v` is in, if it has one. GitHub writes it as
+/// a point in time, midnight in UTC, or a few hours later for old ones. The
+/// day it shows is the one in UTC, wherever the reader is. A milestone that
+/// was closed is over, and so is its date.
+fn due_of(v: &Value) -> Result<Option<NaiveDate>, SyncError> {
+    let m = &v["milestone"];
+    match m["due_on"].as_str() {
+        Some(at) if m["state"].as_str() != Some("closed") => {
+            let at: DateTime<Utc> = at.parse().map_err(|_| unread())?;
+            Ok(Some(at.date_naive()))
+        }
+        _ => Ok(None),
+    }
+}
+
 fn uid_of(v: &Value) -> Option<String> {
     v["id"].as_u64().map(|n| n.to_string())
 }
@@ -210,6 +225,8 @@ fn task_of(v: &Value, over: bool, review: bool) -> Result<FeedTask, SyncError> {
         }
     }
     let seen = Seen {
+        due: due_of(v)?,
+        own_due: false,
         title: text("title")?,
         labels,
         closed: over,
