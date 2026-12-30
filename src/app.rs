@@ -472,6 +472,8 @@ pub struct App {
     pub prefs_focused: bool,
     pub command_bar: Option<String>,
     pub command_focus: bool,
+    /// the row of the command bar that Enter takes
+    pub command_mark: usize,
     pub new_task_text: String,
     pub new_task_open: bool,
     pub new_task_focus: bool,
@@ -923,6 +925,7 @@ impl App {
             prefs_focused: false,
             command_bar: None,
             command_focus: false,
+            command_mark: 0,
             new_task_text: String::new(),
             new_task_open: false,
             new_task_focus: false,
@@ -2309,6 +2312,26 @@ impl App {
         let r = self.act(Command::DeleteTask { id: task_id });
         self.selected = None;
         self.tell(ctx, &r);
+    }
+
+    /// Turns to the page of an event, and scrolls to its hour. One that lasts
+    /// all day shows the hour it is now.
+    pub fn bring_in_view(&mut self, event: u64) {
+        let Some(e) = self.data.event(event) else {
+            return;
+        };
+        self.look_at(match e.all_day {
+            true => e.start.date().and_time(Self::now().time()),
+            false => e.start,
+        });
+    }
+
+    /// Turns to the page of a moment, and scrolls to a little before it.
+    pub fn look_at(&mut self, at: NaiveDateTime) {
+        self.anchor_to(at.date());
+        let p = &self.data.prefs;
+        let min = opening_scroll_min(at) - p.grid_start_h * 60;
+        self.scroll_to = Some((min as f32 / 60.0 * p.hour_height()).max(0.0));
     }
 
     /// Shows a day if the current view does not already.

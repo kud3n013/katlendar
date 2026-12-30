@@ -4,6 +4,14 @@
 
 use super::*;
 
+/// A row of the command bar.
+#[derive(Clone, Copy)]
+enum Found {
+    Event(u64),
+    Task(u64),
+    Command(Cmd),
+}
+
 impl App {
     /// Asked when a deadline is let go in the hours: plan a session of the
     /// task there, or send the deadline back to its day.
@@ -143,15 +151,59 @@ impl App {
         }
     }
 
+    /// What the command bar lists for the words in it: events and tasks they
+    /// name, then commands. Each with its label and what stands at its end.
+    fn command_rows(&self, q: &str, now: chrono::NaiveDateTime) -> Vec<(Found, String, String)> {
+        const MOST: usize = 6;
+        let ql = q.trim().to_lowercase();
+        let mut rows = vec![];
+        let p = &self.data.prefs;
+        for e in self.data.find_events(&ql, now).into_iter().take(MOST) {
+            let day = fmt_date(e.start.date(), now.date());
+            let when = match e.all_day {
+                true => day,
+                false => format!("{day}, {}", p.fmt_time(e.start.time())),
+            };
+            let label = format!("{}  {}", icons::CALENDAR, e.title);
+            rows.push((Found::Event(e.id), label, when));
+        }
+        if !ql.is_empty() {
+            let mut tasks: Vec<&Task> = self.data.tasks.iter().collect();
+            tasks.retain(|t| t.title.to_lowercase().contains(&ql));
+            // open ones first
+            tasks.sort_by_key(|t| t.done);
+            for t in tasks.into_iter().take(MOST) {
+                let label = format!("{}  {}", icons::SQUARE_CHECK, t.title);
+                let due = match t.due {
+                    _ if t.done => tr("Done").to_string(),
+                    Some(d) => trf("Due {}", &[&fmt_date(d, now.date())]),
+                    None => String::new(),
+                };
+                rows.push((Found::Task(t.id), label, due));
+            }
+        }
+        for (cmd, label, _, _) in COMMANDS {
+            let label = tr(label);
+            if label.to_lowercase().contains(&ql) && !matches!(cmd, Cmd::CommandBar | Cmd::Search) {
+                rows.push((
+                    Found::Command(*cmd),
+                    label.to_string(),
+                    self.bind_text(*cmd),
+                ));
+            }
+        }
+        rows
+    }
+
     pub(super) fn dlg_command(&mut self, ctx: &egui::Context) {
         let Some(mut q) = self.command_bar.take() else {
             return;
         };
         let mut run: Option<Cmd> = None;
-        let mut goto: Option<(u64, NaiveDate)> = None;
+        let mut goto: Option<u64> = None;
         let mut open_task: Option<u64> = None;
         let mut close = false;
-        let today = App::now().date();
+        let now = App::now();
         let muted = self.pal.muted;
         let focus = std::mem::take(&mut self.command_focus);
         egui::Window::new("command")
@@ -162,6 +214,11 @@ impl App {
             .anchor(Align2::CENTER_TOP, [0.0, 90.0])
             .show(ctx, |ui| {
                 ui.set_width(520.0);
+                // the arrows choose a row, so the field must not take them
+                let (up, down) = ui.input_mut(|i| {
+                    let mut hit = |k| i.count_and_consume_key(egui::Modifiers::NONE, k);
+                    (hit(egui::Key::ArrowUp), hit(egui::Key::ArrowDown))
+                });
                 let r = ui.add(
                     egui::TextEdit::singleline(&mut q)
                         .hint_text(tr("Type a command or search events and tasks"))
@@ -171,74 +228,43 @@ impl App {
                 if focus {
                     r.request_focus();
                 }
-                let ql = q.to_lowercase();
+                if focus || r.changed() {
+                    self.command_mark = 0;
+                }
+                let rows = self.command_rows(&q, now);
+                let last = rows.len().saturating_sub(1);
+                self.command_mark = (self.command_mark + down).min(last).saturating_sub(up);
                 let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                let mut first = true;
                 egui::ScrollArea::vertical()
                     .max_height(380.0)
                     .show(ui, |ui| {
-                        if !ql.is_empty() {
-                            for e in self
-                                .data
-                                .events
-                                .iter()
-                                .filter(|e| e.title.to_lowercase().contains(&ql))
-                                .take(6)
-                            {
-                                let label = format!(
-                                    "{}  {}   —   {}",
-                                    icons::CALENDAR,
-                                    e.title,
-                                    fmt_date(e.start.date(), today)
-                                );
-                                if crate::controls::pick(ui, false, label).clicked()
-                                    || (enter && first)
-                                {
-                                    goto = Some((e.id, e.start.date()));
-                                }
-                                first = false;
-                            }
-                            for t in self
-                                .data
-                                .tasks
-                                .iter()
-                                .filter(|t| t.title.to_lowercase().contains(&ql))
-                                .take(6)
-                            {
-                                if crate::controls::pick(
-                                    ui,
-                                    false,
-                                    format!("{}  {}", icons::SQUARE_CHECK, t.title),
-                                )
-                                .clicked()
-                                    || (enter && first)
-                                {
-                                    open_task = Some(t.id);
-                                }
-                                first = false;
-                            }
+                        if rows.is_empty() {
+                            ui.label(
+                                RichText::new(trf("Nothing found for “{}”", &[&q.trim()]))
+                                    .size(theme::size::SMALL)
+                                    .color(muted),
+                            );
                         }
-                        for (cmd, label, _, _) in COMMANDS
-                            .iter()
-                            .map(|c| (&c.0, tr(c.1), c.2, c.3))
-                            .filter(|c| c.1.to_lowercase().contains(&ql))
-                        {
-                            if matches!(cmd, Cmd::CommandBar | Cmd::Search) {
-                                continue;
-                            }
-                            let keys = &self.bind_text(*cmd);
+                        for (i, (what, label, side)) in rows.into_iter().enumerate() {
+                            let marked = i == self.command_mark;
                             ui.horizontal(|ui| {
-                                let clicked = crate::controls::pick(ui, false, label).clicked();
+                                let row = crate::controls::pick(ui, marked, label);
+                                if marked && (up, down) != (0, 0) {
+                                    row.scroll_to_me(None);
+                                }
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     ui.label(
-                                        RichText::new(keys).color(muted).size(theme::size::LABEL),
+                                        RichText::new(side).color(muted).size(theme::size::LABEL),
                                     );
                                 });
-                                if clicked || (enter && first) {
-                                    run = Some(*cmd);
+                                if row.clicked() || (enter && marked) {
+                                    match what {
+                                        Found::Event(id) => goto = Some(id),
+                                        Found::Task(id) => open_task = Some(id),
+                                        Found::Command(cmd) => run = Some(cmd),
+                                    }
                                 }
                             });
-                            first = false;
                         }
                     });
                 let nothing = run.is_none() && goto.is_none() && open_task.is_none();
@@ -248,8 +274,8 @@ impl App {
             });
         if let Some(c) = run {
             self.run(ctx, c);
-        } else if let Some((id, d)) = goto {
-            self.anchor = d;
+        } else if let Some(id) = goto {
+            self.bring_in_view(id);
             self.selected = Some(id);
         } else if let Some(t) = open_task {
             self.edit_task(t);
