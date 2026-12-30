@@ -106,7 +106,11 @@ impl App {
                         Align2::RIGHT_CENTER,
                         label,
                         FontId::proportional(theme::size::SMALL),
-                        self.pal.text,
+                        if *d < today {
+                            self.pal.danger
+                        } else {
+                            self.pal.text
+                        },
                     );
                     hits.push((badge, Hit::Day(*d)));
                     if resp.hovered()

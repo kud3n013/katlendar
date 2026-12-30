@@ -450,6 +450,8 @@ pub struct App {
     pub due_chips: crate::views::DueChips,
     /// the day whose all-day rows are all shown, however many
     pub all_day_open: Option<NaiveDate>,
+    /// where the calendar was drawn last
+    pub calendar_at: Option<egui::Rect>,
     /// the events the calendar drew last, for its arrow keys
     pub blocks: Vec<crate::views::Block>,
     /// the time the arrow keys were at last
@@ -520,8 +522,6 @@ pub struct App {
     pub update_at: Option<f64>,
     /// the notice of a newer version was closed for this session
     pub update_hidden: bool,
-    /// pacman installed this copy, so it brings the updates
-    pub from_pacman: bool,
     pub was_focused: bool,
     /// the "connect an account" form
     pub acct_server: String,
@@ -669,6 +669,9 @@ impl App {
             for p in data.events.iter_mut().filter_map(|e| e.place.as_mut()) {
                 p.geo = Some(geo);
             }
+        }
+        if let Some(n) = testaid::get().calendars.filter(|_| shot.is_some()) {
+            testaid::many_calendars(&mut data, n);
         }
         // for screenshots of the settings: a signed-in account to look at
         if shot.is_some() && testaid::get().demo_account {
@@ -930,6 +933,7 @@ impl App {
             due_plan: None,
             due_chips: Default::default(),
             all_day_open: None,
+            calendar_at: None,
             blocks: vec![],
             keys_at: None,
             keys_on: None,
@@ -975,7 +979,6 @@ impl App {
             update: Default::default(),
             update_at: None,
             update_hidden: false,
-            from_pacman: crate::platform::from_pacman(),
             last_auto_sync: 0.0,
             last_vault_look: 0.0,
             was_focused: true,
@@ -1267,7 +1270,6 @@ impl App {
                 version: v.clone(),
                 url: crate::update::RELEASES_PAGE.into(),
             });
-            app.from_pacman |= aid.pacman;
         }
         if app.shot.is_some() && aid.show_feedback {
             app.open_feedback();

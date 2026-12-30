@@ -286,7 +286,24 @@ impl App {
     /// Takes in what a sync job reported, says what came of it, and starts
     /// what follows. False when what it was about is gone meanwhile.
     pub fn take_report(&mut self, ctx: &egui::Context, report: sync::Report, time: f64) -> bool {
+        let read = match &report {
+            sync::Report::Pulled { cal: id, res } | sync::Report::PulledTasks { list: id, res } => {
+                res.is_ok().then_some(*id)
+            }
+            _ => None,
+        };
         let taken = self.sync.take(&mut self.data, report, Self::now(), time);
+        // it was being read when everything was asked for again
+        if let Some(id) = read.filter(|&id| self.sync.waits_to_be_read_again(id)) {
+            let lists = self.data.lists.iter().find(|l| l.id == id);
+            let account = match self.data.calendar(id) {
+                Some(c) => c.account,
+                None => lists.and_then(|l| l.account),
+            };
+            if let Some(a) = account {
+                self.pull_account(ctx, a);
+            }
+        }
         if let Some(text) = taken.message() {
             self.say_later(ctx, text);
         }

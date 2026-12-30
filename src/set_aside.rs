@@ -101,8 +101,9 @@ impl App {
 fn notice(ui: &mut egui::Ui, a: &SetAside, muted: egui::Color32) -> bool {
     let (title, more) = words(a);
     let mut close = false;
+    let warning = theme::warning(ui.visuals().dark_mode);
     let mut frame = bar_frame(ui.style());
-    frame.stroke = egui::Stroke::new(theme::stroke::FOCUS, theme::WARNING);
+    frame.stroke = egui::Stroke::new(theme::stroke::FOCUS, warning);
     frame.show(ui, |ui| {
         // the text first, so the buttons are centred on all of it
         let text_w = TEXT_W
@@ -123,7 +124,7 @@ fn notice(ui: &mut egui::Ui, a: &SetAside, muted: egui::Color32) -> bool {
             ui.label(
                 RichText::new(icons::ALERT)
                     .size(theme::size::UI)
-                    .color(theme::WARNING),
+                    .color(warning),
             );
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;

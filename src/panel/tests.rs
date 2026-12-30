@@ -1028,3 +1028,41 @@ fn a_button_under_the_list_does_not_scroll_it() {
     assert!(r.top() > h.state().morph.view.unwrap().max, "{r:?}");
     assert_eq!(h.state().morph.scroll, 0.0);
 }
+
+#[test]
+fn the_arrow_keys_move_the_panels_edge() {
+    let mut h = panel(egui::vec2(1200.0, 800.0), true);
+    let was = h.state().data.prefs.sidebar_w;
+    // the edge is the one stop that is as high as the window
+    let mut on_edge = false;
+    for _ in 0..200 {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+        on_edge = h
+            .ctx
+            .memory(|m| m.focused())
+            .and_then(|id| h.ctx.read_response(id))
+            .is_some_and(|r| r.rect.height() > 700.0 && r.rect.width() < 30.0);
+        if on_edge {
+            break;
+        }
+    }
+    assert!(on_edge);
+    for (key, by) in [
+        (egui::Key::ArrowRight, PANEL_STEP),
+        (egui::Key::ArrowRight, 2.0 * PANEL_STEP),
+        (egui::Key::ArrowLeft, PANEL_STEP),
+    ] {
+        h.key_press(key);
+        h.run_steps(4);
+        assert_eq!(h.state().data.prefs.sidebar_w, was + by);
+        assert_eq!(h.state().morph.width, was + by);
+    }
+    // no further than it can be dragged
+    for _ in 0..30 {
+        h.key_press(egui::Key::ArrowLeft);
+        h.run_steps(2);
+    }
+    assert_eq!(h.state().data.prefs.sidebar_w, *PANEL_W.start());
+    assert!(h.state().data.prefs.sidebar_open);
+}

@@ -2,6 +2,13 @@
 //! both topped by `collection_top`, kept side by side so they stay alike.
 
 use super::*;
+use crate::choices::Choices;
+
+/// The default picker's dropdown, as wide as every control on the page.
+fn collection_combo(ui: &mut egui::Ui, id: &str, current: &mut u64, from: &Choices) {
+    let cw = ui.data(|d| d.get_temp::<f32>(ids::control_w()));
+    from.dropdown(ui, id, Some(cw.unwrap_or(CONTROL_W)), current);
+}
 
 impl App {
     /// The top of a page that manages a collection (calendars, task lists):
@@ -67,8 +74,8 @@ impl App {
                 // where a drawn block and a new event start
                 let mut default = app.data.default_calendar();
                 let was = default;
-                let cals: Vec<(u64, String)> = app.data.calendars.iter().filter(|c| c.writable()).map(|c| (c.id, c.name.clone())).collect();
-                row(ui, tr("Default calendar"), tr("A block drawn on the calendar and a new event start in this calendar"), |ui| combo(ui, "defcal", &mut default, &cals));
+                let cals = Choices::calendars(&app.data, Calendar::writable);
+                row(ui, tr("Default calendar"), tr("A block drawn on the calendar and a new event start in this calendar"), |ui| collection_combo(ui, "defcal", &mut default, &cals));
                 if default != was {
                     // a default is no undo step
                     let _ = app.data.run(Command::SetDefaultCalendar { id: default }, App::now());
@@ -226,15 +233,12 @@ impl App {
                 // where a task goes when no list is picked for it
                 let mut default = app.data.default_list();
                 let was = default;
-                let lists: Vec<(u64, String)> = std::iter::once(0)
-                    .chain(app.data.lists.iter().filter(|l| !l.read_only).map(|l| l.id))
-                    .map(|id| (id, app.data.list_title(id)))
-                    .collect();
+                let lists = Choices::lists(&app.data, true);
                 row(
                     ui,
                     tr("Default task list"),
                     tr("A new task goes to this list unless you pick another"),
-                    |ui| combo(ui, "deflist", &mut default, &lists),
+                    |ui| collection_combo(ui, "deflist", &mut default, &lists),
                 );
                 if default != was {
                     // a default is no undo step

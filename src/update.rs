@@ -250,7 +250,6 @@ impl App {
             return;
         }
         let r = r.clone();
-        let pacman = self.from_pacman;
         let (accent, muted) = (self.pal.accent_text, self.pal.muted);
         let (title, small) = (
             theme::bold(theme::size::BODY),
@@ -276,23 +275,18 @@ impl App {
                                 RichText::new(trf("Katlendar {} is available", &[&r.version]))
                                     .font(title),
                             );
-                            let have = if pacman {
-                                trf("You have {}. Update with pacman.", &[&current()])
-                            } else {
-                                trf("You have {}.", &[&current()])
-                            };
+                            let have = trf("You have {}.", &[&current()]);
                             ui.label(RichText::new(have).font(small).color(muted));
                         });
                         ui.add_space(theme::space::SNUG);
-                        if !pacman
-                            && ui
-                                .add(crate::controls::compact(
-                                    ui,
-                                    crate::controls::Btn::Primary,
-                                    tr("Download"),
-                                ))
-                                .on_hover_text(&r.url)
-                                .clicked()
+                        if ui
+                            .add(crate::controls::compact(
+                                ui,
+                                crate::controls::Btn::Primary,
+                                tr("Download"),
+                            ))
+                            .on_hover_text(&r.url)
+                            .clicked()
                         {
                             crate::platform::open_url(&r.url);
                         }
@@ -319,18 +313,10 @@ impl App {
     /// a button to ask now.
     pub fn update_status(&mut self, ui: &mut egui::Ui) {
         let muted = self.pal.muted;
-        let pacman = self.from_pacman;
         let (text, link) = match &self.update {
             Check::NotYet => (tr("Not checked yet.").to_string(), None),
             Check::Running => (tr("Checking…").to_string(), None),
             Check::UpToDate => (tr("You have the newest version.").to_string(), None),
-            Check::Found(r) if pacman => (
-                trf(
-                    "Version {} is available. Update with pacman.",
-                    &[&r.version],
-                ),
-                None,
-            ),
             Check::Found(r) => (
                 trf("Version {} is available.", &[&r.version]),
                 Some(r.url.clone()),

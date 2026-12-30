@@ -85,14 +85,23 @@ impl App {
         // a warning wears a bright orange edge and sign, so it is not missed
         let mut bar = crate::controls::bar_frame(&ctx.global_style());
         if warn {
-            bar.stroke = Stroke::new(theme::stroke::FOCUS, theme::WARNING);
+            bar.stroke = Stroke::new(theme::stroke::FOCUS, theme::warning(self.pal.dark));
         }
+        let warning = theme::warning(self.pal.dark);
         let accent = self.pal.accent;
         let left = (((until - now) / (until - born).max(0.001)) as f32).clamp(0.0, 1.0);
+        // in the main window it is in the middle of the calendar, clear of the
+        // task panel's tools
+        let mid = match ctx.viewport_id() {
+            egui::ViewportId::ROOT => self
+                .calendar_at
+                .map_or(0.0, |r| r.center().x - ctx.content_rect().center().x),
+            _ => 0.0,
+        };
         let area = egui::Area::new(ids::toast())
             .anchor(
                 Align2::CENTER_BOTTOM,
-                [0.0, -24.0 - lift + (1.0 - a_in) * 16.0],
+                [mid, -24.0 - lift + (1.0 - a_in) * 16.0],
             )
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
@@ -103,7 +112,7 @@ impl App {
                             ui.label(
                                 RichText::new(icons::ALERT)
                                     .size(theme::size::UI)
-                                    .color(theme::WARNING),
+                                    .color(warning),
                             );
                         }
                         ui.label(RichText::new(text).size(theme::size::BODY));

@@ -15,6 +15,7 @@ pub const CHEVRON_RIGHT: &str = "\u{e06f}"; // chevron-right
 pub const CHEVRON_DOWN: &str = "\u{e06d}"; // chevron-down
 pub const CHEVRON_UP: &str = "\u{e070}"; // chevron-up
 pub const REFRESH: &str = "\u{e145}"; // refresh
+pub const RESYNC: &str = "\u{e6e3}"; // cloud-download
 pub const SETTINGS: &str = "\u{e154}"; // settings
 pub const PLUS: &str = "\u{e13d}"; // plus
 pub const MINUS: &str = "\u{e11c}"; // minus

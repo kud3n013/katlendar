@@ -6,6 +6,7 @@ use crate::icons;
 use crate::ids;
 use crate::model::*;
 use crate::motion;
+use crate::search::{search_hit, search_words};
 use crate::strings::{later, tr, trf, trn};
 use crate::theme;
 use crate::{bind_label, ics, mix, parse_bind, rgb, secrets, App, Cmd, KeyBind, COMMANDS};
@@ -19,7 +20,7 @@ mod focus;
 mod frames;
 mod general;
 mod info;
-mod logos;
+pub(crate) mod logos;
 mod maps;
 mod mcp;
 mod notifications;
@@ -97,18 +98,44 @@ fn finding(ui: &egui::Ui) -> bool {
     ui.data(|d| d.get_temp::<Find>(find_id()).is_some())
 }
 
-pub fn search_words(q: &str) -> Vec<String> {
-    q.to_lowercase()
-        .split_whitespace()
-        .map(String::from)
-        .collect()
-}
+/// Other words people type for a setting, which its name doesn't have.
+const ALSO: [(&str, &str); 17] = [
+    (
+        later("Theme"),
+        later("dark mode light mode night appearance"),
+    ),
+    (later("Main colour"), later("accent highlight theme")),
+    (later("Font"), later("typeface text")),
+    (later("Size"), later("zoom scale larger smaller bigger")),
+    (later("Animations"), later("motion movement effects")),
+    (
+        later("Task panel position"),
+        later("sidebar left right side"),
+    ),
+    (later("Time format"), later("12-hour 24-hour clock am pm")),
+    (later("First day of the week"), later("start monday sunday")),
+    (
+        later("Initial calendar view"),
+        later("default start day week month agenda"),
+    ),
+    (later("Time grid start"), later("hours morning day begins")),
+    (later("Time grid end"), later("hours evening day ends")),
+    (later("Show weekends"), later("saturday sunday hide")),
+    (
+        later("Default block length"),
+        later("duration minutes session"),
+    ),
+    (later("Move task due date"), later("deadline")),
+    (later("Automatically assign due dates"), later("deadline")),
+    (later("Due dates on the calendar"), later("deadline flags")),
+    (later("Show notifications"), later("reminders alerts")),
+];
 
-/// Whether every word appears somewhere in `texts`, ignoring case.
-pub fn search_hit(words: &[String], texts: &[&str]) -> bool {
-    // typed with a straight apostrophe, shown with a curly one
-    let hay = texts.join(" ").to_lowercase().replace('’', "'");
-    words.iter().all(|w| hay.contains(&w.replace('’', "'")))
+/// Whether a search finds `texts`; "color" finds "colour" too.
+fn found_in(words: &[String], texts: &[&str]) -> bool {
+    let text = texts.join(" ");
+    let us = text.replace("olour", "olor");
+    search_hit(words, &[&text, &us])
 }
 
 /// While searching: whether this item matches, drawing its page's heading
@@ -117,7 +144,7 @@ fn shown(ui: &mut egui::Ui, texts: &[&str]) -> bool {
     let Some(mut f) = ui.data(|d| d.get_temp::<Find>(find_id())) else {
         return true;
     };
-    if !search_hit(&f.words, texts) {
+    if !found_in(&f.words, texts) {
         return false;
     }
     let head = f.head.take();
@@ -200,15 +227,7 @@ fn page_result(ui: &mut egui::Ui, page: Page, title: &str, desc: &str, extra: &[
 
 /// A search field: icon, hint, and Esc clears what was typed.
 fn search_field(ui: &mut egui::Ui, text: &mut String, hint: &str, width: f32) {
-    // a field's own fill: its edge shows it on the sidebar, and the hint
-    // stays 4.5:1 on it
-    let r = ui.add(
-        egui::TextEdit::singleline(text)
-            .hint_text(format!("{}   {hint}", icons::SEARCH))
-            .font(FontId::proportional(theme::size::UI))
-            .margin(Margin::symmetric(10, 8))
-            .desired_width(width),
-    );
+    let r = ui.add(controls::search_box(text, hint).desired_width(width));
     if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
         // the first Esc empties the field; only the next one closes settings
         text.clear();
@@ -381,7 +400,8 @@ fn guide_at(ui: &egui::Ui, page: Page) {
 
 /// One settings line: the name on the left, its control in a wide box on the right.
 fn row(ui: &mut egui::Ui, label: &str, tip: &str, add: impl FnOnce(&mut egui::Ui)) {
-    if !shown(ui, &[label, tip]) {
+    let also = ALSO.iter().find(|(name, _)| tr(name) == label);
+    if !shown(ui, &[label, tip, also.map_or("", |(_, words)| tr(words))]) {
         return;
     }
     let avail = ui.available_width();
@@ -836,7 +856,7 @@ impl App {
             let (close, esc) = ctx.input(|i| {
                 (
                     i.viewport().close_requested(),
-                    i.key_pressed(egui::Key::Escape),
+                    i.key_pressed(egui::Key::Escape) && !crate::choices::is_open(&ctx),
                 )
             });
             if close || (esc && !ctx.egui_wants_keyboard_input() && self.recording.is_none()) {
