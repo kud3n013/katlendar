@@ -101,6 +101,18 @@ Measured (WCAG relative luminance), light / dark:
 A nested radius is the outer one minus the padding. A menu row inside a 12 px menu with 6 px of
 padding gets 6. Corners stay squircles.
 
+### Icons
+
+The icons are Tabler's outline drawings in the regular weight, a 2 px line on a 24 px grid. Tabler
+leaves more room around a drawing than text of the same size does, so `assets/tabler/build.py`
+draws each 6% larger. The font holds only the icons that `icons.rs` names. The filled drawings and
+the other weights are not used.
+
+An icon is chosen by what it stands for here, and one meaning has one icon in every place. Its
+code point is the app's own and is saved in people's data as a list's icon, so it is never given
+to another meaning. A service's logo comes from `assets/brands/`, a little smaller than
+an icon because it is filled.
+
 ### Motion
 
 | Token | ms | Use |

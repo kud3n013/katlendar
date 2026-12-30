@@ -90,12 +90,12 @@ pub fn apply(ctx: &egui::Context, family: &str) {
         text.push("emoji".into());
     }
     text.extend(base);
-    // the Lucide icon font covers only private-use glyphs, so it can sit at
-    // the end of every family as a fallback
+    // the icon font covers only private-use glyphs, so it can sit at the end
+    // of every family as a fallback
     fonts.font_data.insert(
-        "lucide".into(),
+        "icons".into(),
         Arc::new(FontData::from_static(include_bytes!(
-            "../assets/lucide/lucide.ttf"
+            "../assets/tabler/tabler.ttf"
         ))),
     );
     // and so can the services' logos
@@ -115,8 +115,65 @@ pub fn apply(ctx: &egui::Context, family: &str) {
         .insert(FontFamily::Name("strong".into()), strong);
     fonts.families.insert(FontFamily::Proportional, text);
     for fam in fonts.families.values_mut() {
-        fam.push("lucide".to_string());
+        fam.push("icons".to_string());
         fam.push("brands".to_string());
     }
     ctx.set_fonts(fonts);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::FontId;
+
+    /// A context that draws with only the font `data`, or for `None` with the
+    /// fonts egui brings.
+    fn only(data: Option<&'static [u8]>) -> egui::Context {
+        let ctx = egui::Context::default();
+        if let Some(data) = data {
+            let mut fonts = FontDefinitions::empty();
+            let data = FontData::from_static(data);
+            fonts.font_data.insert("it".into(), data.into());
+            for family in [FontFamily::Proportional, FontFamily::Monospace] {
+                fonts.families.insert(family, vec!["it".into()]);
+            }
+            ctx.set_fonts(fonts);
+        }
+        let mut out = ctx.run_ui(Default::default(), |_| {});
+        out.textures_delta.clear();
+        ctx
+    }
+
+    fn has(ctx: &egui::Context, c: char) -> bool {
+        ctx.fonts_mut(|f| f.has_glyph(&FontId::proportional(16.0), c))
+    }
+
+    /// Every icon the app names is in one of its two icon fonts, and in no
+    /// font that is asked before them. One that fails here is new in icons.rs:
+    /// run assets/tabler/build.py.
+    #[test]
+    fn every_icon_has_one_glyph() {
+        let named: Vec<char> = include_str!("../crates/katlendar-core/src/icons.rs")
+            .split("\"\\u{")
+            .skip(1)
+            .filter_map(|s| u32::from_str_radix(s.split('}').next()?, 16).ok())
+            .filter_map(char::from_u32)
+            .collect();
+        assert!(named.len() > 100, "only {} icons read", named.len());
+        let icons = only(Some(
+            include_bytes!("../assets/tabler/tabler.ttf").as_slice(),
+        ));
+        let brands = only(Some(
+            include_bytes!("../assets/brands/brands.ttf").as_slice(),
+        ));
+        let text = only(None);
+        for c in named {
+            let code = c.escape_unicode();
+            assert!(
+                has(&icons, c) != has(&brands, c),
+                "{code} is not in one icon font"
+            );
+            assert!(!has(&text, c), "{code} is a character of a text font");
+        }
+    }
 }
