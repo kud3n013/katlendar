@@ -98,6 +98,42 @@ fn a_block_let_go_over_the_panel_stays_where_it_was() {
     assert!(h.state().undo.is_empty());
 }
 
+/// A task's block let go on the panel is off the calendar, with a message to
+/// undo it; outside the window it stays where it was.
+#[test]
+fn a_planned_task_dropped_on_the_panel_is_unscheduled() {
+    let planned = || {
+        day(|app| {
+            let task = app.data.tasks[0].id;
+            app.data.events[0].task_id = Some(task);
+        })
+    };
+    let mut h = planned();
+    let from = at(&h, 12.5);
+    hold(&mut h, from, pos2(120.0, 400.0));
+    // still there while it is held
+    assert_eq!(starts(&h), noon());
+    button(&mut h, pos2(120.0, 400.0), false);
+    assert!(h.state().data.event(DRAGGED).is_none());
+    assert!(h.state().toast.is_some());
+    let ctx = h.ctx.clone();
+    h.state_mut().do_undo(&ctx);
+    assert_eq!(starts(&h), noon());
+
+    let mut h = planned();
+    hold(&mut h, from, pos2(-40.0, 400.0));
+    button(&mut h, pos2(-40.0, 400.0), false);
+    assert_eq!(starts(&h), noon());
+
+    // Escape still means no
+    let mut h = planned();
+    hold(&mut h, from, pos2(120.0, 400.0));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    button(&mut h, pos2(120.0, 400.0), false);
+    assert_eq!(starts(&h), noon());
+}
+
 #[test]
 fn a_block_held_at_the_calendars_edge_turns_the_page() {
     let mut h = day(|_| {});

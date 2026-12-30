@@ -38,6 +38,8 @@ macro_rules! keyed {
 }
 
 fixed! {
+    /// the word beside the pointer while something is dragged
+    pointer_note = "pointer_note";
     /// the last pass words were typed in place in a checklist or a name
     typing_in_place = "typing in place";
     // ---- windows and areas ----

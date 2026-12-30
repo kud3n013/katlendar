@@ -389,6 +389,9 @@ name's line, and never at the end of the row. `guide::info` draws it everywhere.
 - **Past and dimmed:** a past block keeps its colour at 55% opacity, and its text stays at 4.5:1
   against what it sits on.
 - **Selected:** a stronger fill and a 1.5 px `text` line at the block's edge. Dragging lifts it with `shadow::MENU`.
+- **Dragged onto the task panel:** a task's block is unscheduled when it is let go there, and the
+  word "Unschedule" beside the pointer says so. An event has no place there: it shows where it was,
+  with the "no drop" pointer, and stays.
 - **Done tasks:** a checked box and struck-through title, at the past opacity.
 - **Agenda rows** are three columns: a lead slot (the colour dot, or a task's box in its place),
   the time, as wide as the widest time and left-aligned like “All day”, and the title. Every title
