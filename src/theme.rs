@@ -222,6 +222,18 @@ pub fn light_tint(c: Color32, strength: f32) -> Color32 {
     }
 }
 
+/// `c` moved towards `text` just as far as it takes to read 4.5:1 on `on`.
+pub fn readable(c: Color32, text: Color32, on: Color32) -> Color32 {
+    let mut t = 0.0;
+    loop {
+        let out = mix(c, text, t);
+        if t >= 1.0 || contrast(out, on) >= 4.5 {
+            return out;
+        }
+        t = (t + 0.05).min(1.0);
+    }
+}
+
 /// The time line on an event's `fill` on a light theme.
 pub fn light_sub(fill: Color32) -> Color32 {
     mix(INK, fill, 0.25)
@@ -426,6 +438,22 @@ mod tests {
         assert!((contrast(Color32::BLACK, Color32::WHITE) - 21.0).abs() < 0.01);
         assert!((contrast(ACCENT, ON_ACCENT) - 4.6).abs() < 0.1);
         assert!(contrast(warning(false), Color32::from_gray(0xf4)) > 3.0);
+    }
+
+    #[test]
+    fn grey_text_is_darkened_until_it_reads() {
+        for dark in [true, false] {
+            let pal = Palette::new(dark);
+            for on in [pal.bg, pal.side, mix(pal.side, pal.text, 0.10)] {
+                assert!(contrast(readable(pal.muted, pal.text, on), on) >= 4.5);
+            }
+            // where it reads already it stays as it is
+            assert_eq!(readable(pal.muted, pal.text, pal.bg), pal.muted);
+            for c in crate::model::EVENT_COLORS {
+                let wash = mix(pal.bg, rgb(c.0), 0.24);
+                assert!(contrast(readable(pal.muted, pal.text, wash), wash) >= 4.5);
+            }
+        }
     }
 
     #[test]

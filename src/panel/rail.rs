@@ -180,8 +180,7 @@ impl App {
             let tip = match glyph {
                 icons::SETTINGS => self.tip(tr("Settings"), Cmd::Prefs),
                 icons::HELP => tr("Help: the guide and keyboard shortcuts").to_string(),
-                icons::TERMINAL => self.tip(tr("Command bar"), Cmd::CommandBar),
-                icons::SEARCH => self.tip(tr("Search"), Cmd::Search),
+                icons::SEARCH => self.tip(tr("Search and commands"), Cmd::Search),
                 _ => tr("Plan my tasks: fit open tasks into free working time").to_string(),
             };
             let b = icon_btn(ui, glyph, size, &tip, c);
@@ -190,7 +189,6 @@ impl App {
             } else if b.clicked() {
                 match glyph {
                     icons::SETTINGS => self.open_settings(crate::settings::Page::General),
-                    icons::TERMINAL => self.run(ctx, Cmd::CommandBar),
                     icons::SEARCH => self.run(ctx, Cmd::Search),
                     _ => self.run(ctx, Cmd::Plan),
                 }

@@ -23,6 +23,7 @@ impl App {
     pub fn ui_calendar(&mut self, ui: &mut egui::Ui) {
         self.blocks.clear();
         let area = ui.available_rect_before_wrap();
+        self.calendar_at = Some(area);
         match self.view {
             View::Month => self.ui_month(ui),
             View::Agenda => return self.ui_agenda(ui),

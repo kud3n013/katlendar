@@ -97,6 +97,39 @@ fn finding(ui: &egui::Ui) -> bool {
     ui.data(|d| d.get_temp::<Find>(find_id()).is_some())
 }
 
+/// Other words people type for a setting, which its name doesn't have.
+const ALSO: [(&str, &str); 17] = [
+    (
+        later("Theme"),
+        later("dark mode light mode night appearance"),
+    ),
+    (later("Main colour"), later("accent highlight theme")),
+    (later("Font"), later("typeface text")),
+    (later("Size"), later("zoom scale larger smaller bigger")),
+    (later("Animations"), later("motion movement effects")),
+    (
+        later("Task panel position"),
+        later("sidebar left right side"),
+    ),
+    (later("Time format"), later("12-hour 24-hour clock am pm")),
+    (later("First day of the week"), later("start monday sunday")),
+    (
+        later("Initial calendar view"),
+        later("default start day week month agenda"),
+    ),
+    (later("Time grid start"), later("hours morning day begins")),
+    (later("Time grid end"), later("hours evening day ends")),
+    (later("Show weekends"), later("saturday sunday hide")),
+    (
+        later("Default block length"),
+        later("duration minutes session"),
+    ),
+    (later("Move task due date"), later("deadline")),
+    (later("Automatically assign due dates"), later("deadline")),
+    (later("Due dates on the calendar"), later("deadline flags")),
+    (later("Show notifications"), later("reminders alerts")),
+];
+
 pub fn search_words(q: &str) -> Vec<String> {
     q.to_lowercase()
         .split_whitespace()
@@ -107,8 +140,10 @@ pub fn search_words(q: &str) -> Vec<String> {
 /// Whether every word appears somewhere in `texts`, ignoring case.
 pub fn search_hit(words: &[String], texts: &[&str]) -> bool {
     // typed with a straight apostrophe, shown with a curly one
-    let hay = texts.join(" ").to_lowercase().replace('’', "'");
-    words.iter().all(|w| hay.contains(&w.replace('’', "'")))
+    // and "color" finds "colour"
+    let plain = |s: &str| s.replace('’', "'").replace("colour", "color");
+    let hay = plain(&texts.join(" ").to_lowercase());
+    words.iter().all(|w| hay.contains(&plain(w)))
 }
 
 /// While searching: whether this item matches, drawing its page's heading
@@ -381,7 +416,8 @@ fn guide_at(ui: &egui::Ui, page: Page) {
 
 /// One settings line: the name on the left, its control in a wide box on the right.
 fn row(ui: &mut egui::Ui, label: &str, tip: &str, add: impl FnOnce(&mut egui::Ui)) {
-    if !shown(ui, &[label, tip]) {
+    let also = ALSO.iter().find(|(name, _)| tr(name) == label);
+    if !shown(ui, &[label, tip, also.map_or("", |(_, words)| tr(words))]) {
         return;
     }
     let avail = ui.available_width();

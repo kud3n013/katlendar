@@ -269,14 +269,18 @@ fn scroll_space(ui: &egui::Ui, key: &str) -> egui::Response {
 type DueGroup = (&'static str, &'static str, &'static str, Color32, Vec<u64>);
 
 const RAIL_W: f32 = 52.0;
+/// How narrow and how wide the open panel can be dragged.
+const PANEL_W: std::ops::RangeInclusive<f32> = 280.0..=560.0;
+/// How far an arrow key moves its edge.
+const PANEL_STEP: f32 = 20.0;
 const RAIL_ICON: f32 = 34.0;
 /// The panel's tools and their sizes, from the outer corner of its bottom
 /// row inward; the rail stacks them the other way, settings at the bottom.
-/// Help holds the guide and the keyboard shortcuts, so no two read alike.
-const TOOLS: [(&str, f32); 5] = [
+/// Help holds the guide and the keyboard shortcuts, and search is the command
+/// bar too, so no two read alike.
+const TOOLS: [(&str, f32); 4] = [
     (icons::SETTINGS, 16.0),
     (icons::HELP, 16.0),
-    (icons::TERMINAL, 15.0),
     (icons::SEARCH, 15.0),
     (icons::SHUFFLE, 15.0),
 ];
@@ -404,10 +408,12 @@ impl App {
             .scope_id()
             .with_salt(egui::IdSalt::new("tasks"))
             .with("__resize");
+        // a width set by a key holds for this frame, and egui keeps it
+        let size = self.edge_keys(ctx, edge, right).map_or(PANEL_W, |w| w..=w);
         let shown = panel
             .resizable(true)
             .default_size(self.data.prefs.sidebar_w)
-            .size_range(280.0..=560.0)
+            .size_range(size)
             .show_separator_line(false)
             .drag_to_open(false)
             .frame(egui::Frame::new().fill(side))
@@ -445,6 +451,27 @@ impl App {
         if still_open != open {
             self.run(ctx, Cmd::ToggleTasks);
         }
+    }
+
+    /// The arrow keys move the panel's edge while it has the keyboard; gives
+    /// back the new width.
+    fn edge_keys(&mut self, ctx: &egui::Context, edge: egui::Id, right: bool) -> Option<f32> {
+        if !ctx.memory(|m| m.has_focus(edge)) {
+            return None;
+        }
+        let filter = egui::EventFilter {
+            horizontal_arrows: true,
+            ..Default::default()
+        };
+        ctx.memory_mut(|m| m.set_focus_lock_filter(edge, filter));
+        let none = egui::Modifiers::NONE;
+        let by = ctx.input_mut(|i| {
+            i.count_and_consume_key(none, egui::Key::ArrowRight) as f32
+                - i.count_and_consume_key(none, egui::Key::ArrowLeft) as f32
+        });
+        let by = if right { -by } else { by } * PANEL_STEP;
+        let w = self.data.prefs.sidebar_w + by;
+        (by != 0.0).then(|| w.clamp(*PANEL_W.start(), *PANEL_W.end()))
     }
 
     /// The panel's insides: the bottom row under the lists.
@@ -1259,13 +1286,14 @@ impl App {
         focus_button(ui, &resp, name);
         let p = ui.painter();
         let pill = Rect::from_center_size(pos2(g.right() + 18.0, r.center().y), vec2(pill_w, 18.0));
-        fill_squircle(p, pill, pill.height() * 0.5, mix(side, text, 0.10));
+        let pill_fill = mix(side, text, 0.10);
+        fill_squircle(p, pill, pill.height() * 0.5, pill_fill);
         p.text(
             pill.center(),
             Align2::CENTER_CENTER,
             count,
             FontId::proportional(theme::size::SMALL),
-            muted,
+            theme::readable(muted, text, pill_fill),
         );
         // chevron turns as the group opens
         let turn = ctx.animate_bool_with_time(
@@ -1799,7 +1827,7 @@ impl App {
                 "today",
                 tr("Due today"),
                 icons::SUN,
-                theme::WARNING,
+                theme::warning(self.pal.dark),
                 p.show_due_today,
                 &|d| d == today,
             ),
@@ -1807,7 +1835,7 @@ impl App {
                 "tomorrow",
                 tr("Due tomorrow"),
                 icons::ARROW_RIGHT,
-                theme::WARNING,
+                theme::warning(self.pal.dark),
                 p.show_due_tomorrow,
                 &|d| d == tomorrow,
             ),
@@ -1815,7 +1843,7 @@ impl App {
                 "soon",
                 tr("Due soon"),
                 icons::CHEVRONS_RIGHT,
-                theme::WARNING,
+                theme::warning(self.pal.dark),
                 p.show_due_soon,
                 &|d| (soon_from..=DUE_SOON_DAYS).contains(&(d - today).num_days()),
             ),
@@ -2041,7 +2069,7 @@ impl App {
                                 format!("{} {day}", icons::CALENDAR_CHECK)
                             } else {
                                 format!(
-                                    "{} {day} {}",
+                                    "{} {day}, {}",
                                     icons::CALENDAR_CHECK,
                                     self.data.prefs.fmt_time(e.start.time())
                                 )

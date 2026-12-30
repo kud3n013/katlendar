@@ -446,3 +446,26 @@ fn colour_priority_moves_without_dragging() {
     h.run_steps(3);
     assert_eq!(h.state().data.prefs.color_order(), before);
 }
+
+#[test]
+fn settings_are_found_by_other_words_too() {
+    let names = |q: &str| -> Vec<&str> {
+        let w = search_words(q);
+        let hit = |a: &&(&str, &str)| search_hit(&w, &[a.0, a.1]);
+        ALSO.iter().filter(hit).map(|a| a.0).collect()
+    };
+    assert_eq!(names("dark"), ["Theme"]);
+    assert!(names("accent").contains(&"Main colour"));
+    assert!(names("main color").contains(&"Main colour"));
+    assert_eq!(names("zoom"), ["Size"]);
+}
+
+/// Each name with other words is that of a row, so none is left behind when
+/// a row is renamed.
+#[test]
+fn the_other_words_belong_to_rows() {
+    let pages = [include_str!("general.rs"), include_str!("notifications.rs")].concat();
+    for (name, _) in ALSO {
+        assert!(pages.contains(&format!("tr(\"{name}\")")), "{name}");
+    }
+}
