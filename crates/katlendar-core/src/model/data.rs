@@ -35,6 +35,10 @@ pub struct Data {
     #[serde(default, skip_serializing)]
     pub prefs: Prefs,
     pub next_id: u64,
+    /// it began with the sample, and the person has not yet said whether
+    /// that goes or stays
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub examples: bool,
 }
 
 /// A folder named "<program>.home" beside the program is used as the home
@@ -479,7 +483,11 @@ impl Data {
                 let aside = why.map(|w| SetAside::of(config_file, Kept::Settings, w));
                 return (data, aside.into_iter().collect());
             }
-            Err(LoadError::NoData) => (Data::sample(today), None),
+            Err(LoadError::NoData) => {
+                let mut data = Data::sample(today);
+                data.examples = true;
+                (data, None)
+            }
             // not the sample: it would look like the person's own
             Err(LoadError::Unreadable(why)) => (
                 Data::blank(),

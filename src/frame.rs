@@ -297,6 +297,7 @@ impl eframe::App for App {
         self.ui_sidebar(ui);
         self.ui_toolbar(ui);
         self.ui_focus_row(ui);
+        self.ui_examples_row(ui);
         // moving in time slides the old page out and the new one in, the way
         // the days run; another view fades in
         let time = ctx.input(|i| i.time);
