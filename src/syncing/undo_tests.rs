@@ -444,3 +444,50 @@ fn a_task_completed_on_a_notification_is_undone_before_and_after_a_sync() {
         assert!(w.app.undo.is_empty(), "a snooze is no step");
     }
 }
+
+/// What went missing here with no change on the server comes back with a
+/// re-sync, what the server no longer has goes, and an edit that was not
+/// sent yet is sent, not written over.
+#[test]
+fn a_resync_puts_right_what_a_refresh_does_not_see() {
+    let mut w = win();
+    w.on_server(|d| d.tag = Some("1"));
+    w.sync();
+    let work = w.calendar(WORK);
+    w.app.data.events.retain(|e| e.title != "Review");
+    w.app.data.tasks.retain(|t| t.title != "Taxes");
+    let stray = w.app.data.new_id();
+    w.app.data.events.push(Event {
+        id: stray,
+        title: "Stray".into(),
+        start: App::now(),
+        end: App::now() + Duration::hours(1),
+        calendar: work,
+        remote: true,
+        uid: Some("stray".into()),
+        href: Some(format!("{WORK}stray.ics")),
+        ..Default::default()
+    });
+    w.app.reshadow();
+    let dinner = w.event("Dinner").id;
+    w.step(|d| d.event_mut(dinner).unwrap().title = "Late dinner".into());
+    let there = |w: &Win| ["Review", "Taxes", "Stray", "Late dinner"].map(|t| w.titles(t));
+    w.sync();
+    assert_eq!(there(&w), [0, 0, 1, 1], "a refresh sees no change");
+
+    w.step(|d| d.event_mut(dinner).unwrap().title = "Early dinner".into());
+    w.app.sync.read_again(&w.app.data);
+    w.sync();
+    let there = ["Review", "Taxes", "Stray", "Early dinner"].map(|t| w.titles(t));
+    assert_eq!(there, [1, 1, 0, 1]);
+    assert_eq!(w.event("Early dinner").id, dinner);
+    let writes = w.writes();
+    assert!(
+        writes.iter().all(|x| !x.starts_with("DELETE")),
+        "{writes:?}"
+    );
+    assert!(w.on_server(|d| d
+        .objects
+        .values()
+        .any(|o| format!("{o:?}").contains("Early dinner"))));
+}

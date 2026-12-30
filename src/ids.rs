@@ -40,6 +40,8 @@ macro_rules! keyed {
 fixed! {
     /// the last pass words were typed in place in a checklist or a name
     typing_in_place = "typing in place";
+    /// the last pass a list of calendars or task lists was open in
+    choices_shown = "choices shown";
     // ---- windows and areas ----
     /// the window a new block is made in. On purpose it is also the frame
     /// window when a new block turns into a frame, so the window stays put

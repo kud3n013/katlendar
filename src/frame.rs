@@ -92,6 +92,11 @@ impl eframe::App for App {
         if let Some((_, pos)) = self.shot.as_ref().and(testaid::get().drag.as_ref()) {
             raw_input.events.push(egui::Event::PointerMoved(*pos));
         }
+        if self.shot.is_some() && self.frames == 60 {
+            if let Some(text) = testaid::get().type_text.clone() {
+                raw_input.events.push(egui::Event::Text(text));
+            }
+        }
     }
 
     /// What runs whether or not the window is drawn: eframe calls this
@@ -426,7 +431,16 @@ impl eframe::App for App {
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| self.focus_menu(ui, &self.focus_now()));
-        } else if let Some(kind) = self.demo_menu.clone() {
+        } else if self.demo_menu.as_deref() == Some("move") {
+            if let Some((id, list)) = self.data.tasks.first().map(|t| (t.id, t.list)) {
+                egui::Window::new("menu")
+                    .id(ids::demo_menu())
+                    .title_bar(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .show(ctx, |ui| self.move_menu(ui, id, list));
+            }
+        } else if let Some(kind) = self.demo_menu.clone().filter(|k| k != "calendars") {
             let want_task = kind == "task";
             if let Some(id) = self
                 .data

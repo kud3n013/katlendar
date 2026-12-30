@@ -99,8 +99,8 @@ impl App {
                     // and takes its colour from it, as in the task editor
                     if is_task {
                         label(ui, tr("List"));
-                        let items = self.list_items(true);
-                        new_list = list_pick(ui, "clist", &items, &mut c.task.list);
+                        let lists = Choices::lists(&self.data, true);
+                        new_list = list_pick(ui, "clist", &lists, &mut c.task.list);
                         ui.end_row();
 
                         label(ui, tr("Colour"));
@@ -110,11 +110,10 @@ impl App {
                     } else {
                         // every calendar that takes changes, one's own and synced ones
                         label(ui, tr("Calendar"));
-                        calendar_pick(
+                        Choices::calendars(&self.data, Calendar::writable).dropdown(
                             ui,
                             "ccal",
-                            self.data.calendars.iter().filter(|c| c.writable()),
-                            self.data.calendar(c.ev.calendar),
+                            None,
                             &mut c.ev.calendar,
                         );
                         ui.end_row();

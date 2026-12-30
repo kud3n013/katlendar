@@ -48,6 +48,14 @@ pub const ADDRESS: &str = "obsidian:";
 #[derive(Clone, Default)]
 pub struct VaultCache(Arc<Mutex<HashMap<PathBuf, Seen>>>);
 
+impl VaultCache {
+    /// Has every note read again at the next look.
+    pub fn read_again(&self) {
+        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        all.values_mut().for_each(|s| s.files.clear());
+    }
+}
+
 #[derive(Default)]
 struct Seen {
     opts: VaultOptions,

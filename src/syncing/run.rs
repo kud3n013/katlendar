@@ -40,6 +40,13 @@ impl App {
         self.sync_due(ctx, f64::MAX)
     }
 
+    /// Refreshes everything now, and reads all the accounts hold instead of
+    /// only what changed there.
+    pub fn sync_again(&mut self, ctx: &egui::Context) -> usize {
+        self.sync.read_again(&self.data);
+        self.sync_all(ctx)
+    }
+
     /// Refreshes what is not waiting after a failure.
     pub fn sync_due(&mut self, ctx: &egui::Context, time: f64) -> usize {
         let (feeds, accounts) = self.sync.due(&self.data, time);

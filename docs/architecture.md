@@ -49,6 +49,8 @@ src/                    the egui app: window state and drawing
                         colours and sizes, buttons, animation times: the
                         values behind docs/design.md
   syncing/              the window's side of sync: threads, sign-in, toasts
+  choices.rs            the list of calendars or task lists in every menu and
+                        dropdown: groups, search, scrolling
   views/                the calendar: time_grid, month, agenda, menu
   panel/                the task panel: toolbar, lists, rail
   focus.rs              the focus timer in the window, tray and notifications

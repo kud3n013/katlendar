@@ -10,6 +10,7 @@
 
 use std::sync::OnceLock;
 
+use crate::model::{Account, Calendar, Data, TaskList, EVENT_COLORS};
 use chrono::NaiveDateTime;
 use eframe::egui;
 
@@ -63,8 +64,17 @@ pub struct Aids {
     /// right-click menu (event, task), the task panel's options (options),
     /// the task panel's right-click menu (panel, or rail as folded) or the
     /// help button's (help), or the focus timer's (focus, with
-    /// `KATLENDAR_FOCUS`)
+    /// `KATLENDAR_FOCUS`), or the lists a task can move to (move). The header's calendars menu (calendars) opens
+    /// where it always does *(picture)*
     pub show_menu: Option<String>,
+    /// `KATLENDAR_SHOW_PICK=<name>`: the dropdown of calendars or task lists
+    /// of that name (ccal, clist, cal, tlist, fcal, flists, defcal, deflist) is open
+    pub show_pick: Option<String>,
+    /// `KATLENDAR_TYPE=<text>`: that is typed once a menu is open *(picture)*
+    pub type_text: Option<String>,
+    /// `KATLENDAR_CALENDARS=<n>`: that many calendars, and as many task
+    /// lists, of several accounts *(picture)*
+    pub calendars: Option<usize>,
     /// `KATLENDAR_SHOW_SETTINGS=<page>`: the settings fill the window (general, appearance, active, lists, tags, colours, planner, focus, frames, notifications, quick, calendars, maps, mcp, shortcuts, info)
     pub show_settings: Option<String>,
     /// `KATLENDAR_SETTINGS_QUERY=<text>`: typed into the settings search
@@ -207,6 +217,9 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         plan: on("PLAN"),
         blocks_dynamic: set("BLOCKS").is_some_and(|v| v.eq_ignore_ascii_case("dynamic")),
         show_menu: set("SHOW_MENU"),
+        show_pick: set("SHOW_PICK"),
+        type_text: set("TYPE"),
+        calendars: set("CALENDARS").and_then(|v| v.parse().ok()),
         show_settings: set("SHOW_SETTINGS"),
         settings_query: set("SETTINGS_QUERY"),
         shortcut_query: set("SHORTCUT_QUERY"),
@@ -267,6 +280,82 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
                 egui::pos2(x.trim().parse().ok()?, y.trim().parse().ok()?),
             ))
         }),
+    }
+}
+
+/// Makes the sample data hold `n` calendars and `n` task lists (the Inbox
+/// is one more), as they come from several accounts and subscriptions: two
+/// of one name, one with accents, one with a long name.
+pub fn many_calendars(data: &mut Data, n: usize) {
+    let account = |id: u64, username: &str| Account {
+        id,
+        username: username.into(),
+        home: Some("https://example.org/".into()),
+        ..Default::default()
+    };
+    data.accounts.push(Account {
+        google: true,
+        ..account(700, "sam@example.com")
+    });
+    data.accounts.push(Account {
+        microsoft: true,
+        ..account(701, "sam.taylor@university.example")
+    });
+    data.accounts.push(Account {
+        server: "https://cloud.example.org".into(),
+        nextcloud: true,
+        ..account(702, "sam")
+    });
+    const NAMES: [(Option<u64>, &str); 13] = [
+        (Some(700), "Family"),
+        (Some(701), "Calendar"),
+        (Some(700), "Ngày lễ ở Việt Nam"),
+        (Some(702), "Family"),
+        (None, "Public holidays"),
+        (Some(701), "Semester 1"),
+        (Some(700), "Courses"),
+        (Some(702), "Films to see"),
+        (
+            Some(701),
+            "Faculty of Engineering: seminars, defences and guest lectures",
+        ),
+        (Some(700), "😎 My things"),
+        (None, "Football"),
+        (Some(702), "Garden"),
+        (Some(700), "Birthdays"),
+    ];
+    let own = (data.calendars.len(), data.lists.len());
+    data.calendars.truncate(n);
+    data.lists.truncate(n);
+    for i in 0..n {
+        let (account, name) = NAMES[i % NAMES.len()];
+        let name = match i / NAMES.len() {
+            0 => name.to_string(),
+            round => format!("{name} {}", round + 1),
+        };
+        let color = EVENT_COLORS[i % EVENT_COLORS.len()].0;
+        if own.0 + i < n {
+            data.calendars.push(Calendar {
+                id: 710 + i as u64,
+                name: name.clone(),
+                color,
+                visible: true,
+                account,
+                url: account
+                    .is_none()
+                    .then(|| "https://example.org/a.ics".into()),
+                ..Default::default()
+            });
+        }
+        if own.1 + i < n {
+            data.lists.push(TaskList {
+                id: 1710 + i as u64,
+                name,
+                color,
+                account,
+                ..Default::default()
+            });
+        }
     }
 }
 

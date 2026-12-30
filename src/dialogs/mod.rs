@@ -1,6 +1,7 @@
 //! Pop-up windows: editors, preferences, shortcuts, command bar, messages.
 
 use crate::api::{Command, Outcome};
+use crate::choices::Choices;
 use crate::icons;
 use crate::ids;
 use crate::model::*;
@@ -84,6 +85,16 @@ fn add_button(ui: &mut egui::Ui, salt: &str, hint: &str) -> Option<String> {
     out
 }
 
+/// What a dropdown of several picks says while it is shut.
+pub(crate) fn picked_text<S: AsRef<str>>(on: &[S], none: &str) -> String {
+    match on {
+        [] => none.to_string(),
+        [a] => a.as_ref().to_string(),
+        [a, b] => format!("{}, {}", a.as_ref(), b.as_ref()),
+        [a, b, more @ ..] => format!("{}, {} +{}", a.as_ref(), b.as_ref(), more.len()),
+    }
+}
+
 /// A dropdown where several things can be ticked; it stays open while
 /// ticking. Gives back the place of the one that was clicked.
 /// What `pick_many` gives back when its first row clears the picks.
@@ -96,11 +107,7 @@ fn pick_many(
     items: &[(String, egui::Color32, bool)],
 ) -> Option<usize> {
     let on: Vec<&str> = items.iter().filter(|i| i.2).map(|i| i.0.as_str()).collect();
-    let summary = match on.len() {
-        0 => none.to_string(),
-        1 | 2 => on.join(", "),
-        n => format!("{}, {} +{}", on[0], on[1], n - 2),
-    };
+    let summary = picked_text(&on, none);
     let mut hit = None;
     egui::ComboBox::from_id_salt(salt)
         .selected_text(summary)
@@ -139,7 +146,7 @@ const POPUP_W: f32 = 420.0;
 /// Puts the typing cursor in the field `r`, after its last letter, when
 /// `pending` is set. It stays set until the field has the cursor, since a
 /// window that has just opened may take a pass or two to get the keys.
-fn grab_focus(ui: &egui::Ui, r: &egui::Response, len: usize, pending: &mut bool) {
+pub(crate) fn grab_focus(ui: &egui::Ui, r: &egui::Response, len: usize, pending: &mut bool) {
     if !*pending {
         return;
     }
@@ -166,6 +173,8 @@ fn editor_title(ui: &mut egui::Ui, text: &mut String, hint: &str, focus: &mut bo
             .font(FontId::proportional(theme::size::TITLE))
             .desired_width(f32::INFINITY),
     );
+    // a list dropped down meanwhile has the keyboard for its search
+    *focus &= !crate::choices::is_open(ui.ctx());
     grab_focus(ui, &r, text.chars().count(), focus);
     ui.add_space(theme::space::TIGHT);
     r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
@@ -537,62 +546,11 @@ fn editor_buttons(ui: &mut egui::Ui, offer: Offer, asking: bool) -> Pressed {
     out
 }
 
-/// A dropdown where one thing is picked, drawn as `pick_many` draws its
-/// rows. `items` are (value, text, colour).
-fn pick_one(
-    ui: &mut egui::Ui,
-    salt: &str,
-    items: &[(u64, String, egui::Color32)],
-    current: &mut u64,
-) {
-    let shown = items
-        .iter()
-        .find(|i| i.0 == *current)
-        .map(|i| i.1.clone())
-        .unwrap_or_default();
-    egui::ComboBox::from_id_salt(salt)
-        .selected_text(shown)
-        .height(320.0)
-        .show_ui(ui, |ui| {
-            for (v, text, col) in items {
-                if crate::controls::pick_look(ui, *v == *current, text, *col).clicked() {
-                    *current = *v;
-                }
-            }
-        });
-}
-
-/// A calendar out of `from`.
-fn calendar_pick<'a>(
-    ui: &mut egui::Ui,
-    salt: &str,
-    from: impl Iterator<Item = &'a Calendar>,
-    shown: Option<&Calendar>,
-    current: &mut u64,
-) {
-    egui::ComboBox::from_id_salt(salt)
-        .selected_text(shown.map(|c| c.name.clone()).unwrap_or_default())
-        .height(320.0)
-        .show_ui(ui, |ui| {
-            for c in from {
-                let row = format!("{} {}", icons::CIRCLE, c.name);
-                if crate::controls::pick_look(ui, *current == c.id, &row, rgb(c.color)).clicked() {
-                    *current = c.id;
-                }
-            }
-        });
-}
-
-/// A task's list out of `items`, with a "+" for a new one, whose name it
+/// A task's list out of `lists`, with a "+" for a new one, whose name it
 /// gives back.
-fn list_pick(
-    ui: &mut egui::Ui,
-    salt: &str,
-    items: &[(u64, String, egui::Color32)],
-    current: &mut u64,
-) -> Option<String> {
+fn list_pick(ui: &mut egui::Ui, salt: &str, lists: &Choices, current: &mut u64) -> Option<String> {
     ui.horizontal(|ui| {
-        pick_one(ui, salt, items, current);
+        lists.dropdown(ui, salt, None, current);
         add_button(ui, salt, tr("New list"))
     })
     .inner
@@ -963,29 +921,6 @@ fn morph_end(outer: &mut egui::Ui, child: &egui::Ui) {
 }
 
 impl App {
-    /// The task lists as dropdown rows: (id, icon and name, colour), the
-    /// Inbox first. `writable` leaves out lists that cannot take a task.
-    pub(crate) fn list_items(&self, writable: bool) -> Vec<(u64, String, egui::Color32)> {
-        let ids = std::iter::once(0).chain(
-            self.data
-                .lists
-                .iter()
-                .filter(|l| !writable || !l.read_only)
-                .map(|l| l.id),
-        );
-        ids.map(|id| {
-            let (_, col, icon) = self.data.list_look(id);
-            let name = self.data.list_title(id);
-            let icon = if icon.is_empty() {
-                icons::CIRCLE.to_string()
-            } else {
-                icon
-            };
-            (id, format!("{icon} {name}"), rgb(col))
-        })
-        .collect()
-    }
-
     /// Every tag in use on a task, and the ones in `own`, by name.
     fn all_tags(&self, own: &[String]) -> Vec<String> {
         let mut all: Vec<String> = self
@@ -1170,7 +1105,7 @@ impl App {
             let (close, esc) = ctx.input(|i| {
                 (
                     i.viewport().close_requested(),
-                    i.key_pressed(egui::Key::Escape),
+                    i.key_pressed(egui::Key::Escape) && !crate::choices::is_open(&ctx),
                 )
             });
             if close {
