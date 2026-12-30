@@ -314,7 +314,7 @@ impl App {
                         use crate::sync::github;
                         let builtin = !github::CLIENT_ID.is_empty();
                         let syncing = |app: &App, fresh: bool| app.data.accounts.iter().any(|a| a.github && a.home.is_none() == fresh && app.sync.syncing.contains(&a.id));
-                        help(ui, tr("The open issues and pull requests assigned to you come in as tasks, in a list called GitHub. A task is done once its issue is closed or its pull request is merged or closed. Nothing you do here changes anything on GitHub."));
+                        help(ui, tr("The open issues and pull requests assigned to you come in as tasks, in a list called GitHub. So do pull requests that wait for your review, with the tag “review”, and your own pull requests when a reviewer asks for changes. A task is done once its issue is closed, its pull request is merged or closed, your review is sent, or you have asked for a new review of your changes. Nothing you do here changes anything on GitHub."));
                         let connected = self.data.accounts.iter().any(|a| a.github && a.home.is_some());
                         let guide = crate::guide::url(crate::guide::page::GITHUB, "");
                         let token = |ui: &mut egui::Ui, app: &mut App| {

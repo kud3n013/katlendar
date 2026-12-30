@@ -424,3 +424,25 @@ fn a_refused_save_says_so_in_the_editors_window() {
     assert!(app.task_editor.is_some());
     assert!(editor.contains(said) && !main.contains(said));
 }
+
+#[test]
+fn colour_priority_moves_without_dragging() {
+    use egui_kittest::{kittest::Queryable, Harness};
+    let app = App::new(Some("unused.png".into()));
+    let before = app.data.prefs.color_order();
+    let mut h = Harness::builder()
+        .with_size(vec2(960.0, 700.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut App| app.page_colors(ui), app);
+    h.run_steps(3);
+    let name = before[0].source.label();
+    h.get_by_label(&format!("Move {name} down")).focus();
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert_eq!(h.state().data.prefs.color_order()[1], before[0]);
+    h.get_by_label(&format!("Move {name} up")).click();
+    h.run_steps(3);
+    assert_eq!(h.state().data.prefs.color_order(), before);
+}

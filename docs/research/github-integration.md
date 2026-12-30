@@ -39,7 +39,7 @@ Where this section and the rest differ, this section holds.
   other owners, and what GitHub answers for an issue turned into a discussion.
 
 **Built first:** assigned issues and pull requests, read-only, with a pasted
-token. Not built: notifications, review requests, the activity calendar,
+token. Not built: notifications, the activity calendar,
 closing an issue from Katlendar.
 
 **Update 2026-12-28, signing in.** Built: a GitHub App with the device flow,
@@ -60,6 +60,41 @@ not the OAuth App recommended below. The pasted token stays as a second way.
 - The app sees only where it is installed, so signing in goes on until it is
   installed somewhere, and an app installed nowhere never empties the list.
 - Errors such as `bad_refresh_token` come with status 200.
+
+**Update 2026-12-28, review requests.** Built: pull requests that wait for the
+person's own review come into the same read-only list, with the tag `review`.
+Requests to a team are left out.
+
+- No new permission. `GET /search/issues` is listed for the app's user tokens
+  and for fine-grained tokens. A pull request, its reviews and its events need
+  reading Pull requests.
+  https://docs.github.com/en/rest/authentication/endpoints-available-for-github-app-user-access-tokens
+  https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps
+- The search answers an app's user token with 422 unless it says
+  `is:pull-request` or `is:issue`. It allows 30 requests a minute, counted
+  apart from the rest, names at most 1,000 results, and sets
+  `incomplete_results` when it ran out of time.
+  https://docs.github.com/en/rest/search/search
+- So the search only points at pull requests, and each change is checked at the
+  pull request itself. `requested_reviewers` no longer names someone who sent a
+  review. A request taken back looks the same, so the person's last review is
+  compared with the last `review_requested` event that names them.
+  https://docs.github.com/en/rest/pulls/review-requests
+  https://docs.github.com/en/rest/using-the-rest-api/issue-event-types
+- **Not verified, for lack of a test account:** how far the search lags behind,
+  and whether it names pull requests of organisations left out for single
+  sign-on.
+
+**Update 2026-12-28, own pull requests to change.** Built: the person's own
+pull requests join the list when a reviewer asks for changes.
+
+- `author:@me review:changes_requested` finds them, with no new permission.
+  https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests
+- Looked at in 18 public pull requests, because the docs don't say: the search
+  names one also when someone else approved, and still after the reviewer was
+  asked to look again (10 of the 18). So it can't tell when the changes are
+  dealt with. Each reviewer's last review that approves, asks for changes or
+  was dismissed does, together with `requested_reviewers`.
 
 Research notes, gathered 2026-11-20. Scope: how katlendar (a Rust/egui Linux desktop calendar and task planner,
 GPL-2.0, local-first, one JSON data file, no account of its own, blocking `ureq` on worker threads) could

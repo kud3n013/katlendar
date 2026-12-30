@@ -455,16 +455,8 @@ impl App {
         let ev_rows = if cap { MAX_ROWS } else { row_end.len() };
         let rows_top = top + 47.0 + ev_rows as f32 * CHIP_PITCH;
         let on = self.data.prefs.due_on_calendar;
-        let mut due_by_day: Vec<Vec<u64>> = days
-            .iter()
-            .map(|d| {
-                if on {
-                    self.data.deadlines_on(*d)
-                } else {
-                    vec![]
-                }
-            })
-            .collect();
+        let mut due_by_day: Vec<Vec<u64>> =
+            days.iter().map(|d| self.calendar_deadlines(*d)).collect();
         let lifted = self
             .drag_task
             .filter(|t| self.drag_due == Some(*t))
@@ -957,18 +949,25 @@ impl App {
                         color,
                     );
                 }
+                let surface = if *day == today {
+                    self.pal.today
+                } else if day.weekday().num_days_from_monday() >= 5 {
+                    self.pal.weekend
+                } else {
+                    self.pal.bg
+                };
                 let label = painter
                     .with_clip_rect(r.intersect(painter.clip_rect()))
                     .text(
                         r.left_top() + vec2(6.0, 5.0),
                         Align2::LEFT_TOP,
                         if skipped {
-                            format!("{} (skipped)", f.name)
+                            trf("{} (skipped)", &[&f.name])
                         } else {
                             f.name.clone()
                         },
                         FontId::proportional(theme::size::CAPTION),
-                        mix(self.pal.muted, mix(self.pal.muted, self.pal.bg, 0.3), g),
+                        theme::readable_on(self.pal.muted, self.pal.text, surface.blend(wash)),
                     );
                 frame_boxes.push(FrameBox {
                     id: f.id,
