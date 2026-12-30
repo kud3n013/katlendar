@@ -605,3 +605,148 @@ fn undoing_the_tick_goes_on_with_the_round() {
     d.focus_go_on_in(at(10, 6), Z);
     assert_eq!(see(&d, at(10, 6)).state, Phase::Off);
 }
+
+/// Moves block 101 to these hours, as a drag does.
+fn block_to(d: &mut Data, from: Clock, to: Clock) {
+    let e = d.event_mut(101).unwrap();
+    (e.start, e.end) = (local(from.0, from.1), local(to.0, to.1));
+}
+/// The part, its round, the minutes left in it and the minutes worked.
+fn brief(d: &Data, now: DateTime<Utc>) -> (Phase, u32, i64, i64) {
+    let s = see(d, now);
+    (s.state, s.round, s.left_s / 60, s.worked_s / 60)
+}
+
+#[test]
+fn it_follows_when_the_start_of_its_block_moves() {
+    use Phase::*;
+    let mut d = data(&[(1, (10, 0), (12, 0))]);
+    d.focus.worked.insert(1, 600);
+    tick(&mut d, at(10, 0));
+    assert_eq!(brief(&d, at(10, 22)), (Work, 1, 3, 32));
+    // the work began later than planned
+    block_to(&mut d, (10, 15), (12, 15));
+    // a reader that saves nothing sees it too
+    assert_eq!(brief(&d, at(10, 22)), (Work, 1, 18, 17));
+    assert_eq!(tick(&mut d, at(10, 22)), [], "it is no news");
+    assert_eq!(brief(&d, at(10, 22)), (Work, 1, 18, 17));
+    let rev = d.focus.rev;
+    assert_eq!(tick(&mut d, at(10, 23)), []);
+    assert_eq!(d.focus.rev, rev, "once is enough");
+    // or earlier: back in the second round, as if planned so
+    block_to(&mut d, (9, 50), (12, 0));
+    tick(&mut d, at(10, 23));
+    assert_eq!(brief(&d, at(10, 23)), (Work, 2, 22, 10 + 28));
+    assert_eq!(see(&d, at(10, 23)).ends, Some(at(12, 0)));
+    // from the second round back into the first
+    block_to(&mut d, (10, 20), (12, 0));
+    tick(&mut d, at(10, 23));
+    assert_eq!(brief(&d, at(10, 23)), (Work, 1, 22, 13));
+    // only the end: the round stays as it is
+    block_to(&mut d, (10, 20), (13, 0));
+    assert_eq!(tick(&mut d, at(10, 24)), []);
+    assert_eq!(brief(&d, at(10, 24)), (Work, 1, 21, 14));
+}
+
+#[test]
+fn a_moved_block_keeps_pauses_and_skipped_breaks() {
+    use Phase::*;
+    // ten minutes paused
+    let mut d = data(&[(1, (10, 0), (12, 0))]);
+    tick(&mut d, at(10, 0));
+    act(&mut d, FocusAction::Pause, at(10, 5)).unwrap();
+    act(&mut d, FocusAction::Continue, at(10, 15)).unwrap();
+    assert_eq!(brief(&d, at(10, 20)), (Work, 1, 15, 10));
+    block_to(&mut d, (9, 55), (12, 0));
+    tick(&mut d, at(10, 20));
+    assert_eq!(brief(&d, at(10, 20)), (Work, 1, 10, 15));
+    // still paused after the move, where it was paused
+    act(&mut d, FocusAction::Pause, at(10, 20)).unwrap();
+    block_to(&mut d, (10, 0), (12, 0));
+    tick(&mut d, at(10, 40));
+    assert!(see(&d, at(10, 40)).paused);
+    assert_eq!(brief(&d, at(10, 40)), (Work, 1, 15, 10));
+    act(&mut d, FocusAction::Continue, at(10, 40)).unwrap();
+    assert_eq!(brief(&d, at(10, 45)), (Work, 1, 10, 15));
+    // moved to begin after the pause did: nothing is done yet
+    let mut d = data(&[(1, (10, 0), (12, 0))]);
+    tick(&mut d, at(10, 0));
+    act(&mut d, FocusAction::Pause, at(10, 5)).unwrap();
+    block_to(&mut d, (10, 10), (12, 0));
+    tick(&mut d, at(10, 20));
+    assert_eq!(brief(&d, at(10, 20)), (Work, 1, 25, 0));
+
+    // a break cut short by four minutes, running or paused
+    for pause in [false, true] {
+        let mut d = data(&[(1, (10, 0), (12, 0))]);
+        tick(&mut d, at(10, 0));
+        tick(&mut d, at(10, 26));
+        if pause {
+            act(&mut d, FocusAction::Pause, at(10, 26)).unwrap();
+        }
+        let skip = if pause { at(10, 28) } else { at(10, 26) };
+        act(&mut d, FocusAction::SkipBreak, skip).unwrap();
+        let now = skip + Duration::minutes(10);
+        assert_eq!(brief(&d, now), (Work, 2, 15, 35));
+        block_to(&mut d, (9, 55), (12, 0));
+        tick(&mut d, now);
+        assert_eq!(brief(&d, now), (Work, 2, 10, 40), "paused: {pause}");
+    }
+}
+
+#[test]
+fn one_started_late_or_by_hand_follows_only_to_a_later_start() {
+    use Phase::*;
+    let late = |d: &mut Data| assert_eq!(tick(d, at(10, 10)), [work(1, 25)]);
+    let by_hand = |d: &mut Data| {
+        d.prefs.focus_auto = false;
+        act(d, START, at(10, 10)).unwrap();
+    };
+    for begin in [late as fn(&mut Data), by_hand] {
+        let mut d = data(&[(1, (10, 0), (12, 0))]);
+        begin(&mut d);
+        for from in [(9, 30), (10, 5)] {
+            block_to(&mut d, from, (12, 0));
+            tick(&mut d, at(10, 20));
+            assert_eq!(brief(&d, at(10, 20)), (Work, 1, 15, 10));
+        }
+        block_to(&mut d, (10, 15), (12, 0));
+        tick(&mut d, at(10, 20));
+        assert_eq!(brief(&d, at(10, 20)), (Work, 1, 20, 5));
+    }
+    // nor into the time of the timer before it
+    let mut d = data(&[(1, (11, 0), (12, 0)), (2, (10, 0), (11, 0))]);
+    tick(&mut d, at(10, 0));
+    tick(&mut d, at(11, 0));
+    block_to(&mut d, (10, 45), (12, 0));
+    tick(&mut d, at(11, 10));
+    assert_eq!(brief(&d, at(11, 10)), (Work, 1, 15, 10));
+    // one begun before its block keeps what was done
+    let mut d = data(&[(1, (10, 0), (12, 0))]);
+    act(&mut d, FocusAction::Start { task: Some(1) }, at(9, 50)).unwrap();
+    tick(&mut d, at(10, 0));
+    block_to(&mut d, (10, 5), (12, 0));
+    tick(&mut d, at(10, 10));
+    assert_eq!(brief(&d, at(10, 10)), (Work, 1, 5, 20));
+}
+
+/// Undone, saved and handed over, it still follows its block.
+#[test]
+fn it_follows_after_an_undone_tick_and_a_restart() {
+    let mut d = data(&[(1, (10, 0), (12, 0)), (2, (15, 0), (16, 0))]);
+    tick(&mut d, at(10, 0));
+    d.tasks[0].done = true;
+    tick(&mut d, at(10, 10));
+    d.tasks[0].done = false;
+    d.focus_go_on_in(at(10, 12), Z);
+    let prefs = d.prefs.clone();
+    let mut d = Data::from_json(&serde_json::to_string(&d).unwrap()).unwrap();
+    d.prefs = prefs;
+    // another task's time comes to this one's
+    d.focus.worked.insert(2, 1200);
+    d.focus.hand(2, 1);
+    block_to(&mut d, (10, 5), (12, 0));
+    tick(&mut d, at(10, 15));
+    // ten minutes since the new start, two of them after the tick
+    assert_eq!(brief(&d, at(10, 15)), (Phase::Work, 1, 17, 28));
+}

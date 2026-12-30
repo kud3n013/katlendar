@@ -8,6 +8,10 @@ use chrono::{Datelike, Duration, Local, Months, NaiveDate, NaiveDateTime};
 use eframe::egui;
 use std::path::PathBuf;
 
+/// How long after a task was let go on the calendar, in minutes, letting it
+/// go again puts that drop right rather than starting anew.
+const PUT_RIGHT_MIN: i64 = 2;
+
 pub enum Drag {
     Create { anchor: NaiveDateTime, draft: Event },
     Move { id: u64, grab_min: i64 },
@@ -83,9 +87,19 @@ pub struct CreateEdit {
     /// how the block repeats, and when that ends
     pub repeat: Repeat,
     pub ends: Ends,
+    /// whether it asks to drop what was typed
+    pub asking: bool,
 }
 
 impl CreateEdit {
+    /// Whether closing it would lose something typed.
+    pub fn typed(&self) -> bool {
+        let words = [&self.ev.title, &self.ev.notes, &self.due_text];
+        words.iter().any(|t| !t.trim().is_empty())
+            || self.ev.place.is_some()
+            || !self.task.tags.is_empty()
+    }
+
     /// A new task made here goes to `list` unless another is picked.
     pub fn new(ev: Event, kind: CreateKind, anchor_rect: egui::Rect, list: u64) -> Self {
         CreateEdit {
@@ -100,6 +114,7 @@ impl CreateEdit {
             due_text: String::new(),
             repeat: Repeat::None,
             ends: Ends::Never,
+            asking: false,
         }
     }
 }
@@ -161,6 +176,8 @@ pub struct Morph {
 /// A list shown beside the compact task rail while its icon is hovered.
 pub struct Flyer {
     pub shelf: Shelf,
+    /// Opened explicitly, so leaving the icon alone does not close it.
+    pub pinned: bool,
     /// how far down the rail the list's icon sits
     pub top: f32,
     /// when the pointer left both the icon and the flyer
@@ -383,8 +400,11 @@ pub struct Toast {
     pub life: f64,
     /// when it goes; set on first draw
     pub until: f64,
+    pub paused_at: Option<f64>,
     pub undo: bool,
     pub ask_due: Option<AskDue>,
+    /// the event it is about, which Show selects
+    pub show: Option<u64>,
     /// something went wrong or was refused: drawn with a warning sign
     pub warn: bool,
     /// when it appeared (set on first draw), for the fade
@@ -424,6 +444,9 @@ pub struct App {
     /// a task's name, or one of its subtasks, being changed in place in
     /// the task panel
     pub renaming: Option<crate::panel::Renaming>,
+    /// the block a task let go on the calendar has there, and when that was,
+    /// while nothing else was changed since
+    pub dropped: Option<(u64, NaiveDateTime)>,
     /// the deadline lifted off the calendar's all-day rows, when that is
     /// what `drag_task` carries
     pub drag_due: Option<u64>,
@@ -432,6 +455,20 @@ pub struct App {
     pub due_plan: Option<crate::views::DuePlan>,
     /// where the deadlines were last drawn, for their motion
     pub due_chips: crate::views::DueChips,
+    /// the day whose all-day rows are all shown, however many
+    pub all_day_open: Option<NaiveDate>,
+    /// where the calendar was drawn last
+    pub calendar_at: Option<egui::Rect>,
+    /// the events the calendar drew last, for its arrow keys
+    pub blocks: Vec<crate::views::Block>,
+    /// the time the arrow keys were at last
+    pub keys_at: Option<NaiveDateTime>,
+    /// where the arrow keys are
+    pub keys_on: Option<crate::views::Stop>,
+    /// the first day of the page the agenda last showed, and a day it is to
+    /// scroll to
+    pub agenda_page: Option<NaiveDate>,
+    pub agenda_to: Option<NaiveDate>,
     pub ctx_target: Option<u64>,
     /// the frame (and its day) under the last right-click, if no event was
     pub ctx_frame: Option<(u64, NaiveDate)>,
@@ -469,6 +506,8 @@ pub struct App {
     pub prefs_focused: bool,
     pub command_bar: Option<String>,
     pub command_focus: bool,
+    /// the row of the command bar that Enter takes
+    pub command_mark: usize,
     pub new_task_text: String,
     pub new_task_open: bool,
     pub new_task_focus: bool,
@@ -490,8 +529,6 @@ pub struct App {
     pub update_at: Option<f64>,
     /// the notice of a newer version was closed for this session
     pub update_hidden: bool,
-    /// pacman installed this copy, so it brings the updates
-    pub from_pacman: bool,
     pub was_focused: bool,
     /// the "connect an account" form
     pub acct_server: String,
@@ -534,6 +571,10 @@ pub struct App {
     /// set while the window is too narrow for the panel and several days:
     /// whether the panel was open, and the view, to put back afterwards
     pub compact: Option<(bool, View)>,
+    /// the panel was folded only because the days had no room beside it
+    pub panel_folded: bool,
+    /// the window width and the number of days that was last decided for
+    pub room_for: Option<(i32, usize)>,
     /// the font family and text size now in use; None until first set
     pub font_applied: Option<(String, f32)>,
     /// installed font families, listed once the settings ask for them
@@ -636,6 +677,9 @@ impl App {
                 p.geo = Some(geo);
             }
         }
+        if let Some(n) = testaid::get().calendars.filter(|_| shot.is_some()) {
+            testaid::many_calendars(&mut data, n);
+        }
         // for screenshots of the settings: a signed-in account to look at
         if shot.is_some() && testaid::get().demo_account {
             data.accounts.push(Account {
@@ -719,7 +763,8 @@ impl App {
                 remote_id: Some("901234567890".into()),
                 ..Default::default()
             });
-            // and a GitHub one, with an issue and a pull request in its list
+            // and a GitHub one, with an issue, two pull requests and one to
+            // review in its list
             data.accounts.push(Account {
                 id: 950,
                 server: crate::sync::github::API.into(),
@@ -740,6 +785,8 @@ impl App {
             for (id, title, tag, kind) in [
                 (952, tr("Crash when the window closes"), "bug", "issues"),
                 (953, tr("Faster start"), "speed", "pull"),
+                (956, tr("Clearer error messages"), "ui", "pull"),
+                (955, tr("Smaller download"), "review", "pull"),
             ] {
                 let link = format!("[sam/demo#{id}](https://github.com/sam/demo/{kind}/{id})");
                 data.tasks.push(Task {
@@ -888,12 +935,20 @@ impl App {
             peek: None,
             drag: None,
             drag_task: None,
+            dropped: None,
             drag_to: None,
             drag_next: None,
             renaming: None,
             drag_due: None,
             due_plan: None,
             due_chips: Default::default(),
+            all_day_open: None,
+            calendar_at: None,
+            blocks: vec![],
+            keys_at: None,
+            keys_on: None,
+            agenda_page: None,
+            agenda_to: None,
             ctx_target: None,
             ctx_frame: None,
             slide: motion::Slide::default(),
@@ -919,6 +974,7 @@ impl App {
             prefs_focused: false,
             command_bar: None,
             command_focus: false,
+            command_mark: 0,
             new_task_text: String::new(),
             new_task_open: false,
             new_task_focus: false,
@@ -933,7 +989,6 @@ impl App {
             update: Default::default(),
             update_at: None,
             update_hidden: false,
-            from_pacman: crate::platform::from_pacman(),
             last_auto_sync: 0.0,
             last_vault_look: 0.0,
             was_focused: true,
@@ -961,6 +1016,8 @@ impl App {
             grid_scroll: (scroll.max(0.0), 0.0),
             zoom_goal: None,
             compact: None,
+            panel_folded: false,
+            room_for: None,
             font_applied: None,
             font_names: None,
             sort_by: 0,
@@ -1161,6 +1218,7 @@ impl App {
                     l.name = n.clone();
                 }
                 app.flyer = Some(Flyer {
+                    pinned: false,
                     shelf: Shelf::List(l.id),
                     top: 120.0,
                     away: None,
@@ -1222,7 +1280,6 @@ impl App {
                 version: v.clone(),
                 url: crate::update::RELEASES_PAGE.into(),
             });
-            app.from_pacman |= aid.pacman;
         }
         if app.shot.is_some() && aid.show_feedback {
             app.open_feedback();
@@ -1247,6 +1304,7 @@ impl App {
     /// is what undo takes back. A change without a snapshot before it, such
     /// as a setting, is no step, and undo leaves it alone.
     pub fn snapshot(&mut self) {
+        self.dropped = None;
         self.settle();
         self.undo.push(self.data.clone());
         if self.undo.len() > 50 {
@@ -1319,6 +1377,7 @@ impl App {
         if let Some((open, _)) = self.compact {
             self.data.prefs.sidebar_open = open;
         }
+        self.data.prefs.sidebar_open |= self.panel_folded;
         if self.keep_settings {
             let _ = self.data.save_data(&crate::model::data_path());
         } else {
@@ -1334,11 +1393,13 @@ impl App {
         let grace = self.data.prefs.undo_grace_s as f64;
         let undo = undo && grace > 0.0;
         self.toast = Some(Toast {
+            paused_at: None,
             text: text.into(),
             life: if undo { grace } else { 4.0 },
             until: f64::INFINITY,
             undo,
             ask_due: None,
+            show: None,
             warn: false,
             born: -1.0,
             at: ctx.viewport_id(),
@@ -1365,11 +1426,13 @@ impl App {
     /// A toast for something refused or wrong, that should catch the eye.
     pub fn warn(&mut self, ctx: &egui::Context, text: impl Into<String>) {
         self.toast = Some(Toast {
+            paused_at: None,
             text: text.into(),
             life: 5.0,
             until: f64::INFINITY,
             undo: false,
             ask_due: None,
+            show: None,
             warn: true,
             born: -1.0,
             at: ctx.viewport_id(),
@@ -1481,20 +1544,30 @@ impl App {
                 .is_some_and(|f| f.from_block.is_some())
     }
 
-    /// Closes the window beside a drawn block, whichever kind it shows.
-    pub fn close_block_window(&mut self) {
-        self.create = None;
-        if self
-            .frame_editor
-            .as_ref()
-            .is_some_and(|f| f.from_block.is_some())
-        {
+    /// Closes the window beside a drawn block, whichever kind it shows. With
+    /// something typed in it, it asks instead, and this gives false.
+    pub fn leave_block_window(&mut self) -> bool {
+        if let Some(c) = self.create.as_mut().filter(|c| c.typed()) {
+            c.asking = true;
+            return false;
+        }
+        let new_frame = |f: &&FrameEdit| f.from_block.is_some();
+        if let Some(f) = self.frame_editor.as_ref().filter(new_frame) {
+            if !f.frame.name.trim().is_empty() {
+                self.asking.insert(Editor::Frame);
+                return false;
+            }
+            self.asking.remove(&Editor::Frame);
             self.frame_editor = None;
         }
+        self.create = None;
+        true
     }
 
     pub fn open_create(&mut self, start: NaiveDateTime, mins: i64, anchor_rect: egui::Rect) {
-        self.close_block_window();
+        if !self.leave_block_window() {
+            return;
+        }
         let id = self.data.new_id();
         self.create = Some(CreateEdit::new(
             Event {
@@ -1657,6 +1730,9 @@ impl App {
     /// Opens the editor on a new task with a block at `start`; the task is
     /// kept only once saved.
     pub fn open_new_task_at(&mut self, start: NaiveDateTime, mins: i64) {
+        if !self.leave_block_window() {
+            return;
+        }
         let task = Task {
             id: self.data.new_id(),
             duration_min: Some(mins),
@@ -1682,7 +1758,6 @@ impl App {
             ends: Ends::Never,
             scope_ask: None,
         })));
-        self.create = None;
         self.selected = None;
         self.peek = None;
     }
@@ -1694,6 +1769,9 @@ impl App {
     /// Opens the editor for an event; with a block rect it sits beside it.
     /// Subscribed events open to be read; saving them is refused.
     pub fn edit_event_at(&mut self, id: u64, anchor_rect: Option<egui::Rect>) {
+        if !self.leave_block_window() {
+            return;
+        }
         if let Some(ev) = self.shown_event(id) {
             let task = ev.task_id.and_then(|t| self.data.task(t)).map(TaskEdit::of);
             self.open_editor(Opening::Event(Box::new(EventEdit {
@@ -1707,7 +1785,6 @@ impl App {
                 ends: Ends::Never,
                 scope_ask: None,
             })));
-            self.create = None;
             self.peek = None;
         }
     }
@@ -1725,8 +1802,8 @@ impl App {
 
     fn open_peek(&mut self, of: PeekOf, anchor: egui::Rect) {
         // a block window being filled in keeps the place beside its block
-        if self.block_window_open() {
-            self.close_block_window();
+        if !self.leave_block_window() {
+            return;
         }
         self.peek = Some(Peek {
             of,
@@ -1739,6 +1816,9 @@ impl App {
     /// Opens the editor on a new event that copies `id`: its own calendar
     /// if it came from one that can't be written, and no repeat.
     pub fn duplicate_event(&mut self, id: u64, anchor_rect: Option<egui::Rect>) {
+        if !self.leave_block_window() {
+            return;
+        }
         let Some(src) = self.data.event(id).filter(|e| e.task_id.is_none()) else {
             return;
         };
@@ -1760,7 +1840,6 @@ impl App {
             ends: Ends::Never,
             scope_ask: None,
         })));
-        self.create = None;
         self.peek = None;
     }
 
@@ -1890,6 +1969,41 @@ impl App {
         if let Some(t) = self.data.task(id) {
             self.open_editor(Opening::Task(Box::new(TaskEdit::of(t))));
             self.peek = None;
+        }
+    }
+
+    /// Whether something is held that Escape puts back: a block, a new one
+    /// being drawn, or a task.
+    pub fn is_dragging(&self) -> bool {
+        self.drag.is_some() || self.drag_task.is_some()
+    }
+
+    /// Ends a drag as if it had not begun. A block goes back to its time, on
+    /// a page that shows it, and what else changed in the meantime stays.
+    pub fn put_back(&mut self) {
+        self.drag_task = None;
+        self.drag_due = None;
+        let Some(Drag::Move { id, .. } | Drag::Resize { id }) = self.drag.take() else {
+            return;
+        };
+        self.block_home(id);
+        self.drop_step();
+        self.commit();
+        let day = self.data.event(id).map(|e| e.start.date());
+        if let Some(day) = day.filter(|d| !self.visible_days().contains(d)) {
+            self.anchor = day;
+        }
+    }
+
+    /// Shows a block being dragged where it was when the drag began.
+    pub fn block_home(&mut self, id: u64) {
+        // the drag began with a snapshot
+        let was = self.undo.last().and_then(|d| d.event(id));
+        let Some((start, end)) = was.map(|e| (e.start, e.end)) else {
+            return;
+        };
+        if let Some(e) = self.data.event_mut(id) {
+            (e.start, e.end) = (start, end);
         }
     }
 
@@ -2063,6 +2177,19 @@ impl App {
                 if let Some(text) = o.message() {
                     self.say(ctx, text, o.changed());
                 }
+                // the late task it names is one click away, and there is
+                // time to read about it
+                if let (
+                    Outcome::Planned {
+                        first_late: Some(l),
+                        ..
+                    },
+                    Some(t),
+                ) = (o, &mut self.toast)
+                {
+                    t.show = Some(l.event);
+                    t.life = t.life.max(12.0);
+                }
             }
             Err(why) => {
                 if let Some(text) = why.message() {
@@ -2097,15 +2224,44 @@ impl App {
         let _ = self.act(Command::ToggleTask { id });
     }
 
-    /// Puts a task on the calendar and applies the due-date rules.
+    /// Puts a task on the calendar where it was let go and applies the
+    /// due-date rules. Its block goes there; without one that can move, it
+    /// gets a new one.
     pub fn schedule_task(&mut self, ctx: &egui::Context, task_id: u64, start: NaiveDateTime) {
-        if let Ok(Outcome::TaskScheduled { event, ask_due }) = self.act(Command::ScheduleTask {
-            task: task_id,
-            start,
-        }) {
-            self.selected = Some(event);
-            self.ask_due(ctx, task_id, ask_due);
-        }
+        let block = self.block_to_move(task_id);
+        let r = self.act(match block {
+            Some(id) => Command::MoveSession { id, start },
+            None => Command::ScheduleTask {
+                task: task_id,
+                start,
+            },
+        });
+        self.tell(ctx, &r);
+        let (event, ask_due) = match (&r, block) {
+            (Ok(Outcome::TaskScheduled { event, ask_due }), _) => (*event, *ask_due),
+            (Ok(Outcome::SessionMoved { ask_due, .. }), Some(id)) => (id, *ask_due),
+            // let go where it was
+            (Ok(_), Some(id)) => (id, None),
+            _ => return,
+        };
+        self.selected = Some(event);
+        self.dropped = Some((event, Self::now()));
+        self.ask_due(ctx, task_id, ask_due);
+    }
+
+    /// The block that goes along when the task is let go on the calendar:
+    /// the one it was let go with a moment ago, which is being put right,
+    /// also when that was in the past; else `Data::block_to_move`.
+    pub fn block_to_move(&self, task: u64) -> Option<u64> {
+        let now = Self::now();
+        self.dropped
+            .filter(|(_, at)| now - *at < Duration::minutes(PUT_RIGHT_MIN))
+            .map(|(id, _)| id)
+            .filter(|id| {
+                let e = self.data.event(*id);
+                e.is_some_and(|e| e.task_id == Some(task))
+            })
+            .or_else(|| self.data.block_to_move(task, now))
     }
 
     /// Adds the calendar block for a task, without its own undo step.
@@ -2161,7 +2317,15 @@ impl App {
     fn ask_due(&mut self, ctx: &egui::Context, task_id: u64, day: Option<NaiveDate>) {
         let Some(day) = day else { return };
         let ask = AskDue::Move { task: task_id, day };
-        self.ask_about_due(ctx, tr("Scheduled after its due date.").into(), ask);
+        let Some(due) = self.data.task(task_id).and_then(|t| t.due) else {
+            return;
+        };
+        let today = Self::now().date();
+        let text = trf(
+            "Scheduled for {}. Due {}.",
+            &[&fmt_date(day, today), &fmt_date(due, today)],
+        );
+        self.ask_about_due(ctx, text, ask);
     }
 
     /// After a task was unscheduled and kept a due date that may have come
@@ -2182,11 +2346,13 @@ impl App {
         // unscheduling could be undone from its message before it asked
         let undo = matches!(ask, AskDue::Remove { .. }) && self.data.prefs.undo_grace_s > 0;
         self.toast = Some(Toast {
+            paused_at: None,
             text,
             life: 10.0,
             until: f64::INFINITY,
             undo,
             ask_due: Some(ask),
+            show: None,
             warn: true,
             born: -1.0,
             at: ctx.viewport_id(),
@@ -2232,7 +2398,7 @@ impl App {
     /// Moves a task session to the next free working time.
     pub fn reschedule_session(&mut self, ctx: &egui::Context, id: u64) {
         let r = self.act(Command::RescheduleSession { id });
-        if let Ok(Outcome::SessionMoved { start }) = r {
+        if let Ok(Outcome::SessionMoved { start, .. }) = r {
             self.anchor_to(start.date());
         }
         self.tell(ctx, &r);
@@ -2258,6 +2424,27 @@ impl App {
         let r = self.act(Command::DeleteTask { id: task_id });
         self.selected = None;
         self.tell(ctx, &r);
+    }
+
+    /// Turns to the page of an event, and scrolls to its hour. One that lasts
+    /// all day shows the hour it is now.
+    pub fn bring_in_view(&mut self, event: u64) {
+        let Some(e) = self.data.event(event) else {
+            return;
+        };
+        self.look_at(match e.all_day {
+            true => e.start.date().and_time(Self::now().time()),
+            false => e.start,
+        });
+    }
+
+    /// Turns to the page of a moment, and scrolls to a little before it.
+    pub fn look_at(&mut self, at: NaiveDateTime) {
+        self.anchor_to(at.date());
+        self.agenda_to = Some(at.date());
+        let p = &self.data.prefs;
+        let min = opening_scroll_min(at) - p.grid_start_h * 60;
+        self.scroll_to = Some((min as f32 / 60.0 * p.hour_height()).max(0.0));
     }
 
     /// Shows a day if the current view does not already.

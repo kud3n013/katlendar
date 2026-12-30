@@ -525,7 +525,7 @@ impl KatlendarMcp {
     }
     #[tool(
         name = "schedule_task",
-        description = "Create a scheduled block for an existing task at a local date/time. Mutating; use find_free_time first when avoiding conflicts."
+        description = "Add a scheduled block for an existing task at a local date/time. Each call adds one, beside any block the task already has; to move a task instead, unschedule its old block with delete_event. Mutating; use find_free_time first when avoiding conflicts."
     )]
     pub async fn schedule_task(
         &self,

@@ -41,6 +41,7 @@ pub enum Cmd {
     Prefs,
     Shortcuts,
     Refresh,
+    Resync,
     Quit,
 }
 
@@ -95,6 +96,12 @@ pub const COMMANDS: &[(Cmd, &str, &str, &str)] = &[
         Cmd::Refresh,
         later("Refresh your calendars"),
         "R",
+        later("Calendar view"),
+    ),
+    (
+        Cmd::Resync,
+        later("Re-sync your calendars from scratch"),
+        "",
         later("Calendar view"),
     ),
     (
@@ -264,6 +271,7 @@ impl Cmd {
             Cmd::Prefs => "settings",
             Cmd::Shortcuts => "shortcuts",
             Cmd::Refresh => "refresh",
+            Cmd::Resync => "resync",
             Cmd::Quit => "quit",
         }
     }
@@ -376,12 +384,7 @@ impl App {
         match cmd {
             Cmd::Today => {
                 self.anchor = today;
-                let p = &self.data.prefs;
-                self.scroll_to = Some(
-                    ((opening_scroll_min(Self::now()) - p.grid_start_h * 60) as f32 / 60.0
-                        * p.hour_height())
-                    .max(0.0),
-                );
+                self.look_at(Self::now());
             }
             Cmd::Next => self.step(1),
             Cmd::Prev => self.step(-1),
@@ -486,6 +489,7 @@ impl App {
             Cmd::FocusStop => self.focus_do(ctx, katlendar_core::focus::FocusAction::Stop),
             Cmd::ToggleTasks => {
                 self.data.prefs.sidebar_open = !self.data.prefs.sidebar_open;
+                self.panel_folded = false;
                 // kept for next time, unless a narrow window is what hid it
                 if self.compact.is_none() {
                     self.save();
@@ -537,6 +541,13 @@ impl App {
                     self.say(ctx, tr("Refreshing calendars…"), false);
                 }
             }
+            Cmd::Resync => {
+                if self.sync_again(ctx) == 0 {
+                    self.warn(ctx, tr("No subscribed calendars or accounts to refresh"));
+                } else {
+                    self.say(ctx, tr("Reading all your calendars again…"), false);
+                }
+            }
             Cmd::Quit => self.quit(ctx),
         }
     }
@@ -583,6 +594,16 @@ impl App {
         }
         let (cmd_mod, shift) = ctx.input(|i| (i.modifiers.command, i.modifiers.shift));
         let pressed = |k: Key| ctx.input(|i| i.key_pressed(k));
+        // Escape first puts back what is held, and does nothing else
+        if pressed(Key::Escape) && self.is_dragging() {
+            return self.put_back();
+        }
+        if pressed(Key::Escape) && crate::controls::Reorder::is_held(ctx) {
+            return;
+        }
+        if !dialogs && self.calendar_key(ctx) {
+            return;
+        }
         let hit = |b: &KeyBind| b.ctrl == cmd_mod && b.shift == shift && pressed(b.key);
         let bound: Vec<(Cmd, Vec<KeyBind>)> =
             COMMANDS.iter().map(|c| (c.0, self.binds(c.0))).collect();
@@ -592,7 +613,8 @@ impl App {
                 bs.iter().any(|b| b.ctrl == global && hit(b)).then_some(*c)
             })
         };
-        let busy = dialogs || ctx.egui_wants_keyboard_input();
+        // the calendar's own commands go on working while it has the keyboard
+        let busy = dialogs || (ctx.egui_wants_keyboard_input() && !Self::calendar_has_keys(ctx));
         if let Some(c) = fired(true) {
             // a few commands work from anywhere; the rest would fight with
             // text fields (undo, copy) and wait until nothing is open
@@ -604,12 +626,19 @@ impl App {
                 return self.run(ctx, c);
             }
         }
-        // a place picker over the window closes first
-        if pressed(Key::Escape) && !crate::maps::picker::is_open(ctx) {
+        // a place picker over the window closes first, and so does an open
+        // list of calendars or task lists, after its search is emptied
+        let first = crate::maps::picker::is_open(ctx) || crate::choices::is_open(ctx);
+        if pressed(Key::Escape) && !first {
             if self.command_bar.take().is_some() {
             } else if self.new_task_open {
                 self.new_task_open = false;
-            } else if self.create.take().is_some() {
+            } else if self.block_window_open() {
+                // Escape at the question goes on editing, as in the editors
+                let asked = self.create.as_mut().map(|c| std::mem::take(&mut c.asking));
+                if !(asked == Some(true) || self.asking.remove(&crate::Editor::Frame)) {
+                    self.leave_block_window();
+                }
             } else if let Some(f) = self.frame_editor.as_ref() {
                 // a kept frame changed in its window asks before it goes
                 if !f.is_new && f.changed(self.data.frame(f.frame.id)) {
@@ -629,6 +658,18 @@ impl App {
                 self.selected = None;
             } else if self.show_prefs {
                 self.show_prefs = false;
+            } else if let Some(f) = &self.flyer {
+                if !egui::Popup::is_any_open(ctx)
+                    && self.renaming.is_none()
+                    && self.list_edit.is_none()
+                    && self.new_list_draft.is_none()
+                    && !crate::subtasks::is_typing(ctx)
+                {
+                    let id = crate::ids::rail_icon(f.shelf);
+                    ctx.memory_mut(|m| m.request_focus(id));
+                    ctx.data_mut(|d| d.insert_temp(id.with("dismissed"), true));
+                    self.flyer = None;
+                }
             } else {
                 self.selected = None;
             }

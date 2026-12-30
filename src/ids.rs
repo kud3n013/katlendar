@@ -38,8 +38,14 @@ macro_rules! keyed {
 }
 
 fixed! {
+    /// the calendar, as the one place the keyboard stops at in it
+    calendar = "calendar";
     /// the last pass words were typed in place in a checklist or a name
     typing_in_place = "typing in place";
+    /// the last pass a list of calendars or task lists was open in
+    choices_shown = "choices shown";
+    /// the word beside the pointer while something is dragged
+    pointer_note = "pointer_note";
     // ---- windows and areas ----
     /// the window a new block is made in. On purpose it is also the frame
     /// window when a new block turns into a frame, so the window stays put
@@ -79,6 +85,10 @@ fixed! {
     peek = "peek";
     /// how tall the panel row of the task being carried is
     drag_row_h = "drag_row_h";
+    /// how wide the menus at the end of the top bar are
+    header_menus = "header_menus";
+    /// the last frame a row of a list was held to go elsewhere in it
+    reordering = "reordering";
     /// set while the task carried is over a landing slot in the panel
     drag_over_slot = "drag_over_slot";
     /// the task last let go at a new place in the panel, and when

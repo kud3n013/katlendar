@@ -35,6 +35,10 @@ pub struct Data {
     #[serde(default, skip_serializing)]
     pub prefs: Prefs,
     pub next_id: u64,
+    /// it began with the sample, and the person has not yet said whether
+    /// that goes or stays
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub examples: bool,
 }
 
 /// A folder named "<program>.home" beside the program is used as the home
@@ -479,7 +483,11 @@ impl Data {
                 let aside = why.map(|w| SetAside::of(config_file, Kept::Settings, w));
                 return (data, aside.into_iter().collect());
             }
-            Err(LoadError::NoData) => (Data::sample(today), None),
+            Err(LoadError::NoData) => {
+                let mut data = Data::sample(today);
+                data.examples = true;
+                (data, None)
+            }
             // not the sample: it would look like the person's own
             Err(LoadError::Unreadable(why)) => (
                 Data::blank(),
@@ -653,6 +661,21 @@ impl Data {
             .or(blocks.last())
             .copied()?;
         Some((shown, n))
+    }
+    /// The block that moves when a person puts the task at another time: the
+    /// next one still to begin, else one that is on. None when a new block
+    /// is right: what is over is work done, and what the focus timer counts
+    /// is under way. The blocks of a repeat, those set aside and those that
+    /// can't be changed here stay too, as they do for the planner.
+    pub fn block_to_move(&self, id: u64, now: NaiveDateTime) -> Option<u64> {
+        let timed = self.focus.run.as_ref().and_then(|r| r.block);
+        self.events
+            .iter()
+            .filter(|e| e.task_id == Some(id) && e.end > now)
+            .filter(|e| !e.all_day && !e.skipped && e.series.is_none())
+            .filter(|e| timed != Some(e.id) && self.locked(e).is_none())
+            .min_by_key(|e| (e.start <= now, e.start))
+            .map(|e| e.id)
     }
     /// An event's own colour, else its label's, else for a task's block its task's, else the
     /// colour of the first source in the colour priority (by default its
@@ -1237,6 +1260,83 @@ impl Data {
         }
         n
     }
+
+    /// What is not up to date because its last sync failed: accounts,
+    /// subscribed calendars, and a calendar or task list of an account that
+    /// is fine otherwise.
+    pub fn sync_troubles(&self) -> Vec<SyncTrouble> {
+        let trouble = |name: String, why: &Option<String>, last: &Option<String>| {
+            why.as_ref().map(|why| SyncTrouble {
+                name,
+                why: why.clone(),
+                last: last.clone(),
+            })
+        };
+        // one still signing in for the first time is not listed yet
+        let accounts = self.accounts.iter().filter(|a| a.home.is_some());
+        let mut all: Vec<SyncTrouble> = accounts
+            .filter_map(|a| trouble(a.label(), &a.error, &a.last_sync))
+            .collect();
+        let fine = |id: Option<u64>| {
+            id.and_then(|id| self.account(id))
+                .is_none_or(|a| a.error.is_none())
+        };
+        // a hidden calendar of an account is not synced
+        let calendars = self
+            .calendars
+            .iter()
+            .filter(|c| c.url.is_some() || (c.account.is_some() && c.visible && fine(c.account)));
+        all.extend(calendars.filter_map(|c| trouble(c.name.clone(), &c.error, &c.last_sync)));
+        let lists = self.lists.iter().filter(|l| fine(l.account));
+        all.extend(lists.filter_map(|l| {
+            let of = l.account.and_then(|a| self.account(a));
+            let last = of.and_then(|a| a.last_sync.clone());
+            trouble(self.list_title(l.id), &l.error, &last)
+        }));
+        all
+    }
+
+    /// The events whose title holds `words`, for a search: of a repeat only
+    /// the one that runs or comes next, or its last. What is ahead comes
+    /// first, soonest on top, then what is past, latest on top.
+    pub fn find_events(&self, words: &str, now: NaiveDateTime) -> Vec<&Event> {
+        use std::collections::HashMap;
+        #[derive(PartialEq, Eq, Hash)]
+        enum Of<'a> {
+            Series(u64),
+            Server(&'a str),
+            One(u64),
+        }
+        let words = words.trim().to_lowercase();
+        // near things first: ahead before past, then by how far away
+        let order = |e: &Event| {
+            // an all-day event may be stored without a length
+            let end = match e.all_day {
+                true => e.end.max(e.start + Duration::days(1)),
+                false => e.end,
+            };
+            (end <= now, (e.start - now).num_seconds().abs())
+        };
+        let mut found: HashMap<Of, &Event> = HashMap::new();
+        for e in &self.events {
+            if words.is_empty() || !e.title.to_lowercase().contains(&words) {
+                continue;
+            }
+            let of = match (e.series, &e.uid) {
+                (Some(s), _) => Of::Series(s),
+                (_, Some(uid)) => Of::Server(uid),
+                _ => Of::One(e.id),
+            };
+            let kept = found.entry(of).or_insert(e);
+            if order(e) < order(kept) {
+                *kept = e;
+            }
+        }
+        let mut found: Vec<&Event> = found.into_values().collect();
+        found.sort_by_key(|e| (order(e), e.id));
+        found
+    }
+
     pub fn event_visible(&self, e: &Event) -> bool {
         if !self.calendar(e.calendar).map(|c| c.visible).unwrap_or(true) {
             return false;

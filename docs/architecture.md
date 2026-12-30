@@ -49,6 +49,8 @@ src/                    the egui app: window state and drawing
                         colours and sizes, buttons, animation times: the
                         values behind docs/design.md
   syncing/              the window's side of sync: threads, sign-in, toasts
+  choices.rs            the list of calendars or task lists in every menu and
+                        dropdown: groups, search, scrolling
   views/                the calendar: time_grid, month, agenda, menu
   panel/                the task panel: toolbar, lists, rail
   focus.rs              the focus timer in the window, tray and notifications
@@ -253,6 +255,9 @@ sleep, a restart or a clock change need no code of their own.
 - It is kept beside the data but is not part of what syncs, and an undo step
   leaves it alone. The one exception is undoing the tick that ended it: the
   timer goes on in its round (`Data::focus_go_on`).
+- It follows its block. A new end is read from the block; a new start makes
+  `focus_follow` begin the timer again there, so its rounds and the time
+  worked are what the plan now says. Pauses and skipped breaks still count.
 - Its notifications are shown through `notify`, under one key, so the next
   takes the place of the last. A reminder set for the very start of a block
   is left out where the timer speaks for it.

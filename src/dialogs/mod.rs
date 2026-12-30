@@ -1,6 +1,7 @@
 //! Pop-up windows: editors, preferences, shortcuts, command bar, messages.
 
 use crate::api::{Command, Outcome};
+use crate::choices::Choices;
 use crate::icons;
 use crate::ids;
 use crate::model::*;
@@ -34,7 +35,7 @@ pub fn place_beside(ctx: &egui::Context, id: Id, r: egui::Rect, size: egui::Vec2
         .map(|a| a.size())
         .unwrap_or(size);
     let (w, h, gap) = (size.x, size.y, 10.0);
-    let screen = ctx.content_rect().shrink(8.0);
+    let screen = ctx.content_rect().shrink(SCREEN_GAP);
     let pos = if r.right() + gap + w <= screen.right() {
         pos2(r.right() + gap, r.top())
     } else if r.left() - gap - w >= screen.left() {
@@ -50,6 +51,48 @@ pub fn place_beside(ctx: &egui::Context, id: Id, r: egui::Rect, size: egui::Vec2
         pos.y
             .clamp(screen.top(), (screen.bottom() - h).max(screen.top())),
     )
+}
+
+/// How far a popup stays from the edges of the window.
+const SCREEN_GAP: f32 = 8.0;
+
+/// How wide the inside of a popup is: `want`, or what a small window leaves.
+fn popup_width(ctx: &egui::Context, want: f32) -> f32 {
+    want.min(ctx.content_rect().width() - 2.0 * (SCREEN_GAP + EDITOR_MARGIN))
+}
+
+/// How high what stands in a popup may still get below the cursor, when
+/// `foot` stays free under it.
+fn popup_room(ui: &egui::Ui, foot: f32) -> f32 {
+    let used = ui.cursor().top() - ui.max_rect().top();
+    let all = ui.ctx().content_rect().height() - 2.0 * (SCREEN_GAP + EDITOR_MARGIN);
+    (all - used - foot).max(60.0)
+}
+
+/// The fields of a popup. In a window too low for them they scroll, and the
+/// buttons that come after them stay in view, with the line of a question
+/// over them while it is `asking`.
+fn popup_fields<R>(ui: &mut egui::Ui, asking: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let spacing = ui.spacing().item_spacing.y;
+    let line = ui.text_style_height(&egui::TextStyle::Body) + spacing;
+    let foot = crate::controls::HEIGHT
+        + theme::space::TIGHT
+        + 3.0 * spacing
+        + if asking { line } else { 0.0 };
+    let clip = ui.clip_rect();
+    egui::ScrollArea::vertical()
+        .id_salt("fields")
+        .max_height(popup_room(ui, foot))
+        .min_scrolled_height(0.0)
+        .show(ui, |ui| {
+            // the outline of a field runs a little past it
+            let own = ui.clip_rect();
+            ui.set_clip_rect(own.expand2(egui::vec2(4.0, 0.0)).intersect(clip));
+            let out = add(ui);
+            crate::controls::follow_focus(ui);
+            out
+        })
+        .inner
 }
 
 /// A "+" beside a dropdown: a small field pops up under it, and Enter
@@ -84,6 +127,16 @@ fn add_button(ui: &mut egui::Ui, salt: &str, hint: &str) -> Option<String> {
     out
 }
 
+/// What a dropdown of several picks says while it is shut.
+pub(crate) fn picked_text<S: AsRef<str>>(on: &[S], none: &str) -> String {
+    match on {
+        [] => none.to_string(),
+        [a] => a.as_ref().to_string(),
+        [a, b] => format!("{}, {}", a.as_ref(), b.as_ref()),
+        [a, b, more @ ..] => format!("{}, {} +{}", a.as_ref(), b.as_ref(), more.len()),
+    }
+}
+
 /// A dropdown where several things can be ticked; it stays open while
 /// ticking. Gives back the place of the one that was clicked.
 /// What `pick_many` gives back when its first row clears the picks.
@@ -96,11 +149,7 @@ fn pick_many(
     items: &[(String, egui::Color32, bool)],
 ) -> Option<usize> {
     let on: Vec<&str> = items.iter().filter(|i| i.2).map(|i| i.0.as_str()).collect();
-    let summary = match on.len() {
-        0 => none.to_string(),
-        1 | 2 => on.join(", "),
-        n => format!("{}, {} +{}", on[0], on[1], n - 2),
-    };
+    let summary = picked_text(&on, none);
     let mut hit = None;
     egui::ComboBox::from_id_salt(salt)
         .selected_text(summary)
@@ -139,7 +188,7 @@ const POPUP_W: f32 = 420.0;
 /// Puts the typing cursor in the field `r`, after its last letter, when
 /// `pending` is set. It stays set until the field has the cursor, since a
 /// window that has just opened may take a pass or two to get the keys.
-fn grab_focus(ui: &egui::Ui, r: &egui::Response, len: usize, pending: &mut bool) {
+pub(crate) fn grab_focus(ui: &egui::Ui, r: &egui::Response, len: usize, pending: &mut bool) {
     if !*pending {
         return;
     }
@@ -166,6 +215,8 @@ fn editor_title(ui: &mut egui::Ui, text: &mut String, hint: &str, focus: &mut bo
             .font(FontId::proportional(theme::size::TITLE))
             .desired_width(f32::INFINITY),
     );
+    // a list dropped down meanwhile has the keyboard for its search
+    *focus &= !crate::choices::is_open(ui.ctx());
     grab_focus(ui, &r, text.chars().count(), focus);
     ui.add_space(theme::space::TIGHT);
     r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
@@ -537,62 +588,11 @@ fn editor_buttons(ui: &mut egui::Ui, offer: Offer, asking: bool) -> Pressed {
     out
 }
 
-/// A dropdown where one thing is picked, drawn as `pick_many` draws its
-/// rows. `items` are (value, text, colour).
-fn pick_one(
-    ui: &mut egui::Ui,
-    salt: &str,
-    items: &[(u64, String, egui::Color32)],
-    current: &mut u64,
-) {
-    let shown = items
-        .iter()
-        .find(|i| i.0 == *current)
-        .map(|i| i.1.clone())
-        .unwrap_or_default();
-    egui::ComboBox::from_id_salt(salt)
-        .selected_text(shown)
-        .height(320.0)
-        .show_ui(ui, |ui| {
-            for (v, text, col) in items {
-                if crate::controls::pick_look(ui, *v == *current, text, *col).clicked() {
-                    *current = *v;
-                }
-            }
-        });
-}
-
-/// A calendar out of `from`.
-fn calendar_pick<'a>(
-    ui: &mut egui::Ui,
-    salt: &str,
-    from: impl Iterator<Item = &'a Calendar>,
-    shown: Option<&Calendar>,
-    current: &mut u64,
-) {
-    egui::ComboBox::from_id_salt(salt)
-        .selected_text(shown.map(|c| c.name.clone()).unwrap_or_default())
-        .height(320.0)
-        .show_ui(ui, |ui| {
-            for c in from {
-                let row = format!("{} {}", icons::CIRCLE, c.name);
-                if crate::controls::pick_look(ui, *current == c.id, &row, rgb(c.color)).clicked() {
-                    *current = c.id;
-                }
-            }
-        });
-}
-
-/// A task's list out of `items`, with a "+" for a new one, whose name it
+/// A task's list out of `lists`, with a "+" for a new one, whose name it
 /// gives back.
-fn list_pick(
-    ui: &mut egui::Ui,
-    salt: &str,
-    items: &[(u64, String, egui::Color32)],
-    current: &mut u64,
-) -> Option<String> {
+fn list_pick(ui: &mut egui::Ui, salt: &str, lists: &Choices, current: &mut u64) -> Option<String> {
     ui.horizontal(|ui| {
-        pick_one(ui, salt, items, current);
+        lists.dropdown(ui, salt, None, current);
         add_button(ui, salt, tr("New list"))
     })
     .inner
@@ -963,29 +963,6 @@ fn morph_end(outer: &mut egui::Ui, child: &egui::Ui) {
 }
 
 impl App {
-    /// The task lists as dropdown rows: (id, icon and name, colour), the
-    /// Inbox first. `writable` leaves out lists that cannot take a task.
-    pub(crate) fn list_items(&self, writable: bool) -> Vec<(u64, String, egui::Color32)> {
-        let ids = std::iter::once(0).chain(
-            self.data
-                .lists
-                .iter()
-                .filter(|l| !writable || !l.read_only)
-                .map(|l| l.id),
-        );
-        ids.map(|id| {
-            let (_, col, icon) = self.data.list_look(id);
-            let name = self.data.list_title(id);
-            let icon = if icon.is_empty() {
-                icons::CIRCLE.to_string()
-            } else {
-                icon
-            };
-            (id, format!("{icon} {name}"), rgb(col))
-        })
-        .collect()
-    }
-
     /// Every tag in use on a task, and the ones in `own`, by name.
     fn all_tags(&self, own: &[String]) -> Vec<String> {
         let mut all: Vec<String> = self
@@ -1093,8 +1070,8 @@ impl App {
                 egui::Frame::new()
                     .inner_margin(EDITOR_MARGIN - own)
                     .show(ui, |ui| {
-                        ui.set_width(POPUP_W);
-                        let save = form(self, ui);
+                        ui.set_width(popup_width(ui.ctx(), POPUP_W));
+                        let save = popup_fields(ui, asking || choosing, |ui| form(self, ui));
                         ui.add_space(theme::space::TIGHT);
                         out = editor_buttons(ui, offer, asking);
                         out.save |= save;
@@ -1170,7 +1147,7 @@ impl App {
             let (close, esc) = ctx.input(|i| {
                 (
                     i.viewport().close_requested(),
-                    i.key_pressed(egui::Key::Escape),
+                    i.key_pressed(egui::Key::Escape) && !crate::choices::is_open(&ctx),
                 )
             });
             if close {

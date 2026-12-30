@@ -2,9 +2,30 @@
 
 use super::*;
 use chrono::{Duration, NaiveDate};
+use std::collections::HashSet;
+use std::sync::LazyLock;
+
+/// What the sample is made of, by id and name. An example the person gave
+/// another name is theirs, and no example any more.
+static SAMPLE: LazyLock<HashSet<(u64, String)>> = LazyLock::new(|| {
+    let d = Data::sample(NaiveDate::default());
+    let events = d.events.into_iter().map(|e| (e.id, e.title));
+    let tasks = d.tasks.into_iter().map(|t| (t.id, t.title));
+    let frames = d.frames.into_iter().map(|f| (f.id, f.name));
+    let lists = d.lists.into_iter().map(|l| (l.id, l.name));
+    let calendars = d.calendars.into_iter().map(|c| (c.id, c.name));
+    (events.chain(tasks).chain(frames))
+        .chain(lists)
+        .chain(calendars)
+        .collect()
+});
+
+fn is_sample(id: u64, name: &str) -> bool {
+    // the sample's ids are small, so most are told apart without the name
+    id < 100 && SAMPLE.contains(&(id, name.to_string()))
+}
 
 impl Data {
-    /// Neutral sample content for a first start.
     /// What the window starts with when the data can't be read: one empty
     /// calendar.
     pub fn blank() -> Data {
@@ -29,9 +50,11 @@ impl Data {
             focus: Default::default(),
             prefs: Prefs::default(),
             next_id,
+            examples: false,
         }
     }
 
+    /// Neutral sample content for a first start.
     pub fn sample(today: NaiveDate) -> Data {
         let lists = vec![
             TaskList {
@@ -97,6 +120,7 @@ impl Data {
             focus: Default::default(),
             prefs: Prefs::default(),
             next_id: 10,
+            examples: false,
         };
         let ws = d.prefs.week_start(today);
         let at =
@@ -270,5 +294,47 @@ impl Data {
             ..Default::default()
         });
         d
+    }
+
+    /// Whether events or tasks of the sample are still there and the person
+    /// has not said whether they stay.
+    pub fn shows_examples(&self) -> bool {
+        self.examples
+            && (self.events.iter().any(|e| is_sample(e.id, &e.title))
+                || self.tasks.iter().any(|t| is_sample(t.id, &t.title)))
+    }
+
+    /// Takes the sample out, with the times planned for its tasks. What the
+    /// person made or renamed stays, with the calendar and list it is in;
+    /// so does one calendar to write to.
+    pub fn start_empty(&mut self) {
+        self.examples = false;
+        let gone: HashSet<u64> = (self.tasks.iter())
+            .filter(|t| is_sample(t.id, &t.title))
+            .map(|t| t.id)
+            .collect();
+        self.tasks.retain(|t| !gone.contains(&t.id));
+        self.events
+            .retain(|e| e.task_id.is_none_or(|t| !gone.contains(&t)) && !is_sample(e.id, &e.title));
+        self.frames.retain(|f| !is_sample(f.id, &f.name));
+        let used: HashSet<u64> = self.tasks.iter().map(|t| t.list).collect();
+        self.lists
+            .retain(|l| used.contains(&l.id) || !is_sample(l.id, &l.name));
+        let used: HashSet<u64> = (self.events.iter().map(|e| e.calendar))
+            .chain(self.frames.iter().map(|f| f.calendar))
+            .collect();
+        let keep = self.first_own_calendar();
+        self.calendars
+            .retain(|c| c.id == keep || used.contains(&c.id) || !is_sample(c.id, &c.name));
+        self.focus.prune(&self.tasks, &self.events, &self.dropped);
+    }
+
+    /// Whether there is nothing of anyone's in it: no event, no task, and
+    /// no calendar that comes from elsewhere.
+    pub fn is_bare(&self) -> bool {
+        self.events.is_empty()
+            && self.tasks.is_empty()
+            && self.accounts.is_empty()
+            && self.calendars.iter().all(Calendar::is_local)
     }
 }

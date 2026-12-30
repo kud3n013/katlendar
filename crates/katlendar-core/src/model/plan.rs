@@ -2,6 +2,7 @@
 
 use super::*;
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, Timelike, Weekday};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 impl Data {
@@ -309,6 +310,8 @@ impl Data {
         left.sort();
         left.dedup();
         done.left = left.len();
+        let rank = |l: &LateTask| (l.due, self.task(l.task).map(Task::rank));
+        done.late_tasks.sort_by_key(rank);
         // what stayed keeps its place in the list too
         self.events
             .sort_by_key(|e| order.get(&e.id).copied().unwrap_or(usize::MAX));
@@ -453,18 +456,20 @@ impl Data {
         let mut old = w.old;
         for (start, end, cal) in spans {
             let calendar = shared.unwrap_or(cal);
-            if let Some(e) = old.take() {
+            let event = if let Some(e) = old.take() {
                 if (e.start, e.end) == (start, end) {
                     self.events.push(e);
                     continue;
                 }
                 done.moved += 1;
+                let id = e.id;
                 self.events.push(Event {
                     start,
                     end,
                     calendar,
                     ..e
                 });
+                id
             } else {
                 done.made += 1;
                 let id = self.new_id();
@@ -479,12 +484,21 @@ impl Data {
                     task_id: Some(t.id),
                     ..Default::default()
                 });
-            }
+                id
+            };
             // a date that has passed can't be met any more, which is no news
-            if t.due
-                .is_some_and(|due| due >= now.date() && start.date() > due)
-            {
+            let ahead = t.due.filter(|due| *due >= now.date());
+            if let Some(due) = ahead.filter(|due| start.date() > *due) {
                 done.late += 1;
+                done.late_tasks.retain(|l| l.task != t.id);
+                done.late_tasks.push(LateTask {
+                    task: t.id,
+                    event,
+                    title: t.title.clone(),
+                    due,
+                    start,
+                    today: now.date(),
+                });
             }
             if self.prefs.auto_due {
                 if let Some(tt) = self.task_mut(t.id) {
@@ -518,8 +532,21 @@ impl Data {
     }
 }
 
+/// A task whose time comes after its due date, which was still ahead.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LateTask {
+    pub task: u64,
+    /// its session, or the last of them
+    pub event: u64,
+    pub title: String,
+    pub due: NaiveDate,
+    pub start: NaiveDateTime,
+    /// the day it was planned on
+    pub today: NaiveDate,
+}
+
 /// What planning did.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Planned {
     /// sessions put on the calendar
     pub made: usize,
@@ -527,6 +554,8 @@ pub struct Planned {
     pub moved: usize,
     /// of those two, how many come after a due date that is still ahead
     pub late: usize,
+    /// the tasks those belong to, the most pressing first
+    pub late_tasks: Vec<LateTask>,
     /// tasks no good time was found for
     pub left: usize,
 }

@@ -17,8 +17,7 @@ Builds for every release are on the
 | System | File |
 | --- | --- |
 | Debian, Ubuntu, Mint | `katlendar_<version>_amd64.deb` |
-| Arch, CachyOS and relatives | the [pacman repository](https://katlendar.date/guide/install/#arch-linux) |
-| Other Linux (x86_64) | `katlendar-<version>-linux-x86_64.tar.gz` |
+| Arch, CachyOS and other Linux (x86_64) | `katlendar-<version>-linux-x86_64.tar.gz` |
 | Windows 10 and 11 | `katlendar-<version>-windows-x86_64.zip` |
 | macOS 11+ (Apple silicon and Intel) | `katlendar-<version>-macos-universal.dmg` |
 
@@ -151,8 +150,8 @@ the program, data and settings are kept inside it instead.
 
 GPL-2.0 — see [LICENSE](LICENSE).
 
-The bundled [Lucide](https://lucide.dev) icon font in `assets/lucide/` is
-ISC-licensed — see [assets/lucide/LICENSE](assets/lucide/LICENSE).
-The service logos in `assets/brands/` (shown as the icon of a synced task
-list) are from [Simple Icons](https://simpleicons.org), CC0; the logos are
-trademarks of their owners. `assets/brands/build.py` makes the font of them.
+The icons are from [Tabler Icons](https://tabler.io/icons), MIT-licensed — see
+[assets/tabler/LICENSE](assets/tabler/LICENSE).
+The service logos in `assets/brands/` (shown in the settings and as the icon
+of a synced task list) are from [Simple Icons](https://simpleicons.org), CC0,
+except Google's and Microsoft's; the logos are trademarks of their owners. `assets/brands/build.py` makes the font of them.

@@ -15,7 +15,7 @@ impl App {
         let p = self.data.prefs.clone();
         let today = App::now().date();
         let avail = ui.available_size();
-        let (rect, resp) = ui.allocate_exact_size(avail, Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(avail, Sense::CLICK);
         let painter = ui.painter_at(rect);
         let head_h = 28.0;
         let cw = rect.width() / cols as f32;
@@ -60,14 +60,16 @@ impl App {
                 StrokeKind::Middle,
             );
             let other = d.month() != self.anchor.month();
-            let num = if d.day() == 1 {
+            let due = self.calendar_deadlines(*d).len();
+            let show_month = d.day() == 1 && (due == 0 || cw >= 96.0);
+            let num = if show_month {
                 d.format("%b %-d").to_string()
             } else {
                 d.day().to_string()
             };
             let num_rect = Rect::from_min_size(
                 cell.left_top() + vec2(4.0, 3.0),
-                vec2(if d.day() == 1 { 48.0 } else { 24.0 }, 20.0),
+                vec2(if show_month { 48.0 } else { 24.0 }, 20.0),
             );
             if *d == today {
                 today_marker(
@@ -88,6 +90,46 @@ impl App {
                 );
             }
             hits.push((num_rect, Hit::Day(*d)));
+            if due > 0 {
+                let badge = Rect::from_min_max(
+                    pos2(num_rect.right(), cell.top()),
+                    pos2(cell.right() - theme::space::TIGHT, cell.top() + 24.0),
+                );
+                if badge.is_positive() {
+                    let label = if badge.width() >= 42.0 {
+                        format!("{} {due}", icons::FLAG)
+                    } else {
+                        icons::FLAG.to_string()
+                    };
+                    painter.with_clip_rect(badge).text(
+                        badge.right_center(),
+                        Align2::RIGHT_CENTER,
+                        label,
+                        FontId::proportional(theme::size::SMALL),
+                        if *d < today {
+                            self.pal.danger
+                        } else {
+                            self.pal.text
+                        },
+                    );
+                    hits.push((badge, Hit::Day(*d)));
+                    self.blocks.push(Block {
+                        at: Stop::Dues(*d),
+                        rect: badge,
+                        view: painter.clip_rect(),
+                    });
+                    if resp.hovered()
+                        && ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| badge.contains(p)))
+                    {
+                        resp.clone().on_hover_text(crate::strings::trn(
+                            due,
+                            "{} task due",
+                            "{} tasks due",
+                            &[&due],
+                        ));
+                    }
+                }
+            }
             let mut evs: Vec<Event> = self.data.all_day_on(*d).into_iter().cloned().collect();
             evs.extend(
                 self.data
@@ -160,6 +202,11 @@ impl App {
                     );
                 }
                 hits.push((er, Hit::Ev(e.id)));
+                self.blocks.push(Block {
+                    at: Stop::Event(e.id),
+                    rect: er,
+                    view: clip.clip_rect(),
+                });
             }
             if evs.len() > show {
                 let er = Rect::from_min_size(
@@ -174,6 +221,11 @@ impl App {
                     self.pal.muted,
                 );
                 hits.push((er, Hit::Day(*d)));
+                self.blocks.push(Block {
+                    at: Stop::More(*d),
+                    rect: er,
+                    view: clip.clip_rect(),
+                });
             }
         }
         let cell_at = |pos: Pos2| cells.iter().find(|(r, _)| r.contains(pos)).map(|(_, d)| *d);

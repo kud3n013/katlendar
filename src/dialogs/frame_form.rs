@@ -111,6 +111,8 @@ impl App {
         back: &mut Option<CreateKind>,
     ) -> Pressed {
         let mut p = Pressed::default();
+        let typed = !ed.frame.name.trim().is_empty();
+        let asking = typed && self.asking.contains(&crate::Editor::Frame);
         let muted = self.pal.muted;
         let win_id = if ed.from_block.is_some() {
             ids::create_popup()
@@ -144,7 +146,7 @@ impl App {
             self.data.prefs.fmt_time(at(ed.frame.end_min))
         );
         win.show(ctx, |ui| {
-            ui.set_width(POPUP_W);
+            ui.set_width(popup_width(ctx, POPUP_W));
             if ed.from_block.is_some() {
                 ui.horizontal(|ui| {
                     let kinds = [CreateKind::Task, CreateKind::Event, CreateKind::Frame];
@@ -169,13 +171,20 @@ impl App {
                 });
             }
             // the fields fade in and the window grows or shrinks to them
-            let mut morph = morph_begin(ui, 2);
-            p.save = self.frame_form(&mut morph, ed, new_list);
-            morph_end(ui, &morph);
+            popup_fields(ui, asking, |ui| {
+                let mut morph = morph_begin(ui, 2);
+                p.save = self.frame_form(&mut morph, ed, new_list);
+                morph_end(ui, &morph);
+            });
             ui.add_space(theme::space::TIGHT);
-            let pressed = editor_buttons(ui, Offer::default(), false);
+            let pressed = editor_buttons(ui, Offer::default(), asking);
             p.save |= pressed.save;
-            p.cancel = pressed.cancel;
+            p.cancel = pressed.discard || (pressed.cancel && !typed);
+            if pressed.cancel && typed {
+                self.asking.insert(crate::Editor::Frame);
+            } else if pressed.keep || p.save || p.cancel {
+                self.asking.remove(&crate::Editor::Frame);
+            }
         });
         p
     }
@@ -191,7 +200,7 @@ impl App {
         let look = self.pick_look();
         let cal_color = self.data.calendar_color(ed.frame.calendar);
         let all_tags = self.all_tags(&ed.frame.filter.tags);
-        let lists = self.list_items(false);
+        let lists = Choices::lists(&self.data, false);
         let hour12 = self.data.prefs.hour12;
         let save = editor_title(
             ui,
@@ -204,13 +213,8 @@ impl App {
         };
         editor_grid(ui, "framegrid", |ui| {
             label(ui, tr("Calendar"));
-            calendar_pick(
-                ui,
-                "fcal",
-                self.data.calendars.iter().filter(|c| c.is_local()),
-                self.data.calendar(ed.frame.calendar),
-                &mut ed.frame.calendar,
-            );
+            let calendars = Choices::calendars(&self.data, Calendar::is_local);
+            calendars.dropdown(ui, "fcal", None, &mut ed.frame.calendar);
             ui.end_row();
 
             label(ui, tr("Colour"));
@@ -293,22 +297,8 @@ impl App {
         editor_grid(ui, "framefilter", |ui| {
             label(ui, tr("Lists"));
             ui.horizontal(|ui| {
-                let items: Vec<(String, egui::Color32, bool)> = lists
-                    .iter()
-                    .map(|(id, text, col)| (text.clone(), *col, ed.frame.filter.lists.contains(id)))
-                    .collect();
-                if let Some(i) = pick_many(ui, "flists", tr("No list"), &items) {
-                    if i == CLEAR {
-                        ed.frame.filter.lists.clear();
-                    } else {
-                        let id = lists[i].0;
-                        if items[i].2 {
-                            ed.frame.filter.lists.retain(|l| *l != id);
-                        } else {
-                            ed.frame.filter.lists.push(id);
-                        }
-                    }
-                }
+                let picked = &mut ed.frame.filter.lists;
+                lists.dropdown_many(ui, "flists", tr("No list"), picked);
                 if let Some(name) = add_button(ui, "flist", tr("New list")) {
                     *new_list = Some(name);
                 }

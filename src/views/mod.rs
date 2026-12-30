@@ -15,9 +15,23 @@ use eframe::egui::{
     RichText, Sense, Stroke, StrokeKind,
 };
 
+impl App {
+    fn calendar_deadlines(&self, day: NaiveDate) -> Vec<u64> {
+        if self.data.prefs.due_on_calendar {
+            self.data.deadlines_on(day)
+        } else {
+            Vec::new()
+        }
+    }
+}
+
 mod agenda;
+mod keyboard;
+pub use keyboard::{Block, Stop};
 mod menu;
 mod month;
+#[cfg(test)]
+mod tests;
 mod time_grid;
 pub use menu::{block_context_menu, context_menu, menu_on, Menu};
 
@@ -91,7 +105,15 @@ struct FrameBox {
 /// page. `hover` is 0..1 and brightens the block. `fade` is how far it has
 /// gone grey (finished or skipped) and how far see-through (skipped), each
 /// 0..1, so the change can fade in and out.
-fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover: f32, fade: Fade) {
+/// Gives back where its words are.
+fn draw_item(
+    p: &egui::Painter,
+    pal: &Palette,
+    it: &Item,
+    selected: bool,
+    hover: f32,
+    fade: Fade,
+) -> [Rect; 2] {
     let r = it.rect.shrink2(vec2(1.0, 0.0));
     let done = matches!(it.task, Some((_, true)));
     let is_task = it.task.is_some();
@@ -109,7 +131,6 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
         faded.multiply_opacity(1.0 - (1.0 - SKIPPED_OPACITY) * fade.see_through);
     }
     let p = &faded;
-    let light = Color32::from_gray(if pal.dark { 228 } else { 245 });
     // the fill a colour gives: a task's a wash of it, an event's a soft tint
     let fill_of = |c: Color32| -> Color32 {
         if is_task {
@@ -143,26 +164,32 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
                 base
             }
         } else {
-            let base = if selected { c } else { mix(c, light, 0.5) };
-            let base = if it.draft || it.past {
-                mix(pal.bg, base, 0.45)
+            // selected or hovered it is stronger, as far as its text allows
+            let rest = if selected { 1.0 } else { 0.5 };
+            let base = theme::light_tint(c, rest + (1.0 - rest) * 0.5 * hover);
+            if it.draft || it.past {
+                mix(pal.bg, base, 0.45 + 0.3 * hover)
             } else {
                 base
-            };
-            mix(base, c, 0.5 * hover)
+            }
         }
     };
     let fill = fill_of(it.color);
     let (text, sub) = if is_task {
         (
             mix(if it.past { pal.muted } else { pal.text }, pal.muted, g),
-            pal.muted,
+            // on the darker end of a gradient's wash too
+            it.grad
+                .unwrap_or([it.color; 4])
+                .into_iter()
+                .fold(pal.muted, |c, end| {
+                    theme::readable(c, pal.text, fill_of(end))
+                }),
         )
     } else if pal.dark {
         (pal.text, theme::dark_sub(pal.text, fill))
     } else {
-        let ink = theme::INK;
-        (ink, mix(ink, fill, 0.25))
+        (theme::INK, theme::light_sub(fill))
     };
     match it.grad {
         Some(g) => theme::fill_gradient_squircle(p, r, theme::radius::BLOCK, g.map(fill_of)),
@@ -208,8 +235,9 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
     };
     let title_font = theme::bold(theme::size::LABEL);
     let mut ty = r.top() + 2.5;
+    let mut time = Rect::NOTHING;
     if tall {
-        text_fit(
+        time = text_fit(
             &clip,
             pos2(x, r.top() + 3.0),
             Align2::LEFT_TOP,
@@ -242,7 +270,7 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
     } else {
         title_font
     };
-    text_fit(
+    let name = text_fit(
         &clip,
         pos2(tx, ty),
         Align2::LEFT_TOP,
@@ -251,6 +279,7 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
         text,
         r.right() - 4.0,
     );
+    [time, name]
 }
 
 /// Today's marker, the same in every view and small month: `text` on an
@@ -301,12 +330,14 @@ pub(crate) fn text_fit(
     font: FontId,
     color: Color32,
     right: f32,
-) {
+) -> Rect {
     let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, color);
     job.wrap = egui::text::TextWrapping::truncate_at_width((right - pos.x).max(0.0));
     let g = p.layout_job(job);
     let at = align.anchor_size(pos, g.size()).min;
+    let r = Rect::from_min_size(at, g.size());
     p.galley(at, g, color);
+    r
 }
 
 pub(crate) fn sample_block(

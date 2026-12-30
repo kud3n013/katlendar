@@ -324,7 +324,30 @@ fn a_session_after_its_due_date_is_said() {
     d.task_mut(t).unwrap().due = Some(at(16, 0, 0).date());
     assert_eq!(
         plan(&mut d, at(16, 8, 0)).0,
-        "Planned 1 session; 1 after the due date"
+        "Planned 1 session. “Tax” is due today but only fits tomorrow, 08:00."
+    );
+}
+
+/// Of several, the one due first is named and the others are counted; one
+/// task in two pieces is one.
+#[test]
+fn the_most_pressing_late_task_is_named() {
+    let mut d = empty();
+    for day in 16..18 {
+        busy(&mut d, at(day, 7, 0), at(day, 19, 0));
+    }
+    for (title, due) in [("Tax", 17), ("Report", 16), ("Letter", 17)] {
+        let t = flexible(&mut d, title, 60);
+        d.task_mut(t).unwrap().due = Some(at(due, 0, 0).date());
+    }
+    let text = plan(&mut d, at(16, 8, 0)).0;
+    assert!(
+        text.contains("“Report” is due today but only fits"),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("2 more tasks come after their due dates."),
+        "{text}"
     );
 }
 

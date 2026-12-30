@@ -212,6 +212,12 @@ pub fn pick_value<T: PartialEq>(
 /// its colour `col`, the name in the text colour. Picked, both are in the
 /// colour that reads on the accent.
 pub fn pick_look(ui: &mut egui::Ui, on: bool, text: &str, col: Color32) -> egui::Response {
+    let b = look_button(ui, on, text, col);
+    ui.add(b)
+}
+
+/// The button of a [`pick_look`], for a list that sets its width.
+pub fn look_button(ui: &egui::Ui, on: bool, text: &str, col: Color32) -> egui::Button<'static> {
     let icon = text
         .chars()
         .next()
@@ -233,7 +239,17 @@ pub fn pick_look(ui: &mut egui::Ui, on: bool, text: &str, col: Color32) -> egui:
             egui::Align::Center,
         );
     }
-    ui.add(egui::Button::selectable(on, job))
+    egui::Button::selectable(on, job)
+}
+
+/// The field of every search: an icon, then the hint.
+pub fn search_box<'a>(text: &'a mut String, hint: &str) -> egui::TextEdit<'a> {
+    // a field's own fill: its edge shows it on the sidebar, and the hint
+    // stays 4.5:1 on it
+    egui::TextEdit::singleline(text)
+        .hint_text(format!("{}   {hint}", crate::icons::SEARCH))
+        .font(egui::FontId::proportional(theme::size::UI))
+        .margin(egui::Margin::symmetric(10, 8))
 }
 
 /// A button 28 px tall in UI text.
@@ -370,6 +386,39 @@ pub fn bar_row<R>(ui: &mut egui::Ui, height: f32, add: impl FnOnce(&mut egui::Ui
     .inner
 }
 
+/// Called at the end of what scrolls in `ui`: when a key moved the focus to
+/// something in it that is out of view, it scrolls there.
+pub fn follow_focus(ui: &mut egui::Ui) {
+    // reading a widget in the frame of a click elsewhere takes the focus from
+    // it, so a field that a click has just opened waits for the next frame
+    if ui.input(|i| i.pointer.any_pressed() || i.pointer.any_click()) {
+        ui.ctx().request_repaint();
+        return;
+    }
+    let seen = ui.scope_id().with("focus seen");
+    let now = ui.memory(|m| m.focused());
+    let last = ui.data_mut(|d| {
+        let last = d.get_temp::<Option<Id>>(seen).flatten();
+        d.insert_temp(seen, now);
+        last
+    });
+    let Some(id) = now.filter(|_| now != last) else {
+        return;
+    };
+    let Some(r) = ui.ctx().read_response(id) else {
+        return;
+    };
+    // what shows outside this area is a button beside it, that only lies
+    // where the hidden part of the content would be
+    let beside =
+        r.interact_rect.is_positive() && !ui.clip_rect().expand(1.0).contains_rect(r.interact_rect);
+    let inside = r.layer_id == ui.layer_id() && ui.min_rect().contains(r.rect.center());
+    if inside && !beside && !ui.clip_rect().contains_rect(r.rect) {
+        // a little of what comes next stays in view too
+        ui.scroll_to_rect(r.rect.expand2(egui::vec2(0.0, theme::space::GROUP)), None);
+    }
+}
+
 /// The title a dialog without a title bar starts with.
 pub fn dialog_title(ui: &mut egui::Ui, text: impl Into<String>) -> egui::Response {
     ui.label(RichText::new(text).font(theme::bold(theme::size::TITLE)))
@@ -502,6 +551,30 @@ impl Reorder {
     /// The row being dragged.
     pub fn held(&self) -> Option<usize> {
         self.held
+    }
+
+    /// Whether a row of any such list is being dragged. Escape is then the
+    /// list's own.
+    pub fn is_held(ctx: &egui::Context) -> bool {
+        let seen = ctx.data(|d| d.get_temp::<(egui::ViewportId, u64)>(crate::ids::reordering()));
+        // each window counts its own frames
+        seen.is_some_and(|(w, f)| w == ctx.viewport_id() && f + 1 >= ctx.cumulative_frame_nr())
+    }
+
+    /// Whether Escape was pressed while a row is held: it is let go and
+    /// nothing moves.
+    pub fn given_up(&mut self, ui: &egui::Ui) -> bool {
+        if self.held.is_none() || self.posed {
+            return false;
+        }
+        let seen = (ui.ctx().viewport_id(), ui.ctx().cumulative_frame_nr());
+        ui.data_mut(|d| d.insert_temp(crate::ids::reordering(), seen));
+        let esc = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if esc {
+            self.held = None;
+            ui.data_mut(|d| d.remove_temp::<usize>(self.id));
+        }
+        esc
     }
 
     /// While a row is held: the gap between rows it is over, and how far to

@@ -1405,7 +1405,12 @@ fn an_answer_to_scheduled_after_its_due_date_says_whose_it_is() {
         app.commit();
         let mut h = toast_window(app);
         h.run_steps(3);
-        h.get_by_label("Scheduled after its due date.");
+        let today = App::now().date();
+        h.get_by_label(&format!(
+            "Scheduled for {}. Due {}.",
+            fmt_date(later, today),
+            fmt_date(day, today)
+        ));
         h.get_by_label(answer).click();
         h.run_steps(3);
         let t = h.state().data.task(tid).unwrap();
@@ -1413,4 +1418,152 @@ fn an_answer_to_scheduled_after_its_due_date_says_whose_it_is() {
         assert_eq!(t.due, Some(if moved { later } else { day }));
         assert_eq!(t.due_by(), Some(by), "{answer}");
     }
+}
+
+#[test]
+fn a_due_question_waits_under_pointer_or_keyboard() {
+    use egui_kittest::kittest::Queryable;
+    for keyboard in [false, true] {
+        let (mut app, tid, sid) = app_with_task();
+        let day = app.data.event(sid).unwrap().start.date();
+        app.data.task_mut(tid).unwrap().due = Some(day);
+        app.delete_event(&egui::Context::default(), sid);
+        let mut h = toast_window(app);
+        h.run_steps(3);
+        let keep = h.get_by_label("Keep");
+        if keyboard {
+            keep.focus();
+        } else {
+            keep.hover();
+        }
+        h.run_steps(50);
+        assert!(h.state().toast.is_some());
+        h.get_by_label("Keep").click();
+        h.run_steps(3);
+        assert!(h.state().toast.is_none());
+        assert_eq!(h.state().data.task(tid).unwrap().due, Some(day));
+    }
+}
+
+/// The arrows choose a row of the command bar, Enter takes it, and the
+/// calendar turns to the day and the hour of an event.
+#[test]
+fn the_command_bar_takes_the_marked_row() {
+    use egui_kittest::kittest::Queryable;
+    let mut app = app_with_event();
+    let noon = App::now().date().and_hms_opt(12, 0, 0).unwrap();
+    app.data.events.clear();
+    for (id, days) in [(700, -40), (701, 9), (702, 30)] {
+        app.data.events.push(Event {
+            id,
+            title: format!("Talk {id}"),
+            start: noon + Duration::days(days),
+            end: noon + Duration::days(days) + Duration::hours(1),
+            calendar: app.data.first_own_calendar(),
+            ..Default::default()
+        });
+    }
+    app.scroll_to = None;
+    app.command_bar = Some("talk".into());
+    app.command_focus = true;
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1100.0, 900.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut App| app.ui_dialogs(ui.ctx()), app);
+    h.run_steps(3);
+    // the next one is on top, the past one last; the mark stops at the ends
+    h.key_press(egui::Key::ArrowUp);
+    h.run_steps(2);
+    assert_eq!(h.state().command_mark, 0);
+    for _ in 0..2 {
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(2);
+    }
+    assert_eq!(h.state().command_mark, 2);
+    h.key_press(egui::Key::ArrowUp);
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    let app = h.state_mut();
+    assert!(app.command_bar.is_none());
+    assert_eq!(app.selected, Some(702));
+    assert!(app
+        .visible_days()
+        .contains(&(noon.date() + Duration::days(30))));
+    assert!(app.scroll_to.is_some_and(|y| y > 0.0));
+    // typing something else starts at the top again, and nothing is said so
+    app.command_bar = Some("zzz".into());
+    app.command_mark = 3;
+    app.command_focus = true;
+    h.run_steps(3);
+    h.get_by_label("Nothing found for “zzz”");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert!(h.state().command_bar.is_some());
+}
+
+/// The new block window drops nothing typed without asking; untouched, it
+/// closes at once.
+#[test]
+fn the_new_block_window_asks_before_it_drops_words() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = create_window(CreateKind::Task);
+    assert!(h.state_mut().leave_block_window());
+    assert!(h.state().create.is_none());
+    let mut h = create_window(CreateKind::Task);
+    h.state_mut().create.as_mut().unwrap().ev.title = "Prepare the talk".into();
+    assert!(!h.state_mut().leave_block_window());
+    h.run_steps(3);
+    h.get_by_label("Discard unsaved changes?");
+    h.get_by_label("Keep editing").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Discard unsaved changes?").is_none());
+    // another block opens nothing while it asks
+    h.state_mut().peek_event(700, egui::Rect::NOTHING);
+    h.state_mut().edit_event(700);
+    h.run_steps(3);
+    assert!(h.state().peek.is_none() && h.state().editor.is_none());
+    h.get_by_label("Discard").click();
+    h.run_steps(3);
+    assert!(h.state().create.is_none());
+    assert_eq!(h.state().data.events.len(), 1);
+}
+
+/// The message after planning names a late task, and Show selects its block;
+/// the message and its Undo stay.
+#[test]
+fn show_selects_the_late_task() {
+    use egui_kittest::kittest::Queryable;
+    let mut app = app_with_event();
+    let start = App::now() + Duration::days(20);
+    app.data.event_mut(700).unwrap().start = start;
+    let outcome = crate::api::Outcome::Planned {
+        made: 2,
+        left: 0,
+        moved: 0,
+        late: 1,
+        first_late: Some(crate::model::LateTask {
+            task: 1,
+            event: 700,
+            title: "Report".into(),
+            due: App::now().date(),
+            start,
+            today: App::now().date(),
+        }),
+        more_late: 0,
+    };
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1100.0, 900.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut App| app.dlg_toast(ui.ctx()), app);
+    let ctx = h.ctx.clone();
+    h.state_mut().tell(&ctx, &Ok(outcome));
+    h.run_steps(20);
+    h.get_by_label("Show").click();
+    h.run_steps(3);
+    assert_eq!(h.state().selected, Some(700));
+    assert!(h.state().visible_days().contains(&start.date()));
+    h.get_by_label("Undo");
 }

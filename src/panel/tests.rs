@@ -13,7 +13,13 @@ fn panel(size: egui::Vec2, open: bool) -> Harness<'static, App> {
         .with_size(size)
         .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
         .with_accessibility_check(false)
-        .build_ui_state(|ui, app: &mut App| app.ui_sidebar(ui), app);
+        .build_ui_state(
+            |ui, app: &mut App| {
+                app.keys(ui.ctx());
+                app.ui_sidebar(ui)
+            },
+            app,
+        );
     h.run_steps(3);
     h
 }
@@ -298,6 +304,17 @@ fn a_carried_subtask_makes_room_where_it_lands() {
     near(now[0], was[0]);
     near(now[1], was[1]);
     near(now[3], was[3]);
+    // with Escape it goes back, and what was chosen stays so
+    let notes = h.state().data.task(id).unwrap().notes.clone();
+    let from = label(&h, "a one").center();
+    h.state_mut().selected = Some(1);
+    carry(&mut h, from, from + vec2(0.0, 80.0));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    let_go(&mut h, from + vec2(0.0, 80.0));
+    assert_eq!(h.state().data.task(id).unwrap().notes, notes);
+    assert_eq!(h.state().selected, Some(1));
+    near(top(&h, "a one"), now[1]);
     // carried to its own place it stays, and the text is as it was
     let notes = h.state().data.task(id).unwrap().notes.clone();
     let from = label(&h, "a one").center();
@@ -866,4 +883,186 @@ fn cancel_drops_a_new_list() {
     h.run_steps(3);
     assert!(h.state().new_list_draft.is_none());
     assert_eq!(h.state().data.lists.len(), lists);
+}
+
+#[test]
+fn rail_opens_from_keyboard_and_returns_focus() {
+    let mut h = panel(vec2(500.0, 900.0), false);
+    let id = ids::rail_icon(Shelf::List(0));
+    h.ctx.memory_mut(|m| m.request_focus(id));
+    h.run_steps(2);
+    assert!(h.state().flyer.is_none());
+    for key in [egui::Key::Enter, egui::Key::Space] {
+        h.key_press(key);
+        h.run_steps(6);
+        assert_eq!(h.state().flyer.as_ref().unwrap().shelf, Shelf::List(0));
+        h.hover_at(h.ctx.read_response(id).unwrap().rect.center());
+        h.run_steps(2);
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        assert!(h.state().flyer.is_none());
+        assert!(h.ctx.memory(|m| m.has_focus(id)));
+    }
+}
+
+#[test]
+fn task_actions_are_named_and_focusable_without_hover() {
+    let mut h = panel(vec2(500.0, 1400.0), true);
+    for action in ["Edit task Send the invoice", "Delete task Send the invoice"] {
+        h.get_all_by_label(action).next().unwrap().focus();
+        h.run_steps(2);
+        assert!(h.get_all_by_label(action).any(|n| n.is_focused()));
+    }
+}
+
+/// All of a task's row answers, not its title alone, and its buttons keep
+/// what they do.
+#[test]
+fn a_task_row_is_a_target_from_end_to_end() {
+    let mut h = panel(vec2(500.0, 1400.0), true);
+    let id = |h: &Harness<'static, App>, title: &str| {
+        let t = h.state().data.tasks.iter().find(|t| t.title == title);
+        t.unwrap().id
+    };
+    let task = id(&h, "Send the invoice");
+    let name = label(&h, "Send the invoice");
+    let at = |h: &mut Harness<'static, App>, pos: egui::Pos2| {
+        h.state_mut().peek = None;
+        h.input_mut().events.push(egui::Event::PointerMoved(pos));
+        h.run_steps(2);
+        for pressed in [true, false] {
+            h.input_mut().events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+            h.run_steps(2);
+        }
+        // no double click with the next one
+        h.run_steps(40);
+        h.state().peek.as_ref().map(|p| p.of)
+    };
+    // right of the title, and among the chips under it
+    let beside = pos2(name.right() + 60.0, name.center().y);
+    let chips = pos2(name.left() + 100.0, name.bottom() + 14.0);
+    assert_eq!(at(&mut h, beside), Some(crate::PeekOf::Task(task)));
+    assert_eq!(at(&mut h, chips), Some(crate::PeekOf::Task(task)));
+    // the subtasks' chip unfolds them, and opens no card
+    let sub = pos2(name.left() + 14.0, name.bottom() + 14.0);
+    assert_eq!(at(&mut h, sub), None);
+    assert_eq!(
+        h.ctx.data(|d| d.get_temp::<bool>(ids::subtasks(task))),
+        Some(true)
+    );
+    // the tick box ticks
+    let tick = pos2(name.left() - 18.0, name.center().y);
+    assert_eq!(at(&mut h, tick), None);
+    assert!(h.state().data.task(task).unwrap().done);
+    let name = label(&h, "Write the monthly report");
+    let beside = pos2(name.right() + 60.0, name.center().y);
+    right_click(&mut h, beside);
+    assert!(item(&h, "Delete task").is_some());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    carry(&mut h, beside, beside + vec2(0.0, 40.0));
+    let report = id(&h, "Write the monthly report");
+    assert_eq!(h.state().drag_task, Some(report));
+}
+
+/// Tab walks through the panel with what has the focus always in view, also
+/// where the list has to scroll for it, and back up again.
+#[test]
+fn the_list_scrolls_to_what_has_the_keyboard() {
+    let mut h = panel(vec2(500.0, 420.0), true);
+    let mut far = 0.0_f32;
+    for back in [false, true] {
+        for press in 0..50 {
+            let shift = if back {
+                egui::Modifiers::SHIFT
+            } else {
+                egui::Modifiers::NONE
+            };
+            h.key_press_modifiers(shift, egui::Key::Tab);
+            h.run_steps(30);
+            let id = h.ctx.memory(|m| m.focused()).expect("something has it");
+            // what the list cuts off is not in the part that can be clicked
+            let r = h.ctx.read_response(id).unwrap();
+            assert!(
+                r.interact_rect.height() >= r.rect.height() - 1.0,
+                "press {press}, back {back}: {:?} of {:?}",
+                r.interact_rect,
+                r.rect
+            );
+            far = far.max(h.state().morph.scroll);
+        }
+    }
+    assert!(far > 100.0, "the list should have scrolled: {far}");
+}
+
+/// A section's heading is named, and the keyboard folds it.
+#[test]
+fn a_heading_folds_from_the_keyboard() {
+    let mut h = panel(vec2(500.0, 1400.0), true);
+    let head = |h: &Harness<'static, App>| {
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Due today")
+            .focus()
+    };
+    head(&h);
+    h.run_steps(2);
+    let folded = h.state().collapsed.len();
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert_eq!(h.state().collapsed.len(), folded + 1);
+}
+
+/// The buttons under the list lie where its hidden rows would be; giving
+/// them the keyboard leaves the list where it is.
+#[test]
+fn a_button_under_the_list_does_not_scroll_it() {
+    let mut h = panel(vec2(500.0, 420.0), true);
+    h.key_press(egui::Key::Tab);
+    h.run_steps(30);
+    let id = h.ctx.memory(|m| m.focused()).unwrap();
+    let r = h.ctx.read_response(id).unwrap().rect;
+    assert!(r.top() > h.state().morph.view.unwrap().max, "{r:?}");
+    assert_eq!(h.state().morph.scroll, 0.0);
+}
+
+#[test]
+fn the_arrow_keys_move_the_panels_edge() {
+    let mut h = panel(egui::vec2(1200.0, 800.0), true);
+    let was = h.state().data.prefs.sidebar_w;
+    // the edge is the one stop that is as high as the window
+    let mut on_edge = false;
+    for _ in 0..200 {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+        on_edge = h
+            .ctx
+            .memory(|m| m.focused())
+            .and_then(|id| h.ctx.read_response(id))
+            .is_some_and(|r| r.rect.height() > 700.0 && r.rect.width() < 30.0);
+        if on_edge {
+            break;
+        }
+    }
+    assert!(on_edge);
+    for (key, by) in [
+        (egui::Key::ArrowRight, PANEL_STEP),
+        (egui::Key::ArrowRight, 2.0 * PANEL_STEP),
+        (egui::Key::ArrowLeft, PANEL_STEP),
+    ] {
+        h.key_press(key);
+        h.run_steps(4);
+        assert_eq!(h.state().data.prefs.sidebar_w, was + by);
+        assert_eq!(h.state().morph.width, was + by);
+    }
+    // no further than it can be dragged
+    for _ in 0..30 {
+        h.key_press(egui::Key::ArrowLeft);
+        h.run_steps(2);
+    }
+    assert_eq!(h.state().data.prefs.sidebar_w, *PANEL_W.start());
+    assert!(h.state().data.prefs.sidebar_open);
 }

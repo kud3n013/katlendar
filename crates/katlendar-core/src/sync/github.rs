@@ -1,17 +1,30 @@
-//! GitHub, through its REST API: the open issues and pull requests assigned
-//! to the person, as one task list. GitHub is only read, never written to.
+//! GitHub, through its REST API, as a task list of what the person has to
+//! do: the open issues and pull requests assigned to them, the pull requests
+//! that wait for their review, and their own that a reviewer wants changed.
+//! GitHub is only read, never written to.
 //!
 //! The person signs in to katlendar's GitHub App ([`CLIENT_ID`]) and
 //! installs it where it may look, or pastes a token they made. The app sees
 //! nothing outside the places it is installed on, so with none left an
 //! empty answer means "not allowed to look", not "nothing there".
 //!
-//! One list names everything assigned and open. It says nothing of what
+//! One request names everything assigned and open. It says nothing of what
 //! left it, so each issue known here and missing there is asked for by
 //! itself: it was closed, given to someone else, moved to another
 //! repository, or deleted. An answer that can't be understood fails the
 //! whole read and changes nothing, because a gap taken for an answer would
 //! drop a task, and its return would make it a second time.
+//!
+//! Reviews are found by a search, which can lag behind, leave things out
+//! and end at 1,000. So it only ever points at pull requests: one that is
+//! new here is looked at before it becomes a task, and one missing from the
+//! search is looked at before its task goes or is done. The search can also
+//! fail or be at its limit alone; what is assigned is taken in all the same.
+//!
+//! The person's own pull requests are found by a search as well. It names
+//! one as long as a reviewer's last word was to ask for changes, also after
+//! the person asked them to look again. So whether there is something to
+//! change is always read off the pull request and its reviews.
 //!
 //! An issue is known by GitHub's numeric id, which a renamed repository
 //! does not change. A moved issue is found through the redirect at its old
@@ -26,6 +39,7 @@ use crate::model::{RemoteKey, Seen};
 use crate::strings::{tr, trf};
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use serde_json::{json, Value};
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -34,7 +48,7 @@ use std::time::{Duration, Instant};
 pub const API: &str = "https://api.github.com";
 /// Where a person makes a token, with the name and the two permissions
 /// filled in.
-pub const TOKEN_PAGE: &str = "https://github.com/settings/personal-access-tokens/new?name=Katlendar&description=Reads+what+is+assigned+to+me&issues=read&pull_requests=read";
+pub const TOKEN_PAGE: &str = "https://github.com/settings/personal-access-tokens/new?name=Katlendar&description=Reads+what+is+assigned+to+me+or+waits+for+my+review&issues=read&pull_requests=read";
 
 /// katlendar's own GitHub App. Its ID is no secret, and the sign-in with a
 /// code needs none. It may read issues and pull requests, nothing else.
@@ -58,8 +72,10 @@ pub fn app() -> OAuthApp {
     }
 }
 
-/// The one list there is. Review requests could be a second.
+/// The one list there is. Its id is from when it only had what is assigned.
 pub const ASSIGNED: &str = "assigned";
+/// The tag that tells a review to give from work of one's own.
+pub const REVIEW_TAG: &str = "review";
 
 const API_VERSION: &str = "2026-03-10";
 /// Pages of 100 read before giving up.
@@ -67,7 +83,8 @@ const MAX_PAGES: usize = 50;
 /// Redirects followed for one issue: a renamed repository, then a move.
 const MAX_HOPS: usize = 5;
 
-/// Until when GitHub asked not to be called, by the address of its API.
+/// Until when GitHub asked not to be called, by the address of its API; its
+/// search has a limit, and an entry, of its own.
 /// Kept for the whole process, because each sync makes a new `GitHub`.
 static WAIT: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
 
@@ -82,6 +99,18 @@ pub struct GitHub {
     token: String,
     /// the token is from a sign-in to the app, not one the person made
     app: bool,
+    /// the person the token belongs to, once that was asked
+    me: OnceCell<u64>,
+}
+
+/// What reviewers want changed in a pull request.
+#[derive(PartialEq)]
+enum Changes {
+    /// someone asked for changes and was not asked to look again
+    Wanted,
+    /// it was so once
+    Settled,
+    Never,
 }
 
 struct Reply {
@@ -103,6 +132,17 @@ enum Fate {
     Gone,
     /// GitHub would not say; it stays as it is
     Unknown,
+}
+
+/// What becomes of a task that was open and that no list names now.
+enum Say {
+    Open,
+    /// open, and it is a review that is wanted
+    Review,
+    Over,
+    Goes,
+    /// GitHub would not say, so it stays as it is
+    Stays,
 }
 
 fn unread() -> SyncError {
@@ -161,10 +201,22 @@ fn uid_of(v: &Value) -> Option<String> {
     v["id"].as_u64().map(|n| n.to_string())
 }
 
-/// A task out of an issue or pull request.
-fn task_of(v: &Value) -> Result<FeedTask, SyncError> {
+fn closed(v: &Value) -> Result<bool, SyncError> {
+    match v["state"].as_str() {
+        Some("open") => Ok(false),
+        Some("closed") => Ok(true),
+        _ => Err(unread()),
+    }
+}
+
+/// A task out of an issue or pull request; `over` when there is nothing
+/// left to do for it, and `review` when a review is wanted.
+fn task_of(v: &Value, over: bool, review: bool) -> Result<FeedTask, SyncError> {
     let text = |key: &str| v[key].as_str().map(str::to_string).ok_or_else(unread);
     let mut labels: Vec<String> = vec![];
+    if review {
+        labels.push(REVIEW_TAG.into());
+    }
     for l in v["labels"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
         // GitHub writes a label as an object or as its bare name
         let tag = tag_of(l.as_str().or(l["name"].as_str()).unwrap_or(""));
@@ -177,11 +229,7 @@ fn task_of(v: &Value) -> Result<FeedTask, SyncError> {
         own_due: false,
         title: text("title")?,
         labels,
-        closed: match text("state")?.as_str() {
-            "open" => false,
-            "closed" => true,
-            _ => return Err(unread()),
-        },
+        closed: over,
         link: link_of(&text("html_url")?),
     };
     Ok(FeedTask {
@@ -194,9 +242,19 @@ fn task_of(v: &Value) -> Result<FeedTask, SyncError> {
     })
 }
 
-fn assigned_to(v: &Value, me: u64) -> Result<bool, SyncError> {
-    let who = v["assignees"].as_array().ok_or_else(unread)?;
+/// Whether `me` is among the people under `key`.
+fn names(v: &Value, key: &str, me: u64) -> Result<bool, SyncError> {
+    let who = v[key].as_array().ok_or_else(unread)?;
     Ok(who.iter().any(|a| a["id"].as_u64() == Some(me)))
+}
+
+fn assigned_to(v: &Value, me: u64) -> Result<bool, SyncError> {
+    names(v, "assignees", me)
+}
+
+/// Whether a pull request waits for a review by `me`, not just by a team.
+fn wants_review(pull: &Value, me: u64) -> Result<bool, SyncError> {
+    names(pull, "requested_reviewers", me)
 }
 
 impl GitHub {
@@ -211,6 +269,7 @@ impl GitHub {
             base: base.trim_end_matches('/').to_string(),
             token: token.trim().to_string(),
             app: false,
+            me: OnceCell::new(),
         }
     }
 
@@ -277,7 +336,7 @@ impl GitHub {
                 tr("The server sent an address that is not its own.").into(),
             ));
         }
-        if self.waiting() {
+        if self.waiting(url) {
             return Err(SyncError::RateLimited);
         }
         let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -340,7 +399,7 @@ impl GitHub {
                     (None, Some(at)) if spent => at - chrono::Utc::now().timestamp(),
                     _ => 60,
                 };
-                self.wait(secs);
+                self.wait(url, secs);
                 Err(SyncError::RateLimited)
             }
             403 => Ok(Reply {
@@ -358,19 +417,29 @@ impl GitHub {
         }
     }
 
-    fn waiting(&self) -> bool {
+    /// What GitHub counts the requests to `url` under.
+    fn counted(&self, url: &str) -> String {
+        let search = format!("{}/search/", self.base);
+        if url.starts_with(&search) {
+            search
+        } else {
+            self.base.clone()
+        }
+    }
+
+    fn waiting(&self, url: &str) -> bool {
         let wait = WAIT.lock().unwrap_or_else(|e| e.into_inner());
         wait.as_ref()
-            .and_then(|w| w.get(&self.base))
+            .and_then(|w| w.get(&self.counted(url)))
             .is_some_and(|until| Instant::now() < *until)
     }
 
     /// Sends nothing for `secs` seconds; GitHub's longest wait is an hour.
-    fn wait(&self, secs: i64) {
+    fn wait(&self, url: &str, secs: i64) {
         let until = Instant::now() + Duration::from_secs(secs.clamp(1, 3600) as u64);
         let mut wait = WAIT.lock().unwrap_or_else(|e| e.into_inner());
         wait.get_or_insert_with(HashMap::new)
-            .insert(self.base.clone(), until);
+            .insert(self.counted(url), until);
     }
 
     /// A read that has to work, or the sync says why it did not.
@@ -389,24 +458,27 @@ impl GitHub {
 
     /// The person the token belongs to.
     fn me(&self) -> Result<u64, SyncError> {
+        if let Some(me) = self.me.get() {
+            return Ok(*me);
+        }
         let r = self.must(&format!("{}/user", self.base))?;
-        r.body["id"].as_u64().ok_or_else(unread)
+        let me = r.body["id"].as_u64().ok_or_else(unread)?;
+        Ok(*self.me.get_or_init(|| me))
     }
 
-    /// Everything open and assigned, and whether organisations were left
-    /// out of it.
-    fn assigned(&self) -> Result<(Vec<Value>, bool), SyncError> {
-        // the oldest first: what is assigned while the pages are read goes
-        // to the end and moves nothing to a page already read
-        let mut url = format!(
-            "{}/issues?filter=assigned&state=open&sort=created&direction=asc&per_page=100",
-            self.base
-        );
+    /// Every page of a list from `url` on, and whether organisations were
+    /// left out of it.
+    fn pages(&self, mut url: String) -> Result<(Vec<Value>, bool), SyncError> {
         let (mut all, mut partial) = (vec![], false);
         for _ in 0..MAX_PAGES {
-            let r = self.must(&url)?;
+            let mut r = self.must(&url)?;
             partial |= r.partial;
-            let Value::Array(page) = r.body else {
+            // a search has its list inside
+            let page = match r.body.get_mut("items") {
+                Some(items) => items.take(),
+                None => r.body,
+            };
+            let Value::Array(page) = page else {
                 return Err(unread());
             };
             all.extend(page);
@@ -418,6 +490,181 @@ impl GitHub {
         Err(SyncError::Other(
             tr("The server’s list did not end.").into(),
         ))
+    }
+
+    /// Everything open and assigned, and whether organisations were left
+    /// out of it.
+    fn mine(&self) -> Result<(Vec<Value>, bool), SyncError> {
+        // the oldest first: what is assigned while the pages are read goes
+        // to the end and moves nothing to a page already read
+        let mine = self.pages(format!(
+            "{}/issues?filter=assigned&state=open&sort=created&direction=asc&per_page=100",
+            self.base
+        ))?;
+        // an app installed nowhere is shown nothing: no reason to drop tasks
+        if self.app && mine.0.is_empty() && !self.installed()? {
+            return Err(SyncError::Other(
+                tr("Katlendar can’t see any repository on GitHub. Choose some under Settings › Calendars › GitHub.").into(),
+            ));
+        }
+        Ok(mine)
+    }
+
+    /// The open pull requests a search finds, and whether organisations were
+    /// left out. The newest first, since it names no more than 1,000. An app
+    /// has to say that it looks for pull requests, or is refused.
+    fn found(&self, which: &str) -> Result<(Vec<Value>, bool), SyncError> {
+        self.pages(format!(
+            "{}/search/issues?q=is%3Apull-request+state%3Aopen+{which}&sort=created&order=desc&per_page=100",
+            self.base
+        ))
+    }
+
+    /// The pull request behind `v`, which says who is to review it. None
+    /// when GitHub won't show it.
+    fn pull_request(&self, v: &Value) -> Result<Option<Value>, SyncError> {
+        let url = v["pull_request"]["url"].as_str().ok_or_else(unread)?;
+        let r = self.get(url)?;
+        Ok((r.status == 200).then_some(r.body))
+    }
+
+    /// Whether the search was right that `v` waits for a review.
+    fn waits(&self, v: &Value) -> Result<bool, SyncError> {
+        let Some(pull) = self.pull_request(v)? else {
+            return Ok(false);
+        };
+        Ok(!closed(&pull)? && wants_review(&pull, self.me()?)?)
+    }
+
+    /// The reviews to give that are not in `named`, and whether
+    /// organisations were left out. One that is in `open`, the tasks open
+    /// here, is believed: at worst it stays until the search has caught up.
+    fn to_review(
+        &self,
+        named: &HashSet<String>,
+        open: &HashSet<&str>,
+    ) -> Result<(Vec<FeedTask>, bool), SyncError> {
+        let (found, partial) = self.found("user-review-requested%3A%40me")?;
+        let mut out = vec![];
+        for v in &found {
+            let uid = uid_of(v).ok_or_else(unread)?;
+            if !named.contains(&uid) && (open.contains(uid.as_str()) || self.waits(v)?) {
+                out.push(task_of(v, closed(v)?, true)?);
+            }
+        }
+        Ok((out, partial))
+    }
+
+    /// Whether the person sent a review since they were last asked for one.
+    /// If not, the request was taken back.
+    fn reviewed(&self, v: &Value, me: u64) -> Result<bool, SyncError> {
+        let last = |all: &[Value], when: &str, is: &dyn Fn(&Value) -> bool| {
+            let mut last: Option<chrono::DateTime<chrono::FixedOffset>> = None;
+            for x in all.iter().filter(|x| is(x)) {
+                let at = x[when].as_str().ok_or_else(unread)?;
+                last = last.max(Some(at.parse().map_err(|_| unread())?));
+            }
+            Ok::<_, SyncError>(last)
+        };
+        let pull = v["pull_request"]["url"].as_str().ok_or_else(unread)?;
+        let (all, _) = self.pages(format!("{pull}/reviews?per_page=100"))?;
+        // one that is still being written is only shown to its author
+        let sent = last(&all, "submitted_at", &|r| {
+            r["user"]["id"].as_u64() == Some(me) && r["state"].as_str() != Some("PENDING")
+        })?;
+        if sent.is_none() {
+            return Ok(false);
+        }
+        let issue = v["url"].as_str().ok_or_else(unread)?;
+        let (all, _) = self.pages(format!("{issue}/events?per_page=100"))?;
+        let asked = last(&all, "created_at", &|e| {
+            e["event"].as_str() == Some("review_requested")
+                && e["requested_reviewer"]["id"].as_u64() == Some(me)
+        })?;
+        Ok(sent >= asked)
+    }
+
+    /// What reviewers want changed in `pull`, which is at `v`. Each one's
+    /// last word counts, and a dismissed review asks for nothing any more. A
+    /// comment is no such word: someone who was asked to look again and only
+    /// comments still wants the changes, and it is the author's turn again.
+    fn changes(&self, v: &Value, pull: &Value) -> Result<Changes, SyncError> {
+        let url = v["pull_request"]["url"].as_str().ok_or_else(unread)?;
+        // the oldest first
+        let (all, _) = self.pages(format!("{url}/reviews?per_page=100"))?;
+        let mut last: HashMap<u64, bool> = HashMap::new();
+        let mut is = Changes::Never;
+        for r in &all {
+            let wants = match r["state"].as_str().ok_or_else(unread)? {
+                "CHANGES_REQUESTED" => true,
+                "APPROVED" | "DISMISSED" => false,
+                _ => continue,
+            };
+            // someone whose account is gone can't be asked again
+            if let Some(who) = r["user"]["id"].as_u64() {
+                last.insert(who, wants);
+                is = Changes::Settled;
+            }
+        }
+        for (who, wants) in last {
+            if wants && !wants_review(pull, who)? {
+                is = Changes::Wanted;
+            }
+        }
+        Ok(is)
+    }
+
+    /// The person's own pull requests to change that are in neither `named`
+    /// nor `open`.
+    fn to_change(
+        &self,
+        named: &HashSet<String>,
+        open: &HashSet<&str>,
+    ) -> Result<Vec<FeedTask>, SyncError> {
+        let mut out = vec![];
+        let (found, _) = self.found("author%3A%40me+review%3Achanges_requested")?;
+        for v in found {
+            let uid = uid_of(&v).ok_or_else(unread)?;
+            if named.contains(&uid) || open.contains(uid.as_str()) {
+                continue;
+            }
+            let Some(pull) = self.pull_request(&v)? else {
+                continue;
+            };
+            if !closed(&pull)? && self.changes(&v, &pull)? == Changes::Wanted {
+                out.push(task_of(&v, false, false)?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// What becomes of the task for `v`, which was open here and is not
+    /// named now.
+    fn judge(&self, v: &Value) -> Result<Say, SyncError> {
+        if closed(v)? {
+            return Ok(Say::Over);
+        }
+        let me = self.me()?;
+        if assigned_to(v, me)? {
+            return Ok(Say::Open);
+        }
+        if v["pull_request"].is_null() {
+            return Ok(Say::Goes);
+        }
+        let own = v["user"]["id"].as_u64() == Some(me);
+        Ok(match self.pull_request(v)? {
+            None => Say::Stays,
+            Some(p) if closed(&p)? => Say::Over,
+            Some(p) if own => match self.changes(v, &p)? {
+                Changes::Wanted => Say::Open,
+                // asked to look again, approved or dismissed: it was dealt with
+                Changes::Settled => Say::Over,
+                Changes::Never => Say::Goes,
+            },
+            Some(p) if wants_review(&p, me)? => Say::Review,
+            Some(_) if self.reviewed(v, me)? => Say::Over,
+            Some(_) => Say::Goes,
+        })
     }
 
     /// What became of the issue `uid`, last seen at `address`.
@@ -456,7 +703,7 @@ impl Provider for GitHub {
     }
 
     fn list_calendars(&mut self) -> Result<Vec<RemoteCalendar>, SyncError> {
-        // says whether the token is good; the list itself is always there
+        // says whether the token is good; the list is always there
         self.me()?;
         Ok(vec![RemoteCalendar {
             id: ASSIGNED.into(),
@@ -494,28 +741,36 @@ impl Provider for GitHub {
             mirror: true,
             ..Default::default()
         };
+        let (mine, mut partial) = self.mine()?;
         let mut named: HashSet<String> = HashSet::new();
-        let (open, partial) = self.assigned()?;
-        for v in &open {
-            let t = task_of(v)?;
+        for v in &mine {
+            let t = task_of(v, closed(v)?, false)?;
             // a page can repeat what the one before it had
             if named.insert(t.uid.clone()) {
                 d.tasks.push(t);
             }
         }
-        let missing: Vec<&(String, String)> =
-            known.iter().filter(|(u, _)| !named.contains(u)).collect();
-        // an app installed nowhere is shown nothing: no reason to drop tasks
-        if self.app && open.is_empty() && !self.installed()? {
-            return Err(SyncError::Other(
-                tr("Katlendar can’t see any repository on GitHub. Choose some under Settings › Calendars › GitHub.").into(),
-            ));
+        let open = known.iter().map(|(u, _)| u.as_str()).collect();
+        // whatever the second search says of what is open here already, that
+        // is looked at below
+        let own = self.to_change(&named, &open).map(|own| (own, false));
+        for found in [self.to_review(&named, &open), own] {
+            match found {
+                Ok((more, left_out)) => {
+                    partial |= left_out;
+                    for t in more {
+                        if named.insert(t.uid.clone()) {
+                            d.tasks.push(t);
+                        }
+                    }
+                }
+                Err(e) => d.trouble = Some(e),
+            }
         }
-        if missing.is_empty() {
-            return Ok(d);
-        }
-        let me = self.me()?;
-        for (uid, address) in missing {
+        for (uid, address) in &known {
+            if named.contains(uid) {
+                continue;
+            }
             let now = match self.fate(uid, address, partial)? {
                 Fate::Is(v) => v,
                 Fate::Gone => {
@@ -524,11 +779,22 @@ impl Provider for GitHub {
                 }
                 Fate::Unknown => continue,
             };
-            let t = task_of(&now)?;
-            if !t.done && !assigned_to(&now, me)? {
-                d.deletes.push(RemoteKey::Uid(uid.clone(), None));
-                continue;
-            }
+            let (over, review) = match self.judge(&now) {
+                Ok(Say::Open) => (false, false),
+                Ok(Say::Review) => (false, true),
+                Ok(Say::Over) => (true, false),
+                Ok(Say::Goes) => {
+                    d.deletes.push(RemoteKey::Uid(uid.clone(), None));
+                    continue;
+                }
+                Ok(Say::Stays) => continue,
+                // it stays, and does not hold up the others
+                Err(e) => {
+                    d.trouble = Some(e);
+                    continue;
+                }
+            };
+            let t = task_of(&now, over, review)?;
             if t.uid != *uid {
                 d.renamed.push((uid.clone(), t.uid.clone()));
             }

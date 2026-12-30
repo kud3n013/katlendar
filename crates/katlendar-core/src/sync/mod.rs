@@ -22,8 +22,21 @@ pub use sign_ins::SignIns;
 
 use crate::ics::{FeedEvent, FeedTask};
 use crate::model::{Event, RemoteKey, Task};
-use crate::strings::{tr, trf};
+use crate::strings::tr;
 use chrono::NaiveDateTime;
+
+/// Words for a server that gave no answer. The technical reason is on a line
+/// of its own: see [`plain`].
+pub fn unreachable(why: &str) -> String {
+    let plain = tr("Could not reach the server. Is this computer online?");
+    format!("{plain}\n{why}")
+}
+
+/// An error without its technical part: the first line of it. The rest is
+/// for a tooltip.
+pub fn plain(error: &str) -> &str {
+    error.lines().next().unwrap_or(error)
+}
 
 /// Why a sync did not go through.
 #[derive(Clone, Debug, PartialEq)]
@@ -54,7 +67,7 @@ impl SyncError {
             SyncError::RateLimited => {
                 tr("The server is busy; it will be tried again later.").into()
             }
-            SyncError::Network(e) => trf("Could not reach the server ({}).", &[&e]),
+            SyncError::Network(e) => unreachable(e),
             SyncError::Other(e) => e.clone(),
         }
     }
@@ -103,6 +116,8 @@ pub struct Delta {
     /// person set on them stays (`model::Seen`), and only `deletes`, by
     /// uid, takes any away.
     pub mirror: bool,
+    /// what could not be read, although the rest of this is good
+    pub trouble: Option<SyncError>,
     /// tasks that go by another uid now, as (old, new)
     pub renamed: Vec<(String, String)>,
     /// its event labels, where the service has them and could tell them

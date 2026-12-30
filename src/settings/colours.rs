@@ -47,7 +47,7 @@ impl App {
             combo(ui, "scheme", &mut p.block_scheme, &schemes)
         });
         heading(ui, tr("Colour priority"));
-        ui.add(egui::Label::new(RichText::new(tr("Drag to reorder: the one on top comes first. Untick one to leave its colour out.")).size(theme::size::LABEL).color(muted)).wrap());
+        ui.add(egui::Label::new(RichText::new(tr("Drag or use the arrows to change the order. The top colour comes first. Untick one to leave it out.")).size(theme::size::LABEL).color(muted)).wrap());
         ui.add_space(theme::space::ITEM);
         let mut order = p.color_order();
         let before = order.clone();
@@ -166,6 +166,7 @@ impl App {
         };
         let mut start: Option<(usize, f32)> = None;
         let mut letgo = false;
+        let mut step = None;
         let mut draw = |ui: &mut egui::Ui, i: usize, sp: &mut SourcePref| {
             let rest = area.top() + pitch * slot(i) as f32;
             let anim = ids::color_source(sp.source);
@@ -224,7 +225,7 @@ impl App {
             let handle = row.interact(
                 grip.response.rect.expand(4.0),
                 anim.with("grip"),
-                Sense::drag(),
+                Sense::DRAG,
             );
             if handle.drag_started() {
                 if let Some(p) = handle.interact_pointer_pos() {
@@ -241,6 +242,29 @@ impl App {
                 } else {
                     egui::CursorIcon::Grab
                 });
+            }
+            for (arrow, label, to) in [
+                (
+                    icons::CHEVRON_UP,
+                    trf("Move {} up", &[&sp.source.label()]),
+                    i.checked_sub(1),
+                ),
+                (
+                    icons::CHEVRON_DOWN,
+                    trf("Move {} down", &[&sp.source.label()]),
+                    (i + 1 < n).then_some(i + 1),
+                ),
+            ] {
+                let b = row.add_enabled(
+                    to.is_some() && carried.is_none(),
+                    egui::Button::new(arrow).min_size(vec2(24.0, 24.0)),
+                );
+                b.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::Role::Button, b.enabled(), &label)
+                });
+                if b.on_hover_text(label).clicked() {
+                    step = to.map(|j| (i, j));
+                }
             }
             controls::checkbox(&mut row, &mut sp.on, "").on_hover_text(tr("Use this colour"));
             row.label(
@@ -261,8 +285,15 @@ impl App {
         if let Some(h) = held_i {
             draw(ui, h, &mut order[h]);
         }
+        if let Some((i, j)) = step {
+            order.swap(i, j);
+        }
         if let Some(s) = start {
             held = Some(s);
+        }
+        if held.is_some() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+            // put back where it was
+            (held, letgo) = (None, false);
         }
         if aid.is_none() && (letgo || (held.is_some() && !ctx.input(|i| i.pointer.any_down()))) {
             if let Some((h, t)) = target {

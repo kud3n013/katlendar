@@ -81,6 +81,9 @@ Measured (WCAG relative luminance), light / dark:
 
 - `muted` on `bg` 5.2 / 5.8, on `rail` 4.9 / 6.2, on `raised` 5.2 / 5.2, on `fill` 4.6 / 4.5.
   It was #6e7175 / #9695a0, 4.3 / 4.45 on `fill`, short for a placeholder.
+- On anything stronger, such as the count badge or a planned task's wash, `theme::readable` moves
+  `muted` towards `text` until it has 4.5:1.
+- An orange icon is `theme::warning`, which is darker in light so that it has 3:1.
 - `control_edge` on `bg` 3.3 / 3.5, on `rail` 3.1 / 3.7, on `raised` 3.3 / 3.1. It was
   #8e9196 / #6e6e74, 2.95 on light `rail` and 2.8 on dark `raised`.
 
@@ -100,6 +103,18 @@ Measured (WCAG relative luminance), light / dark:
 
 A nested radius is the outer one minus the padding. A menu row inside a 12 px menu with 6 px of
 padding gets 6. Corners stay squircles.
+
+### Icons
+
+The icons are Tabler's outline drawings in the regular weight, a 2 px line on a 24 px grid. Tabler
+leaves more room around a drawing than text of the same size does, so `assets/tabler/build.py`
+draws each 6% larger. The font holds only the icons that `icons.rs` names. The filled drawings and
+the other weights are not used.
+
+An icon is chosen by what it stands for here, and one meaning has one icon in every place. Its
+code point is the app's own and is saved in people's data as a list's icon, so it is never given
+to another meaning. A service's logo comes from `assets/brands/`, a little smaller than
+an icon because it is filled.
 
 ### Motion
 
@@ -141,6 +156,7 @@ A question about a settings row sits in the row: [Remove …] [Cancel] at its en
 menu or button. Signing out and unsubscribing say below the row what goes and how much of it
 (`Leaving` in the core), and in `danger` what was not sent yet.
 
+In the main window a message stands in the middle of the calendar, clear of the panel's tools.
 A message (toast) shows in the window the person acted in, and in the main window when that one is
 gone. What a sync says shows in the settings while those are in use.
 
@@ -165,6 +181,9 @@ placeholder is `muted` and shows the shape of the input ("Frame name, e.g. Deep 
 field shows today's date in the form it takes. A time reads "09:00" (or "9:00 AM"), with no room
 around the colon. Combos in one column share one width, set by the widest choice. A multi-line
 field such as Notes gets the same fill and edge.
+
+Wherever a calendar or a task list is chosen, `choices::Choices` draws the choices: `dropdown` in a
+form, `toggles` and `picks` in a menu. See "Lists of calendars" under Menus.
 
 ### Toggles and checkboxes
 
@@ -205,6 +224,12 @@ all over `motion::NORMAL`, easing out:
   page. Over a landing slot its edge turns `accent` and grows to 2 px (`motion::HOVER`).
 - **Settle.** Let go, the task takes the slot's place with nothing sliding back, and its row
   glows `accent` (16 % wash, 70 % edge) fading out over 0.7 s.
+
+Over the calendar's hours the card gets a ghost block under it, as long as the block will be. A task
+that is planned already moves its block instead of getting a second one: the block is see-through
+where it still is, like a skipped one, and glides to its new place when the task is let go. A block
+that is over stays, and the task gets a new one. The rule is `Data::block_to_move`. A deadline's
+flag pulled into the hours does the same, after a question.
 
 With Animations off it all happens at once and nothing glows. `panel::section` does this. A task
 with subtasks of its server under it takes them along.
@@ -255,6 +280,9 @@ Pages are built from the helpers in `src/settings/mod.rs` only.
 - Removing something says what went and where its content is now, with Undo.
 - A page or list with nothing in it says so with `nothing_here`.
 - A description is `LABEL` `muted`, also inside a sign-in form.
+- A service has its logo in front of its name, in the service's own colours (`settings::logos`):
+  18 px on the buttons that connect one, 24 px beside an account. A logo of one colour is moved
+  towards `text` until it reads (3:1). A feed and a plain CalDAV server have a `muted` icon.
 
 ### Dialogs and windows
 
@@ -274,6 +302,12 @@ Pages are built from the helpers in `src/settings/mod.rs` only.
 - Enter in the name saves, and so does Ctrl+Enter anywhere, as Save's tooltip says.
 - Labels sit in one column of one width, shared by sibling editors. The label is `LABEL` `muted`,
   aligned to the control's text baseline.
+- Whatever is drawn inside the main window stays inside it, in a small tile too
+  (`dialogs::popup_width`). In a low one the fields scroll and the buttons stay in view
+  (`dialogs::popup_fields`), and Tab scrolls to what it reaches (`controls::follow_focus`).
+- A click outside, Escape or Cancel closes an untouched editor at once. With something typed it
+  asks "Discard unsaved changes?" first, the new block window too. Escape while something is
+  dragged puts it back and does nothing else.
 - Dialogs have no resize grip; they size to their content. That includes an editor drawn inside
   the main window where the system can't open one; a window of its own keeps the system's edges.
 - Tabs (Task / Event / Frame) are a segmented control: one `fill` track, with the selected tab
@@ -302,6 +336,19 @@ Pages are built from the helpers in `src/settings/mod.rs` only.
 - A section label is `LABEL` `muted`, and sections are split by a 1 px `border` line inset by 6 px.
 - Destructive items go last, in `danger`.
 
+**Lists of calendars** and of task lists can be long, so in a menu or dropdown they are all drawn
+by `src/choices.rs`:
+
+- They stand under their account, with its logo, in the order of Settings › Calendars. With one
+  group there are no headings.
+- Only the list scrolls. The heading, the search and the rows below it are always in the window,
+  and the scroll handle shows at rest when there is more. The list is at most 420 px tall and its
+  rows 340 px wide; a longer name ends in "…".
+- From 8 entries there is a search on top. It has the keyboard as soon as the menu opens and takes
+  every letter, so no shortcut runs. It looks in the names and the account, without case or
+  accents, and is empty again the next time. `Esc` empties it, then closes the menu.
+- The list keeps its size while it is searched, and its place when something is ticked.
+
 ### The calendar header
 
 `[‹] [Today] [›]  December 2026 ▾  …  [calendars] [Week ▾]`. The date navigation sits beside
@@ -309,8 +356,19 @@ the dates it moves and shows in every window size. The dates are a ghost button 
 month bold, the year `muted`) that opens the small month to go to a date. `dialogs::small_month` is the same one that date
 fields drop down: today has today's marker, the picked day a 2 px `accent` ring, and the days in
 view a dot. The calendars menu
-(show, hide, subscribe, refresh) has the layers icon, so no two header icons look alike.
+(show, hide, subscribe, refresh, re-sync) has the layers icon, so no two header icons look alike.
 
+- **When the window gets narrow**, the task panel folds to its strip as soon as a day beside it
+  would be under 64 px (`DAY_MIN_W`), and comes back with the room. One opened by hand stays. Under
+  700 px (`COMPACT_W`) the calendar shows one day. The dates get shorter before they would touch
+  the icons, and go last.
+- **While something is not synced**, a warning triangle (`theme::warning`) stands left of the
+  layers icon until a sync works. Its tooltip names each account or calendar, why, and when it was
+  last read; a click opens Settings › Calendars. An error is said in plain words; its technical
+  part stands on a second line (`sync::plain`), shown only in a tooltip there.
+- **The examples line** stands under the toolbar from a first start until the person answers: an
+  outlined row with "These are examples.", Start empty, Connect a calendar and Keep them. An empty
+  app names its first steps under the panel's lists instead (`src/first.rs`).
 - **The focus timer** stands before the layers icon on a `fill` ground, only while it runs or
   has just run out: the task's tick box and name, a ring that fills, the time left in whole
   minutes (seconds only in the last one), pause, and its menu, which can also turn it off. Where
@@ -320,7 +378,7 @@ view a dot. The calendars menu
 ### The task panel's tools
 
 The bottom row (a column on the rail) holds one icon per job, each with a tooltip: plan my tasks,
-search, the command bar, help and settings. Help is a menu with the guide and the keyboard
+search (which is the command bar too), help and settings. Help is a menu with the guide and the keyboard
 shortcuts, so no two icons read as help.
 
 A right click on the panel's empty space, its title or a heading without a menu of its own
@@ -336,7 +394,9 @@ name's line, and never at the end of the row. `guide::info` draws it everywhere.
 ## Calendar visuals
 
 - **Blocks** use the `BLOCK` radius, with 4 px between neighbouring blocks.
-  - The fill is the calendar colour at full strength for events.
+  - **On a light theme** an event's fill is the calendar colour at 50% on a pale grey, and stronger
+    while hovered or selected, held back as far as its time line needs for 4.5:1
+    (`theme::light_tint`).
   - **On a dark theme** an event's fill, a timed block's and an all-day chip's alike, is the colour
     at 50% (`DARK_TINT`) on `bg`, under `text`. It is held back further where needed, so that its
     time line (`text` 15% towards the fill) keeps 4.5:1 on every colour (`theme::dark_tint`).
@@ -356,19 +416,28 @@ name's line, and never at the end of the row. `guide::info` draws it everywhere.
 - **Today** is marked one way in every view: its date (the day's number in the week header, the
   month view and the small month, the word “Today” in the agenda) in `on_accent` on an `accent`
   capsule, round when it holds a number. `views::today_marker` draws it. Red is never used for
-  today; it means the now line, and overdue in the task panel.
+  today; it means the now line, and overdue in the task panel and on a due task's flag.
 - **Hour labels** fade out as they meet the top or bottom of the scrolled grid, so half a label
   never shows under the header.
 - **The now line** is 2 px `now`, with an 8 px dot at the left edge of today's column. It spans
-  today only and is faint (40%) across the other days.
+  today only, over the blocks, and leaves out the words it would cross.
 - **All-day items** are rows of chips 22 px tall with the `CHIP` radius.
   - An event is a colour fill: 55% on `bg` in light, the dark block tint in dark, under `text`.
   - A task is a `fill` chip with its flag icon.
   - Titles end in "…".
-  - Above 3 rows, a "+N more" chip.
+  - Events and deadlines share 3 rows; with more, the last one is a "+N more" chip that opens the
+    day. A single day has rows on 30% of its height, and the chip opens the rest in place.
 - **Past and dimmed:** a past block keeps its colour at 55% opacity, and its text stays at 4.5:1
   against what it sits on.
-- **Selected:** a 2 px `accent` ring outside the block. Dragging lifts it with `shadow::MENU`.
+- **By keyboard:** the week and the month are one Tab stop. The arrow keys go through
+  events, due tasks and “+N more” and turn the page past the last one. Enter opens the card, or the
+  day behind “+N more”; Del deletes an event, Escape leaves. A 2 px `accent` ring outside the edge
+  shows where the keyboard is (`views/keyboard.rs`). The agenda's rows are stops themselves.
+- **Selected:** a stronger fill and a 1.5 px `text` line at the block's edge. Dragging lifts it with `shadow::MENU`.
+- **A click on an empty time** makes a block of the “Default block length”.
+- **Dragged onto the task panel:** a task's block is unscheduled when it is let go there, and the
+  word "Unschedule" beside the pointer says so. An event has no place there: it shows where it was,
+  with the "no drop" pointer, and stays.
 - **Done tasks:** a checked box and struck-through title, at the past opacity.
 - **Agenda rows** are three columns: a lead slot (the colour dot, or a task's box in its place),
   the time, as wide as the widest time and left-aligned like “All day”, and the title. Every title

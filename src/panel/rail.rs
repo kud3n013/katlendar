@@ -21,7 +21,7 @@ impl App {
         } else {
             egui::Panel::left(ids::rail())
         };
-        let mut hot: Option<(Shelf, Rect)> = None;
+        let mut hot: Option<(Shelf, Rect, bool)> = None;
         let groups = self.due_groups(today, None);
         let shelves = self.shelves(today);
         let out = panel
@@ -86,8 +86,8 @@ impl App {
         ui: &mut egui::Ui,
         ctx: &egui::Context,
         c: (Color32, Color32, Color32),
-        shelves: &[(Shelf, String, Color32)],
-    ) -> Option<(Shelf, Rect)> {
+        shelves: &[(Shelf, String, Color32, String)],
+    ) -> Option<(Shelf, Rect, bool)> {
         let border = self.pal.border;
         let mut hot = None;
         ui.vertical_centered(|ui| {
@@ -113,7 +113,7 @@ impl App {
                     ui.vertical_centered(|ui| {
                         ui.spacing_mut().item_spacing.y = 4.0;
                         let mut pinned = false;
-                        for (shelf, glyph, color) in shelves {
+                        for (shelf, glyph, color, label) in shelves {
                             let due = matches!(shelf, Shelf::Due(_));
                             if pinned && !due {
                                 ui.add_space(theme::space::HAIR);
@@ -123,8 +123,12 @@ impl App {
                                 ui.add_space(theme::space::HAIR);
                             }
                             pinned = due;
-                            if let Some(r) = self.rail_icon(ui, ctx, *shelf, glyph, *color) {
-                                hot = Some((*shelf, r));
+                            if let Some((r, clicked)) =
+                                self.rail_icon(ui, ctx, *shelf, glyph, *color, label)
+                            {
+                                if clicked || hot.is_none() {
+                                    hot = Some((*shelf, r, clicked));
+                                }
                             }
                         }
                         // a new list is made in a little window beside the rail
@@ -140,6 +144,7 @@ impl App {
                         }
                     });
                     context_menu(&space, |ui| self.panel_menu(ui, true));
+                    crate::controls::follow_focus(ui);
                 });
         });
         hot
@@ -175,8 +180,7 @@ impl App {
             let tip = match glyph {
                 icons::SETTINGS => self.tip(tr("Settings"), Cmd::Prefs),
                 icons::HELP => tr("Help: the guide and keyboard shortcuts").to_string(),
-                icons::TERMINAL => self.tip(tr("Command bar"), Cmd::CommandBar),
-                icons::SEARCH => self.tip(tr("Search"), Cmd::Search),
+                icons::SEARCH => self.tip(tr("Search and commands"), Cmd::Search),
                 _ => tr("Plan my tasks: fit open tasks into free working time").to_string(),
             };
             let b = icon_btn(ui, glyph, size, &tip, c);
@@ -185,7 +189,6 @@ impl App {
             } else if b.clicked() {
                 match glyph {
                     icons::SETTINGS => self.open_settings(crate::settings::Page::General),
-                    icons::TERMINAL => self.run(ctx, Cmd::CommandBar),
                     icons::SEARCH => self.run(ctx, Cmd::Search),
                     _ => self.run(ctx, Cmd::Plan),
                 }
@@ -290,9 +293,11 @@ impl App {
         shelf: Shelf,
         glyph: &str,
         color: Color32,
-    ) -> Option<Rect> {
+        label: &str,
+    ) -> Option<(Rect, bool)> {
         let (side, text) = (self.pal.side, self.pal.text);
-        let (r, _) = ui.allocate_exact_size(vec2(RAIL_ICON, RAIL_ICON), Sense::hover());
+        let (_, r) = ui.allocate_space(vec2(RAIL_ICON, RAIL_ICON));
+        let resp = ui.interact(r, ids::rail_icon(shelf), Sense::click());
         self.morph.seen.push((shelf, r.center()));
         // the pointer, not egui's hover, which a drag elsewhere turns off
         let over = ui.rect_contains_pointer(r);
@@ -318,8 +323,19 @@ impl App {
                 color,
             );
         }
+        focus_button(ui, &resp, label);
+        let activated = resp.clicked();
+        // Escape must close the flyout even if the pointer is still on its icon.
+        let dismissed = ctx.data_mut(|d| {
+            let key = resp.id.with("dismissed");
+            if activated || !over {
+                d.remove::<bool>(key);
+            }
+            d.get_temp::<bool>(key).unwrap_or(false)
+        });
+        let hot = (over && !dismissed || activated).then_some((r, activated));
         let Shelf::List(lid) = shelf else {
-            return over.then_some(r);
+            return hot;
         };
         let drop = self.drag_task.filter(|t| {
             self.data
@@ -337,7 +353,7 @@ impl App {
                 self.say(ctx, trf("Moved to {}", &[&name]), true);
             }
         }
-        over.then_some(r)
+        hot
     }
 
     /// The hovered list, hanging beside the rail. It goes once the pointer
@@ -348,14 +364,19 @@ impl App {
         ctx: &egui::Context,
         rail: Rect,
         right: bool,
-        hot: Option<(Shelf, Rect)>,
+        hot: Option<(Shelf, Rect, bool)>,
         groups: &[DueGroup],
     ) {
-        if let Some((shelf, r)) = hot {
+        if let Some((shelf, r, clicked)) = hot {
             match &mut self.flyer {
-                Some(f) if f.shelf == shelf => f.top = r.top(),
+                Some(f) if f.shelf == shelf => {
+                    f.top = r.top();
+                    f.pinned |= clicked;
+                }
+                Some(f) if f.pinned && !clicked && self.drag_task.is_none() => {}
                 _ => {
                     self.flyer = Some(crate::Flyer {
+                        pinned: clicked,
                         shelf,
                         top: r.top(),
                         away: None,
@@ -451,6 +472,7 @@ impl App {
                                     }
                                     Shelf::Tool(_) => {}
                                 }
+                                crate::controls::follow_focus(ui);
                             });
                     });
             });
@@ -468,7 +490,13 @@ impl App {
         let shown = self.shot.is_some() && crate::testaid::get().flyer.is_some();
         let Some(f) = &mut self.flyer else { return };
         f.rect = rect;
-        if inside || held || shown {
+        let focused = ctx
+            .memory(|m| m.focused())
+            .and_then(|id| ctx.read_response(id))
+            .is_some_and(|r| r.layer_id == out.response.layer_id);
+        if f.pinned && !inside && !held && ctx.input(|i| i.pointer.any_pressed()) {
+            self.flyer = None;
+        } else if inside || held || shown || (!carried && (focused || f.pinned)) {
             f.away = None;
         } else if carried {
             self.flyer = None;

@@ -82,6 +82,8 @@ fn gui_first_client_uses_live_ipc_for_read_and_write() {
                         left: 0,
                         moved: 0,
                         late: 0,
+                        first_late: None,
+                        more_late: 0,
                     }),
                 }
             })
@@ -98,6 +100,8 @@ fn gui_first_client_uses_live_ipc_for_read_and_write() {
             left: 0,
             moved: 0,
             late: 0,
+            first_late: None,
+            more_late: 0,
         }
     );
     assert!(matches!(

@@ -153,9 +153,16 @@ pub enum Command {
         id: u64,
         scope: SeriesScope,
     },
-    /// Puts a task on the calendar at `start` and applies the due-date rules.
+    /// Adds a block for a task at `start`, beside any it has already, and
+    /// applies the due-date rules.
     ScheduleTask {
         task: u64,
+        start: NaiveDateTime,
+    },
+    /// Moves a task's session to `start`, as long as it was, and applies the
+    /// due-date rules.
+    MoveSession {
+        id: u64,
         start: NaiveDateTime,
     },
     /// Moves a task's session to the next free working time.
@@ -304,8 +311,11 @@ pub enum Outcome {
         event: u64,
         ask_due: Option<NaiveDate>,
     },
+    /// `ask_due` as in `TaskScheduled`, for a time the person chose.
     SessionMoved {
         start: NaiveDateTime,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ask_due: Option<NaiveDate>,
     },
     FollowUpBooked {
         event: u64,
@@ -327,6 +337,11 @@ pub enum Outcome {
         moved: usize,
         #[serde(default)]
         late: usize,
+        /// the most pressing of the late tasks, and how many more there are
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        first_late: Option<LateTask>,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        more_late: usize,
     },
     /// `count` events were added, the first `event` and its copies.
     EventsAdded {
@@ -499,6 +514,34 @@ pub enum Answer {
 /// How a time is written in the messages below.
 const WHEN: &str = "%a, %b %-d, %H:%M";
 
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+/// Which task comes after its due date, and when; `more` others do too.
+fn late_words(l: &LateTask, more: usize) -> String {
+    let day = |d: NaiveDate| match (d - l.today).num_days() {
+        0 => tr("today").to_string(),
+        1 => tr("tomorrow").to_string(),
+        _ => fmt_date(d, l.today),
+    };
+    let at = l.start.format("%H:%M");
+    let first = trf(
+        "“{}” is due {} but only fits {}, {}.",
+        &[&l.title, &day(l.due), &day(l.start.date()), &at],
+    );
+    if more == 0 {
+        return first;
+    }
+    let rest = trn(
+        more,
+        "1 more task comes after its due date.",
+        "{} more tasks come after their due dates.",
+        &[&more],
+    );
+    format!("{first} {rest}")
+}
+
 /// What was deleted, and that the task's due date went with it.
 fn and_due(what: String, due: &Option<DueLeft>) -> String {
     match due {
@@ -570,7 +613,7 @@ impl Outcome {
                 trn(*count, "Event deleted", "Deleted {} events", &[count]),
                 due,
             ),
-            Outcome::SessionMoved { start } => trf("Moved to {}", &[&start.format(WHEN)]),
+            Outcome::SessionMoved { start, .. } => trf("Moved to {}", &[&start.format(WHEN)]),
             Outcome::FollowUpBooked { start, .. } => trf("Follow-up on {}", &[&start.format(WHEN)]),
             Outcome::SessionSplit {
                 minutes,
@@ -587,6 +630,8 @@ impl Outcome {
                 left,
                 moved,
                 late,
+                first_late,
+                more_late,
             } => {
                 let mut planned = if *made == 0 && *moved > 0 {
                     trn(*moved, "Moved 1 session", "Moved {} sessions", &[moved])
@@ -601,22 +646,26 @@ impl Outcome {
                         &[&planned, moved],
                     );
                 }
-                if *late > 0 {
+                // an older app sends only how many
+                if *late > 0 && first_late.is_none() {
                     planned = trf("{}; {} after the due date", &[&planned, late]);
                 }
                 if *made == 0 && *moved == 0 && *left == 0 {
-                    tr("Nothing to plan").into()
-                } else if *left > 0 {
-                    trf(
+                    return Some(tr("Nothing to plan").into());
+                }
+                if *left > 0 {
+                    planned = trf(
                         "{}; {} did not fit in the next {} days",
                         &[
                             &planned,
                             &trn(*left, "1 task", "{} tasks", &[left]),
                             &PLAN_SPAN_DAYS,
                         ],
-                    )
-                } else {
-                    planned
+                    );
+                }
+                match first_late {
+                    Some(l) => trf("{}. {}", &[&planned, &late_words(l, *more_late)]),
+                    None => planned,
                 }
             }
         })
@@ -754,6 +803,7 @@ impl Data {
                 let (event, ask_due) = self.place_task(task, start).ok_or(Refusal::NotFound)?;
                 Ok(Outcome::TaskScheduled { event, ask_due })
             }
+            Command::MoveSession { id, start } => self.move_session(id, start),
             Command::RescheduleSession { id } => self.reschedule_session(id, now),
             Command::FollowUp { id } => self.follow_up(id, now),
             Command::SplitSession { id } => self.split_session(id, now),
@@ -767,6 +817,8 @@ impl Data {
                     left: p.left,
                     moved: p.moved,
                     late: p.late,
+                    more_late: p.late_tasks.len().saturating_sub(1),
+                    first_late: p.late_tasks.into_iter().next(),
                 })
             }
             Command::AddEvent {
@@ -1523,6 +1575,21 @@ impl Data {
         self.next_free_slot(from, mins, e.task_id.and_then(|t| self.task(t)))
     }
 
+    fn move_session(&mut self, id: u64, start: NaiveDateTime) -> Result<Outcome, Refusal> {
+        let e = self.session(id)?;
+        self.refuse_locked(&e)?;
+        if e.start == start {
+            return Ok(Outcome::Unchanged);
+        }
+        if let Some(x) = self.event_mut(id) {
+            (x.start, x.end) = (start, start + (e.end - e.start));
+        }
+        let ask_due = e
+            .task_id
+            .and_then(|t| self.after_task_scheduled(t, start.date()));
+        Ok(Outcome::SessionMoved { start, ask_due })
+    }
+
     fn reschedule_session(&mut self, id: u64, now: NaiveDateTime) -> Result<Outcome, Refusal> {
         let e = self.session(id)?;
         // the session's own time counts as free while looking
@@ -1538,7 +1605,10 @@ impl Data {
                 moved.start = start;
                 moved.end = start + Duration::minutes(e.minutes());
                 self.events.push(moved);
-                Ok(Outcome::SessionMoved { start })
+                Ok(Outcome::SessionMoved {
+                    start,
+                    ask_due: None,
+                })
             }
             None => {
                 self.events.insert(at, e);

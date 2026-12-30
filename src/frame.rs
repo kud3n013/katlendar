@@ -7,6 +7,29 @@ use chrono::Duration;
 use eframe::egui;
 
 impl App {
+    /// Folds the task panel when the days beside it get too narrow to read,
+    /// and brings it back when there is room again. Decided anew only when
+    /// the window or the view changes, so a panel opened by hand stays.
+    pub fn fold_for_room(&mut self, width: f32) {
+        let days = match self.view {
+            View::Days(n) => (n as usize).min(7),
+            View::Agenda => 1,
+            _ => 7,
+        };
+        let now = Some((width.round() as i32, days));
+        if self.compact.is_some() || self.room_for == now {
+            return;
+        }
+        self.room_for = now;
+        let prefs = &mut self.data.prefs;
+        let tight = width - prefs.sidebar_w - GUTTER_W < days as f32 * DAY_MIN_W;
+        if tight && prefs.sidebar_open {
+            (prefs.sidebar_open, self.panel_folded) = (false, true);
+        } else if !tight && self.panel_folded {
+            (prefs.sidebar_open, self.panel_folded) = (true, false);
+        }
+    }
+
     pub fn screenshot(&mut self, ctx: &egui::Context) {
         let Some(path) = self.shot.clone() else {
             return;
@@ -91,6 +114,11 @@ impl eframe::App for App {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         if let Some((_, pos)) = self.shot.as_ref().and(testaid::get().drag.as_ref()) {
             raw_input.events.push(egui::Event::PointerMoved(*pos));
+        }
+        if self.shot.is_some() && self.frames == 60 {
+            if let Some(text) = testaid::get().type_text.clone() {
+                raw_input.events.push(egui::Event::Text(text));
+            }
         }
     }
 
@@ -255,7 +283,9 @@ impl eframe::App for App {
             || (self.shot.is_some() && testaid::get().narrow);
         match (narrow, self.compact) {
             (true, None) => {
-                self.compact = Some((self.data.prefs.sidebar_open, self.view));
+                let open = self.data.prefs.sidebar_open || self.panel_folded;
+                self.panel_folded = false;
+                self.compact = Some((open, self.view));
                 self.data.prefs.sidebar_open = false;
                 if !matches!(self.view, View::Agenda) {
                     self.view = View::Days(1);
@@ -268,9 +298,11 @@ impl eframe::App for App {
             }
             _ => {}
         }
+        self.fold_for_room(ctx.content_rect().width());
         self.ui_sidebar(ui);
         self.ui_toolbar(ui);
         self.ui_focus_row(ui);
+        self.ui_examples_row(ui);
         // moving in time slides the old page out and the new one in, the way
         // the days run; another view fades in
         let time = ctx.input(|i| i.time);
@@ -331,11 +363,11 @@ impl eframe::App for App {
                     egui::UiBuilder::new().max_rect(full.translate(egui::vec2(dx, 0.0))),
                     |ui| {
                         ui.set_opacity(self.slide.opacity(time));
-                        match self.view {
-                            View::Month => self.ui_month(ui),
-                            View::Agenda => self.ui_agenda(ui),
-                            _ => self.ui_time_grid(ui),
+                        if self.view != View::Agenda {
+                            // opened again, it starts at today
+                            self.agenda_page = None;
                         }
+                        self.ui_calendar(ui);
                     },
                 );
                 // keep what was painted, in its resting place, for the next slide
@@ -426,7 +458,16 @@ impl eframe::App for App {
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| self.focus_menu(ui, &self.focus_now()));
-        } else if let Some(kind) = self.demo_menu.clone() {
+        } else if self.demo_menu.as_deref() == Some("move") {
+            if let Some((id, list)) = self.data.tasks.first().map(|t| (t.id, t.list)) {
+                egui::Window::new("menu")
+                    .id(ids::demo_menu())
+                    .title_bar(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .show(ctx, |ui| self.move_menu(ui, id, list));
+            }
+        } else if let Some(kind) = self.demo_menu.clone().filter(|k| k != "calendars") {
             let want_task = kind == "task";
             if let Some(id) = self
                 .data

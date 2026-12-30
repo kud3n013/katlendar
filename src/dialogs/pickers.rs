@@ -444,13 +444,14 @@ pub(crate) fn date_field(
 /// How wide the box of a typed date is.
 pub(super) const DATE_W: f32 = 84.0;
 
+/// How wide a due date's row is with everything on one line.
+const DUE_ROW_W: f32 = 300.0;
+
 /// The due date, with the days most used beside it.
 pub(super) fn due_field(ui: &mut egui::Ui, salt: &str, text: &mut String, look: PickLook) {
     use crate::controls::{compact, Btn};
     let today = App::now().date();
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = theme::space::SNUG;
-        date_field(ui, salt, text, DATE_W, look);
+    let days = |ui: &mut egui::Ui, text: &mut String| {
         for (name, day) in [
             (tr("Today"), today),
             (tr("Tomorrow"), today + Duration::days(1)),
@@ -466,6 +467,23 @@ pub(super) fn due_field(ui: &mut egui::Ui, salt: &str, text: &mut String, look: 
                 .clicked()
         {
             text.clear();
+        }
+    };
+    // in a narrow popup the buttons have a line of their own
+    let narrow = ui.available_width() < DUE_ROW_W;
+    ui.vertical(|ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = theme::space::SNUG;
+            date_field(ui, salt, text, DATE_W, look);
+            if !narrow {
+                days(ui, text);
+            }
+        });
+        if narrow {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = theme::space::SNUG;
+                days(ui, text);
+            });
         }
     });
 }

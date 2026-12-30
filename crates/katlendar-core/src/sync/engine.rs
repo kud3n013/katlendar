@@ -276,7 +276,7 @@ impl Taken {
     pub fn message(&self) -> Option<String> {
         match self {
             Taken::FeedPulled { name, count } => Some(trn(*count, "{}: 1 event", "{}: {} events", &[name, count])),
-            Taken::FeedFailed { name, error } => Some(trf("{}: {}", &[name, error])),
+            Taken::FeedFailed { name, error } => Some(trf("{}: {}", &[name, &sync::plain(error)])),
             Taken::Listed { first: true, count, tasks, .. } => Some(if *tasks {
                 trn(*count, "Connected: 1 task list", "Connected: {} task lists", &[count])
             } else {
@@ -291,7 +291,7 @@ impl Taken {
             Taken::Pushed { task_conflicts, .. } if *task_conflicts > 0 => {
                 Some(tr("Conflict: the task was changed on the server, whose copy was kept. Your edit was saved as a copy in the Inbox.").into())
             }
-            Taken::Pushed { failed: Some(e), .. } => Some(trf("A change could not be sent and will be tried again. {}", &[e])),
+            Taken::Pushed { failed: Some(e), .. } => Some(trf("A change could not be sent and will be tried again. {}", &[&sync::plain(e)])),
             _ => None,
         }
     }
@@ -319,6 +319,9 @@ pub struct SyncEngine {
     pub connect: Option<Connect>,
     /// what was seen of the Obsidian vaults, so only changed notes are read
     pub vaults: VaultCache,
+    /// calendars and task lists to read whole, not only what changed (see
+    /// [`SyncEngine::read_again`]); true while that read is under way
+    pub whole: HashMap<u64, bool>,
 }
 
 impl SyncEngine {
@@ -332,6 +335,40 @@ impl SyncEngine {
         Some(std::sync::Arc::new(move |a: &Account| {
             Ok(Box::new(Vault::open(a, cache.clone())?) as Box<dyn Provider>)
         }))
+    }
+
+    /// Has the next pull of every account read all its calendars and task
+    /// lists hold, for when what is here and what is there have drifted
+    /// apart. It stays so until that read has worked. Subscribed calendars
+    /// are read whole every time.
+    pub fn read_again(&mut self, data: &Data) {
+        let calendars = data.calendars.iter().filter(|c| c.account.is_some());
+        let lists = data.lists.iter().filter(|l| l.account.is_some());
+        let ids = calendars.map(|c| c.id).chain(lists.map(|l| l.id));
+        self.whole = ids.map(|id| (id, false)).collect();
+        self.vaults.read_again();
+    }
+
+    /// Whether it is yet to be read whole, and is not being read so now.
+    pub fn waits_to_be_read_again(&self, id: u64) -> bool {
+        self.whole.get(&id) == Some(&false)
+    }
+
+    /// Whether to read it whole now that its pull begins.
+    fn whole_now(&mut self, id: u64) -> bool {
+        self.whole.get_mut(&id).map(|w| *w = true).is_some()
+    }
+
+    /// A pull ended. Asked for while that pull was under way, or after one
+    /// that failed, the whole read is still to come.
+    fn whole_done(&mut self, id: u64, worked: bool) {
+        if self.whole.get(&id) == Some(&true) {
+            if worked {
+                self.whole.remove(&id);
+            } else {
+                self.whole.insert(id, false);
+            }
+        }
     }
 
     /// Reads one subscribed calendar, unless it is being read already.
@@ -495,16 +532,18 @@ impl SyncEngine {
                     }
                 }));
             }
+            let whole = self.whole_now(c.id);
+            let changes = c.alarms_read && !whole;
             jobs.push((
                 c.id,
                 sync::RemoteCalendar {
                     id,
                     // no version to compare: everything is read again
-                    ctag: c.ctag.clone().filter(|_| c.alarms_read),
-                    labels_state: c.labels_state.clone(),
+                    ctag: c.ctag.clone().filter(|_| changes),
+                    labels_state: c.labels_state.clone().filter(|_| !whole),
                     ..Default::default()
                 },
-                c.sync_state.clone().filter(|_| c.alarms_read),
+                c.sync_state.clone().filter(|_| changes),
                 out,
                 false,
             ));
@@ -540,11 +579,12 @@ impl SyncEngine {
                     }
                 }));
             }
+            let whole = self.whole_now(l.id);
             jobs.push((
                 l.id,
                 sync::RemoteCalendar {
                     id,
-                    ctag: l.ctag.clone(),
+                    ctag: l.ctag.clone().filter(|_| !whole),
                     ..Default::default()
                 },
                 if a.github {
@@ -554,7 +594,7 @@ impl SyncEngine {
                     // last read are what its notes are compared with
                     Some(sync::vault::known(data, l.id))
                 } else {
-                    l.sync_state.clone()
+                    l.sync_state.clone().filter(|_| !whole)
                 },
                 out,
                 true,
@@ -665,6 +705,7 @@ impl SyncEngine {
         match report {
             Report::Pulled { cal, res } => {
                 self.syncing.remove(&cal);
+                self.whole_done(cal, res.is_ok());
                 let Some(c) = data.calendar(cal) else {
                     return Taken::Gone;
                 };
@@ -765,6 +806,7 @@ impl SyncEngine {
             }
             Report::PulledTasks { list, res } => {
                 self.syncing.remove(&list);
+                self.whole_done(list, res.is_ok());
                 let Some(account) = data
                     .lists
                     .iter()
@@ -774,7 +816,17 @@ impl SyncEngine {
                     return Taken::Gone;
                 };
                 match res {
-                    Ok(delta) => data.apply_tasks(list, delta),
+                    Ok(mut delta) => {
+                        let trouble = delta.trouble.take();
+                        data.apply_tasks(list, delta);
+                        // told, but the next sync comes as usual
+                        if let Some(e) = trouble {
+                            let why = account_error(data.account(account), &e);
+                            if let Some(a) = data.account_mut(account) {
+                                a.error = Some(why);
+                            }
+                        }
+                    }
                     Err(e) => {
                         let why = account_error(data.account(account), &e);
                         if let Some(l) = data.lists.iter_mut().find(|l| l.id == list) {
@@ -941,6 +993,7 @@ impl Data {
             .map(|l| l.id)
             .collect();
         for id in gone {
+            self.fold_mirrored(account, id);
             kept.tasks += self.drop_synced_list(account, id);
         }
         for r in list.iter().filter(|r| r.tasks) {

@@ -6,6 +6,13 @@ impl App {
     pub fn ui_agenda(&mut self, ui: &mut egui::Ui) {
         let days = self.visible_days();
         let today = App::now().date();
+        // a page opens at today, or at its top when today isn't on it
+        let mut go = self.agenda_to.take();
+        if self.agenda_page != Some(days[0]) {
+            self.agenda_page = Some(days[0]);
+            go = go.or(Some(today));
+            go = go.filter(|d| days.contains(d)).or(Some(days[0]));
+        }
         let p = self.data.prefs.clone();
         let (muted, border) = (self.pal.muted, self.pal.border_minor);
         // each row is three columns: a lead slot (the colour dot, or a
@@ -22,6 +29,7 @@ impl App {
         let late = chrono::NaiveTime::from_hms_opt(22, 58, 0).unwrap();
         let time_w = widest(format!("{} – {}", p.fmt_time(late), p.fmt_time(late)))
             .max(widest(tr("All day").into()))
+            .max(widest(tr("Due").into()))
             .ceil();
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -32,13 +40,13 @@ impl App {
                         theme::space::INSET as i8,
                     ))
                     .show(ui, |ui| {
-                        ui.label(
+                        let top = ui.label(
                             RichText::new(trf("Week of {}", &[&days[0].format("%B %-d")]))
                                 .color(muted),
                         );
                         for d in &days {
                             ui.add_space(theme::space::ITEM);
-                            ui.horizontal(|ui| {
+                            let head = ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = theme::space::ITEM;
                                 ui.label(
                                     RichText::new(d.format("%A, %B %-d").to_string())
@@ -70,15 +78,54 @@ impl App {
                                     );
                                 }
                             });
+                            if go == Some(*d) {
+                                let first = if *d == days[0] { &top } else { &head.response };
+                                let at = first.rect.expand(theme::space::INSET);
+                                let how = egui::style::ScrollAnimation::none();
+                                ui.scroll_to_rect_animation(at, Some(Align::TOP), how);
+                            }
                             let mut evs: Vec<Event> =
                                 self.data.all_day_on(*d).into_iter().cloned().collect();
                             evs.extend(self.data.timed_on(*d).into_iter().cloned());
-                            if evs.is_empty() {
+                            let deadlines = self.calendar_deadlines(*d);
+                            if evs.is_empty() && deadlines.is_empty() {
                                 ui.label(
                                     RichText::new(tr("Nothing planned"))
                                         .size(theme::size::SMALL)
                                         .color(muted),
                                 );
+                            }
+                            for id in deadlines {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = theme::space::ITEM;
+                                    ui.add_sized(
+                                        lead,
+                                        egui::Label::new(RichText::new(icons::FLAG).color(
+                                            if *d < today { self.pal.danger } else { muted },
+                                        )),
+                                    );
+                                    ui.allocate_ui_with_layout(
+                                        vec2(time_w, lead.y),
+                                        Layout::left_to_right(Align::Center),
+                                        |ui| {
+                                            ui.set_min_size(vec2(time_w, lead.y));
+                                            ui.label(RichText::new(tr("Due")).color(muted));
+                                        },
+                                    );
+                                    if let Some(task) = self.data.task(id) {
+                                        let r = crate::controls::pick(
+                                            ui,
+                                            false,
+                                            RichText::new(&task.title),
+                                        );
+                                        if r.clicked() {
+                                            self.peek_task(id, r.rect);
+                                        }
+                                        if r.double_clicked() {
+                                            self.edit_task(id);
+                                        }
+                                    }
+                                });
                             }
                             for e in evs {
                                 ui.horizontal(|ui| {
@@ -164,6 +211,7 @@ impl App {
                                 Stroke::new(theme::stroke::HAIR, border),
                             );
                         }
+                        crate::controls::follow_focus(ui);
                     });
             });
     }
@@ -194,5 +242,77 @@ mod tests {
             h.run_steps(3);
             assert_eq!(h.state().data.task(task).unwrap().done, done);
         }
+    }
+
+    #[test]
+    fn a_deadline_without_a_session_counts_as_planned() {
+        let mut app = App::new(Some("unused.png".into()));
+        app.view = View::Agenda;
+        app.data.events.clear();
+        let day = app.visible_days()[0];
+        app.data.tasks.truncate(1);
+        let task = &mut app.data.tasks[0];
+        task.done = false;
+        task.choose_due(Some(day));
+        task.title = "File report".into();
+        app.data.prefs.due_on_calendar = true;
+        let mut h = Harness::builder()
+            .with_size(vec2(900.0, 1400.0))
+            .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+            .build_ui_state(|ui, app: &mut App| app.ui_agenda(ui), app);
+        h.run_steps(3);
+        h.get_by_label("Due");
+        h.get_by_label("File report");
+        let empty = h.get_all_by_label("Nothing planned").count();
+        h.state_mut().data.prefs.due_on_calendar = false;
+        h.run_steps(2);
+        assert!(h.query_by_label("Due").is_none());
+        assert_eq!(h.get_all_by_label("Nothing planned").count(), empty + 1);
+    }
+
+    /// It opens at today, with the days before above it, and Today comes
+    /// back there from another week.
+    #[test]
+    fn it_opens_at_today() {
+        let mut app = App::new(Some("unused.png".into()));
+        app.view = View::Agenda;
+        // the last day of its page, so the days before fill the window
+        let page = app.visible_days();
+        let today = App::now().date();
+        app.data.events.clear();
+        for d in &page {
+            for hour in 6..18 {
+                let start = d.and_hms_opt(hour, 0, 0).unwrap();
+                let id = app.data.new_id();
+                let calendar = app.data.first_own_calendar();
+                app.data.events.push(Event {
+                    id,
+                    title: "Busy".into(),
+                    start,
+                    end: start + Duration::minutes(30),
+                    calendar,
+                    ..Default::default()
+                });
+            }
+        }
+        let mut h = Harness::builder()
+            .with_size(vec2(900.0, 300.0))
+            .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+            .build_ui_state(|ui, app: &mut App| app.ui_agenda(ui), app);
+        let head = |h: &Harness<'static, App>, d: NaiveDate| {
+            let name = d.format("%A, %B %-d").to_string();
+            h.get_by_label(&name).rect().top()
+        };
+        h.run_steps(4);
+        let top = head(&h, today);
+        assert!((0.0..60.0).contains(&top), "{top}");
+        h.state_mut().step(1);
+        h.run_steps(4);
+        let next = page[0] + Duration::days(7);
+        assert!((0.0..90.0).contains(&head(&h, next)));
+        let ctx = h.ctx.clone();
+        h.state_mut().run(&ctx, crate::Cmd::Today);
+        h.run_steps(4);
+        assert_eq!(head(&h, today), top);
     }
 }

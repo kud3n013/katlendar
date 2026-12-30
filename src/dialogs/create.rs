@@ -13,6 +13,7 @@ impl App {
             return;
         };
         let (mut save, mut cancel, mut to_frame) = (false, false, false);
+        let asking = c.asking && c.typed();
         let mut new_list: Option<String> = None;
         let all_tags = self.all_tags(&c.task.tags);
         let muted = self.pal.muted;
@@ -36,7 +37,7 @@ impl App {
             "Calendar", "Colour", "Time", "Repeat", "Every", "On", "Ends", "List", "Tags", "Due",
             "Priority", "Location",
         ];
-        let w = POPUP_W + label_growth(ctx, &names);
+        let w = popup_width(ctx, POPUP_W + label_growth(ctx, &names));
         let pos = place_beside(
             ctx,
             ids::create_popup(),
@@ -90,94 +91,95 @@ impl App {
                 save |= editor_title(ui, &mut c.ev.title, hint, &mut c.focus);
                 // the fields below change with the kind: they fade in and the
                 // window grows or shrinks to them
-                let outer_ui = ui;
-                let mut morph = morph_begin(outer_ui, c.kind as u8);
-                let ui = &mut morph;
-                let label = |ui: &mut egui::Ui, t: &str| editor_label(ui, t, muted);
-                editor_grid(ui, "creategrid", |ui| {
-                    // a task leads with its list, where an event has its calendar,
-                    // and takes its colour from it, as in the task editor
-                    if is_task {
-                        label(ui, tr("List"));
-                        let items = self.list_items(true);
-                        new_list = list_pick(ui, "clist", &items, &mut c.task.list);
+                popup_fields(ui, asking, |outer_ui| {
+                    let mut morph = morph_begin(outer_ui, c.kind as u8);
+                    let ui = &mut morph;
+                    let label = |ui: &mut egui::Ui, t: &str| editor_label(ui, t, muted);
+                    editor_grid(ui, "creategrid", |ui| {
+                        // a task leads with its list, where an event has its calendar,
+                        // and takes its colour from it, as in the task editor
+                        if is_task {
+                            label(ui, tr("List"));
+                            let lists = Choices::lists(&self.data, true);
+                            new_list = list_pick(ui, "clist", &lists, &mut c.task.list);
+                            ui.end_row();
+
+                            label(ui, tr("Colour"));
+                            let base = self.data.color_of_list(c.task.list);
+                            swatches(ui, base, tr("List colour"), &mut c.ev.color);
+                            ui.end_row();
+                        } else {
+                            // every calendar that takes changes, one's own and synced ones
+                            label(ui, tr("Calendar"));
+                            Choices::calendars(&self.data, Calendar::writable).dropdown(
+                                ui,
+                                "ccal",
+                                None,
+                                &mut c.ev.calendar,
+                            );
+                            ui.end_row();
+
+                            label(ui, tr("Colour"));
+                            color_row(ui, cal_color, &mut c.ev.color);
+                            ui.end_row();
+                        }
+
+                        label(ui, tr("Time"));
+                        event_times(ui, "c", &mut c.ev, p.hour12, muted);
                         ui.end_row();
 
-                        label(ui, tr("Colour"));
-                        let base = self.data.color_of_list(c.task.list);
-                        swatches(ui, base, tr("List colour"), &mut c.ev.color);
-                        ui.end_row();
-                    } else {
-                        // every calendar that takes changes, one's own and synced ones
-                        label(ui, tr("Calendar"));
-                        calendar_pick(
+                        let day = c.ev.start.date();
+                        let ends_tip = is_task.then(|| {
+                            tr("Ticking the task off leaves a fresh one, due the next time")
+                        });
+                        repeat_ui::repeat_rows(
                             ui,
-                            "ccal",
-                            self.data.calendars.iter().filter(|c| c.writable()),
-                            self.data.calendar(c.ev.calendar),
-                            &mut c.ev.calendar,
+                            "crep",
+                            &mut c.repeat,
+                            &mut c.ends,
+                            day,
+                            look,
+                            is_task,
+                            &label,
+                            None,
+                            ends_tip,
                         );
+
+                        if is_task {
+                            label(ui, tr("Tags"));
+                            tag_pick(ui, "ctags", &all_tags, &mut c.task.tags);
+                            ui.end_row();
+
+                            label(ui, tr("Due"));
+                            due_field(ui, "cdue", &mut c.due_text, look);
+                            ui.end_row();
+
+                            label(ui, tr("Priority"));
+                            priority_pick(ui, "cprio", &mut c.task.priority);
+                            ui.end_row();
+                        }
+
+                        label(ui, tr("Location"));
+                        // a task's place opens as the task editor opens it
+                        let (open, provider) = cal_maps
+                            .get(&c.ev.calendar)
+                            .filter(|_| !is_task)
+                            .copied()
+                            .unwrap_or((p.open_places_in, p.map_provider));
+                        place_field(ui, "create", &mut c.ev.place, open, provider);
                         ui.end_row();
-
-                        label(ui, tr("Colour"));
-                        color_row(ui, cal_color, &mut c.ev.color);
-                        ui.end_row();
-                    }
-
-                    label(ui, tr("Time"));
-                    event_times(ui, "c", &mut c.ev, p.hour12, muted);
-                    ui.end_row();
-
-                    let day = c.ev.start.date();
-                    let ends_tip = is_task
-                        .then(|| tr("Ticking the task off leaves a fresh one, due the next time"));
-                    repeat_ui::repeat_rows(
-                        ui,
-                        "crep",
-                        &mut c.repeat,
-                        &mut c.ends,
-                        day,
-                        look,
-                        is_task,
-                        &label,
-                        None,
-                        ends_tip,
-                    );
-
+                    });
+                    save |= editor_notes(ui, &mut c.ev.notes, tr("Notes"), &mut false);
                     if is_task {
-                        label(ui, tr("Tags"));
-                        tag_pick(ui, "ctags", &all_tags, &mut c.task.tags);
-                        ui.end_row();
-
-                        label(ui, tr("Due"));
-                        due_field(ui, "cdue", &mut c.due_text, look);
-                        ui.end_row();
-
-                        label(ui, tr("Priority"));
-                        priority_pick(ui, "cprio", &mut c.task.priority);
-                        ui.end_row();
+                        subtask_row(ui, &mut c.ev.notes, tr("Notes"), muted);
                     }
-
-                    label(ui, tr("Location"));
-                    // a task's place opens as the task editor opens it
-                    let (open, provider) = cal_maps
-                        .get(&c.ev.calendar)
-                        .filter(|_| !is_task)
-                        .copied()
-                        .unwrap_or((p.open_places_in, p.map_provider));
-                    place_field(ui, "create", &mut c.ev.place, open, provider);
-                    ui.end_row();
+                    morph_end(outer_ui, &morph);
                 });
-                save |= editor_notes(ui, &mut c.ev.notes, tr("Notes"), &mut false);
-                if is_task {
-                    subtask_row(ui, &mut c.ev.notes, tr("Notes"), muted);
-                }
-                morph_end(outer_ui, &morph);
-                let ui = outer_ui;
                 ui.add_space(theme::space::TIGHT);
-                let pressed = editor_buttons(ui, Offer::default(), false);
+                let pressed = editor_buttons(ui, Offer::default(), asking);
                 save |= pressed.save;
-                cancel = pressed.cancel;
+                cancel = pressed.discard || (pressed.cancel && !c.typed());
+                c.asking = (asking || pressed.cancel) && !pressed.keep;
             });
         if let Some(name) = new_list {
             c.task.list = self.new_list(&name);

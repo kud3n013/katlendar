@@ -1573,6 +1573,66 @@ fn an_events_buffer_is_kept_but_only_when_set() {
     assert_eq!(live.buffer, e.buffer);
 }
 
+/// A list's icon is saved as its code point, which older versions of the app
+/// read too: each must go on standing for what it did when it was picked.
+#[test]
+fn a_saved_list_icon_keeps_its_meaning() {
+    let since_the_first_beta = [
+        ("\u{e0f7}", "inbox"),
+        ("\u{e062}", "briefcase"),
+        ("\u{e0f5}", "home"),
+        ("\u{e19f}", "user"),
+        ("\u{e0f2}", "heart"),
+        ("\u{e176}", "star"),
+        ("\u{e05f}", "book"),
+        ("\u{e234}", "school"),
+        ("\u{e093}", "code"),
+        ("\u{e1c2}", "bulb"),
+        ("\u{e15c}", "shopping-cart"),
+        ("\u{e204}", "wallet"),
+        ("\u{e0d7}", "folder"),
+        ("\u{e3a1}", "barbell"),
+        ("\u{e34c}", "music"),
+        ("\u{e1de}", "plane"),
+        ("\u{e096}", "coffee"),
+        ("\u{e1b1}", "tool"),
+        ("\u{e2de}", "leaf"),
+    ];
+    let source = include_str!("../icons.rs");
+    for (icon, drawing) in since_the_first_beta {
+        assert!(crate::icons::LIST_ICONS.contains(&icon), "{drawing}");
+        let row = format!("\"{}\", // {drawing}\n", icon.escape_unicode());
+        assert!(
+            source.contains(&row),
+            "{drawing} is drawn as something else"
+        );
+        // read, shown and saved again, it is the same
+        let mut d = empty();
+        d.lists = vec![TaskList {
+            id: 1,
+            icon: icon.into(),
+            ..Default::default()
+        }];
+        d.prefs.inbox_icon = icon.into();
+        let mut back: Data = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
+        // the settings, with the Inbox's icon, are a file of their own
+        back.prefs = serde_json::from_str(&serde_json::to_string(&d.prefs).unwrap()).unwrap();
+        for id in [0, 1] {
+            assert_eq!(back.list_look(id).2, icon, "{drawing}");
+        }
+    }
+    let logos = [
+        (crate::icons::TODOIST, "\u{f8e0}"),
+        (crate::icons::NEXTCLOUD, "\u{f8e1}"),
+        (crate::icons::CLICKUP, "\u{f8e2}"),
+        (crate::icons::GITHUB, "\u{f8e3}"),
+        (crate::icons::OBSIDIAN, "\u{f8e4}"),
+        (crate::icons::PROTON, "\u{f8e5}"),
+        (crate::icons::SERVER, "\u{e153}"),
+    ];
+    assert!(logos.iter().all(|(now, then)| now == then));
+}
+
 #[test]
 fn a_synced_list_shows_its_services_logo_until_another_icon_is_picked() {
     let mut d = empty();
@@ -3118,4 +3178,108 @@ fn what_leaves_with_an_account_is_counted_as_it_goes() {
     assert_eq!(feed.warning(), None);
     // asking changes nothing
     assert!(d.account(50).is_some() && d.calendar(53).is_some());
+}
+
+#[test]
+fn a_search_finds_the_next_of_a_repeat_and_what_is_near_first() {
+    let now = NaiveDate::from_ymd_opt(2026, 12, 30)
+        .unwrap()
+        .and_hms_opt(10, 0, 0)
+        .unwrap();
+    let ev = |id: u64, title: &str, hours: i64| Event {
+        id,
+        title: title.into(),
+        start: now + Duration::hours(hours),
+        end: now + Duration::hours(hours + 1),
+        ..Default::default()
+    };
+    let mut d = Data::sample(now.date());
+    d.events.clear();
+    // a weekly one of this app, one from a server, and single ones
+    for week in -3..=3 {
+        let mut e = ev((10 + week) as u64, "Team sync", week * 168 + 2);
+        e.series = Some(1);
+        d.events.push(e);
+        let mut e = ev((20 + week) as u64, "Sync notes", week * 168 - 30);
+        e.uid = Some("a@server".into());
+        e.recurrence_id = Some(format!("{week}"));
+        d.events.push(e);
+    }
+    d.events.push(ev(30, "Sync with the bank", -1000));
+    d.events.push(ev(31, "Bike sync", -20));
+    d.events.push(ev(32, "Resync the clock", 0));
+    // all of today, stored without a length
+    let mut e = ev(33, "All-day sync", -10);
+    (e.end, e.all_day) = (e.start, true);
+    d.events.push(e);
+    // a repeat that is over is found by its last
+    for id in [40, 41] {
+        let mut e = ev(id, "Old sync", id as i64 * 10 - 1000);
+        e.series = Some(2);
+        d.events.push(e);
+    }
+    let found = |q: &str| {
+        d.find_events(q, now)
+            .iter()
+            .map(|e| e.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(found(" SYNC "), [32, 10, 33, 21, 31, 41, 30]);
+    assert_eq!(found("bank"), [30]);
+    assert!(found("  ").is_empty() && found("nowhere").is_empty());
+}
+
+/// Starting empty takes the sample out, with what was planned for it, and
+/// leaves what the person made or named, where it is.
+#[test]
+fn start_empty_keeps_what_the_person_made() {
+    let today = ymd(11, 16);
+    let mut d = Data::sample(today);
+    assert!(!d.shows_examples(), "only a first start asks");
+    d.examples = true;
+    assert!(d.shows_examples());
+    d.plan_tasks_in(today.and_hms_opt(8, 0, 0).unwrap(), None);
+    let mut all = d.clone();
+    all.start_empty();
+    assert!(all.is_bare() && !all.shows_examples());
+    assert_eq!((all.calendars.len(), all.lists.len()), (1, 0));
+    assert!(all.frames.is_empty());
+
+    let own = d.new_id();
+    let study = d.lists.iter().find(|l| l.name == "Study").unwrap().id;
+    d.tasks.push(Task {
+        id: own,
+        title: "Read chapter 4".into(),
+        list: study,
+        ..Default::default()
+    });
+    let dentist = d.events.iter_mut().find(|e| e.title == "Dentist").unwrap();
+    dentist.title = "Dentist, Mrs Lang".into();
+    let (named, family) = (dentist.id, 3);
+    dentist.calendar = family;
+    d.start_empty();
+    let left: Vec<u64> = d.tasks.iter().map(|t| t.id).collect();
+    assert_eq!(left, [own]);
+    let left: Vec<u64> = d.events.iter().map(|e| e.id).collect();
+    assert_eq!(left, [named]);
+    assert_eq!(d.lists.iter().map(|l| l.id).collect::<Vec<_>>(), [study]);
+    assert!(d.calendar(family).is_some());
+    assert!(!d.is_bare());
+}
+
+/// A first start says its content is an example, and keeps saying so until
+/// the person answers; data from before it did is the person's own.
+#[test]
+fn a_first_start_is_marked_as_examples() {
+    let dir = std::env::temp_dir().join(format!("katlendar-first-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (data, config) = (dir.join("data.json"), dir.join("config.json"));
+    let (d, _) = Data::start(&data, &config, ymd(11, 16));
+    assert!(d.shows_examples());
+    let text = serde_json::to_string(&d).unwrap();
+    assert!(Data::from_json(&text).unwrap().shows_examples());
+    let old = serde_json::to_string(&Data::sample(ymd(11, 16))).unwrap();
+    assert!(!old.contains("examples"));
+    assert!(!Data::from_json(&old).unwrap().shows_examples());
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -52,6 +52,12 @@ impl App {
             t.born = now;
             t.until = now + t.life;
         }
+        let paused = t.paused_at.take();
+        if let Some(at) = paused {
+            let pause = now - at;
+            t.until += pause;
+            t.born += pause;
+        }
         if now > t.until {
             self.toast = None;
             return;
@@ -60,40 +66,67 @@ impl App {
         // the countdown line runs smoothly, so it repaints often
         ctx.request_repaint_after(std::time::Duration::from_millis(33));
         let (text, undo, ask_due) = (t.text.clone(), t.undo, t.ask_due);
+        let show = t.show;
         let (born, until) = (t.born, t.until);
         // fades and rises in, fades out
         let a_in = (((now - born) as f32) / motion::NORMAL.secs()).clamp(0.0, 1.0);
         let a_out = (((until - now) as f32) / motion::NORMAL.secs()).clamp(0.0, 1.0);
-        let alpha = a_in.min(a_out);
+        // Hovering during a fade must not freeze a half-visible question.
+        let alpha = if paused.is_some() {
+            1.0
+        } else {
+            a_in.min(a_out)
+        };
         if alpha < 1.0 {
             ctx.request_repaint();
         }
         let (mut do_undo, mut do_it, mut keep) = (false, false, false);
+        let mut do_show = false;
         // a warning wears a bright orange edge and sign, so it is not missed
         let mut bar = crate::controls::bar_frame(&ctx.global_style());
         if warn {
-            bar.stroke = Stroke::new(theme::stroke::FOCUS, theme::WARNING);
+            bar.stroke = Stroke::new(theme::stroke::FOCUS, theme::warning(self.pal.dark));
         }
+        let warning = theme::warning(self.pal.dark);
         let accent = self.pal.accent;
         let left = (((until - now) / (until - born).max(0.001)) as f32).clamp(0.0, 1.0);
-        egui::Area::new(ids::toast())
+        // in the main window it is in the middle of the calendar, clear of the
+        // task panel's tools
+        let mid = match ctx.viewport_id() {
+            egui::ViewportId::ROOT => self
+                .calendar_at
+                .map_or(0.0, |r| r.center().x - ctx.content_rect().center().x),
+            _ => 0.0,
+        };
+        let area = egui::Area::new(ids::toast())
             .anchor(
                 Align2::CENTER_BOTTOM,
-                [0.0, -24.0 - lift + (1.0 - a_in) * 16.0],
+                [mid, -24.0 - lift + (1.0 - a_in) * 16.0],
             )
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 ui.set_opacity(alpha);
                 let frame = bar.show(ui, |ui| {
-                    crate::controls::bar_row(ui, 0.0, |ui| {
+                    let contents = |ui: &mut egui::Ui| {
                         if warn {
                             ui.label(
                                 RichText::new(icons::ALERT)
                                     .size(theme::size::UI)
-                                    .color(theme::WARNING),
+                                    .color(warning),
                             );
                         }
                         ui.label(RichText::new(text).size(theme::size::BODY));
+                        if show.is_some()
+                            && ui
+                                .add(crate::controls::compact(
+                                    ui,
+                                    crate::controls::Btn::Secondary,
+                                    tr("Show"),
+                                ))
+                                .clicked()
+                        {
+                            do_show = true;
+                        }
                         if undo
                             && ui
                                 .add(crate::controls::compact(
@@ -131,7 +164,13 @@ impl App {
                                 keep = true;
                             }
                         }
-                    });
+                    };
+                    if ask_due.is_some() || show.is_some() {
+                        ui.set_max_width((ctx.content_rect().width() - 64.0).max(1.0));
+                        ui.horizontal_wrapped(contents);
+                    } else {
+                        crate::controls::bar_row(ui, 0.0, contents);
+                    }
                 });
                 // the time left shows as a theme-coloured line that runs out
                 {
@@ -146,6 +185,22 @@ impl App {
                     );
                 }
             });
+        if (ask_due.is_some() || show.is_some())
+            && a_in >= 1.0
+            && (area.response.contains_pointer()
+                || ctx
+                    .memory(|m| m.focused())
+                    .and_then(|id| ctx.read_response(id))
+                    .is_some_and(|r| r.layer_id == area.response.layer_id))
+        {
+            t.paused_at = Some(now);
+        }
+        if let Some(event) = show.filter(|_| do_show) {
+            // the message stays, for its Undo
+            self.selected = Some(event);
+            self.peek = None;
+            self.bring_in_view(event);
+        }
         if do_undo {
             self.do_undo(ctx);
         } else if let Some(ask) = ask_due.filter(|_| do_it || keep) {
