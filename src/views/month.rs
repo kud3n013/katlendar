@@ -193,6 +193,11 @@ impl App {
                     );
                 }
                 hits.push((er, Hit::Ev(e.id)));
+                self.blocks.push(Block {
+                    id: e.id,
+                    rect: er,
+                    view: clip.clip_rect(),
+                });
             }
             if evs.len() > show {
                 let er = Rect::from_min_size(

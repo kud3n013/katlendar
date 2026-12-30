@@ -713,6 +713,11 @@ impl App {
             );
             if !is_draft {
                 chips.push((e.id, r));
+                self.blocks.push(Block {
+                    id: e.id,
+                    rect: r,
+                    view: hp.clip_rect(),
+                });
             }
         }
         // what the last row holds back, a chip per day; it opens that day
@@ -1349,6 +1354,13 @@ impl App {
                 glow,
                 fade,
             );
+            if !it.draft {
+                self.blocks.push(Block {
+                    id: it.id,
+                    rect: it.rect,
+                    view: painter.clip_rect(),
+                });
+            }
         }
 
         if let Some(i) = days.iter().position(|d| *d == today) {

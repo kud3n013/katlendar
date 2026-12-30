@@ -209,6 +209,7 @@ impl App {
                                 Stroke::new(theme::stroke::HAIR, border),
                             );
                         }
+                        crate::controls::follow_focus(ui);
                     });
             });
     }
