@@ -456,8 +456,8 @@ pub struct App {
     pub blocks: Vec<crate::views::Block>,
     /// the time the arrow keys were at last
     pub keys_at: Option<NaiveDateTime>,
-    /// the block the keyboard showed last
-    pub keys_on: Option<u64>,
+    /// where the arrow keys are
+    pub keys_on: Option<crate::views::Stop>,
     /// the first day of the page the agenda last showed, and a day it is to
     /// scroll to
     pub agenda_page: Option<NaiveDate>,

@@ -27,7 +27,7 @@ impl App {
 
 mod agenda;
 mod keyboard;
-pub use keyboard::Block;
+pub use keyboard::{Block, Stop};
 mod menu;
 mod month;
 #[cfg(test)]

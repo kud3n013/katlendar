@@ -411,9 +411,10 @@ name's line, and never at the end of the row. `guide::info` draws it everywhere.
     day. A single day has rows on 30% of its height, and the chip opens the rest in place.
 - **Past and dimmed:** a past block keeps its colour at 55% opacity, and its text stays at 4.5:1
   against what it sits on.
-- **By keyboard:** the week and the month are one Tab stop. The arrow keys go from event to event and
-  turn the page past the last one, Enter opens the card, Del deletes, Escape leaves. The event has a
-  2 px `accent` ring outside its edge (`views/keyboard.rs`). The agenda's rows are stops themselves.
+- **By keyboard:** the week and the month are one Tab stop. The arrow keys go through
+  events, due tasks and “+N more” and turn the page past the last one. Enter opens the card, or the
+  day behind “+N more”; Del deletes an event, Escape leaves. A 2 px `accent` ring outside the edge
+  shows where the keyboard is (`views/keyboard.rs`). The agenda's rows are stops themselves.
 - **Selected:** a stronger fill and a 1.5 px `text` line at the block's edge. Dragging lifts it with `shadow::MENU`.
 - **A click on an empty time** makes a block of the “Default block length”.
 - **Dragged onto the task panel:** a task's block is unscheduled when it is let go there, and the
