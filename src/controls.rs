@@ -389,6 +389,12 @@ pub fn bar_row<R>(ui: &mut egui::Ui, height: f32, add: impl FnOnce(&mut egui::Ui
 /// Called at the end of what scrolls in `ui`: when a key moved the focus to
 /// something in it that is out of view, it scrolls there.
 pub fn follow_focus(ui: &mut egui::Ui) {
+    // reading a widget in the frame of a click elsewhere takes the focus from
+    // it, so a field that a click has just opened waits for the next frame
+    if ui.input(|i| i.pointer.any_pressed() || i.pointer.any_click()) {
+        ui.ctx().request_repaint();
+        return;
+    }
     let seen = ui.scope_id().with("focus seen");
     let now = ui.memory(|m| m.focused());
     let last = ui.data_mut(|d| {
@@ -402,8 +408,12 @@ pub fn follow_focus(ui: &mut egui::Ui) {
     let Some(r) = ui.ctx().read_response(id) else {
         return;
     };
+    // what shows outside this area is a button beside it, that only lies
+    // where the hidden part of the content would be
+    let beside =
+        r.interact_rect.is_positive() && !ui.clip_rect().expand(1.0).contains_rect(r.interact_rect);
     let inside = r.layer_id == ui.layer_id() && ui.min_rect().contains(r.rect.center());
-    if inside && !ui.clip_rect().contains_rect(r.rect) {
+    if inside && !beside && !ui.clip_rect().contains_rect(r.rect) {
         // a little of what comes next stays in view too
         ui.scroll_to_rect(r.rect.expand2(egui::vec2(0.0, theme::space::GROUP)), None);
     }

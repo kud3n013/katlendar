@@ -35,6 +35,7 @@ fn data() -> Data {
         prefs: Prefs::default(),
         focus: Default::default(),
         next_id: 100,
+        examples: false,
     }
 }
 fn event(id: u64, title: &str, start: NaiveDateTime) -> Event {

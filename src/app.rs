@@ -399,6 +399,8 @@ pub struct Toast {
     pub paused_at: Option<f64>,
     pub undo: bool,
     pub ask_due: Option<AskDue>,
+    /// the event it is about, which Show selects
+    pub show: Option<u64>,
     /// something went wrong or was refused: drawn with a warning sign
     pub warn: bool,
     /// when it appeared (set on first draw), for the fade
@@ -448,6 +450,12 @@ pub struct App {
     pub due_chips: crate::views::DueChips,
     /// the day whose all-day rows are all shown, however many
     pub all_day_open: Option<NaiveDate>,
+    /// the events the calendar drew last, for its arrow keys
+    pub blocks: Vec<crate::views::Block>,
+    /// the time the arrow keys were at last
+    pub keys_at: Option<NaiveDateTime>,
+    /// the block the keyboard showed last
+    pub keys_on: Option<u64>,
     /// the first day of the page the agenda last showed, and a day it is to
     /// scroll to
     pub agenda_page: Option<NaiveDate>,
@@ -925,6 +933,9 @@ impl App {
             due_plan: None,
             due_chips: Default::default(),
             all_day_open: None,
+            blocks: vec![],
+            keys_at: None,
+            keys_on: None,
             agenda_page: None,
             agenda_to: None,
             ctx_target: None,
@@ -1378,6 +1389,7 @@ impl App {
             until: f64::INFINITY,
             undo,
             ask_due: None,
+            show: None,
             warn: false,
             born: -1.0,
             at: ctx.viewport_id(),
@@ -1410,6 +1422,7 @@ impl App {
             until: f64::INFINITY,
             undo: false,
             ask_due: None,
+            show: None,
             warn: true,
             born: -1.0,
             at: ctx.viewport_id(),
@@ -2154,6 +2167,19 @@ impl App {
                 if let Some(text) = o.message() {
                     self.say(ctx, text, o.changed());
                 }
+                // the late task it names is one click away, and there is
+                // time to read about it
+                if let (
+                    Outcome::Planned {
+                        first_late: Some(l),
+                        ..
+                    },
+                    Some(t),
+                ) = (o, &mut self.toast)
+                {
+                    t.show = Some(l.event);
+                    t.life = t.life.max(12.0);
+                }
             }
             Err(why) => {
                 if let Some(text) = why.message() {
@@ -2287,6 +2313,7 @@ impl App {
             until: f64::INFINITY,
             undo,
             ask_due: Some(ask),
+            show: None,
             warn: true,
             born: -1.0,
             at: ctx.viewport_id(),

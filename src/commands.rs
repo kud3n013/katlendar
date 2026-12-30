@@ -601,6 +601,9 @@ impl App {
         if pressed(Key::Escape) && crate::controls::Reorder::is_held(ctx) {
             return;
         }
+        if !dialogs && self.calendar_key(ctx) {
+            return;
+        }
         let hit = |b: &KeyBind| b.ctrl == cmd_mod && b.shift == shift && pressed(b.key);
         let bound: Vec<(Cmd, Vec<KeyBind>)> =
             COMMANDS.iter().map(|c| (c.0, self.binds(c.0))).collect();
@@ -610,7 +613,8 @@ impl App {
                 bs.iter().any(|b| b.ctrl == global && hit(b)).then_some(*c)
             })
         };
-        let busy = dialogs || ctx.egui_wants_keyboard_input();
+        // the calendar's own commands go on working while it has the keyboard
+        let busy = dialogs || (ctx.egui_wants_keyboard_input() && !Self::calendar_has_keys(ctx));
         if let Some(c) = fired(true) {
             // a few commands work from anywhere; the rest would fight with
             // text fields (undo, copy) and wait until nothing is open

@@ -19,6 +19,7 @@ mod tray;
 pub use theme::{mix, rgb, Palette};
 mod dialogs;
 mod feedback;
+mod first;
 mod focus;
 mod fonts;
 mod guide;

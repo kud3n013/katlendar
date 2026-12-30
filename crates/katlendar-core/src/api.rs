@@ -327,6 +327,11 @@ pub enum Outcome {
         moved: usize,
         #[serde(default)]
         late: usize,
+        /// the most pressing of the late tasks, and how many more there are
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        first_late: Option<LateTask>,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        more_late: usize,
     },
     /// `count` events were added, the first `event` and its copies.
     EventsAdded {
@@ -499,6 +504,34 @@ pub enum Answer {
 /// How a time is written in the messages below.
 const WHEN: &str = "%a, %b %-d, %H:%M";
 
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+/// Which task comes after its due date, and when; `more` others do too.
+fn late_words(l: &LateTask, more: usize) -> String {
+    let day = |d: NaiveDate| match (d - l.today).num_days() {
+        0 => tr("today").to_string(),
+        1 => tr("tomorrow").to_string(),
+        _ => fmt_date(d, l.today),
+    };
+    let at = l.start.format("%H:%M");
+    let first = trf(
+        "“{}” is due {} but only fits {}, {}.",
+        &[&l.title, &day(l.due), &day(l.start.date()), &at],
+    );
+    if more == 0 {
+        return first;
+    }
+    let rest = trn(
+        more,
+        "1 more task comes after its due date.",
+        "{} more tasks come after their due dates.",
+        &[&more],
+    );
+    format!("{first} {rest}")
+}
+
 /// What was deleted, and that the task's due date went with it.
 fn and_due(what: String, due: &Option<DueLeft>) -> String {
     match due {
@@ -587,6 +620,8 @@ impl Outcome {
                 left,
                 moved,
                 late,
+                first_late,
+                more_late,
             } => {
                 let mut planned = if *made == 0 && *moved > 0 {
                     trn(*moved, "Moved 1 session", "Moved {} sessions", &[moved])
@@ -601,22 +636,26 @@ impl Outcome {
                         &[&planned, moved],
                     );
                 }
-                if *late > 0 {
+                // an older app sends only how many
+                if *late > 0 && first_late.is_none() {
                     planned = trf("{}; {} after the due date", &[&planned, late]);
                 }
                 if *made == 0 && *moved == 0 && *left == 0 {
-                    tr("Nothing to plan").into()
-                } else if *left > 0 {
-                    trf(
+                    return Some(tr("Nothing to plan").into());
+                }
+                if *left > 0 {
+                    planned = trf(
                         "{}; {} did not fit in the next {} days",
                         &[
                             &planned,
                             &trn(*left, "1 task", "{} tasks", &[left]),
                             &PLAN_SPAN_DAYS,
                         ],
-                    )
-                } else {
-                    planned
+                    );
+                }
+                match first_late {
+                    Some(l) => trf("{}. {}", &[&planned, &late_words(l, *more_late)]),
+                    None => planned,
                 }
             }
         })
@@ -767,6 +806,8 @@ impl Data {
                     left: p.left,
                     moved: p.moved,
                     late: p.late,
+                    more_late: p.late_tasks.len().saturating_sub(1),
+                    first_late: p.late_tasks.into_iter().next(),
                 })
             }
             Command::AddEvent {

@@ -3168,3 +3168,58 @@ fn a_search_finds_the_next_of_a_repeat_and_what_is_near_first() {
     assert_eq!(found("bank"), [30]);
     assert!(found("  ").is_empty() && found("nowhere").is_empty());
 }
+
+/// Starting empty takes the sample out, with what was planned for it, and
+/// leaves what the person made or named, where it is.
+#[test]
+fn start_empty_keeps_what_the_person_made() {
+    let today = ymd(11, 16);
+    let mut d = Data::sample(today);
+    assert!(!d.shows_examples(), "only a first start asks");
+    d.examples = true;
+    assert!(d.shows_examples());
+    d.plan_tasks_in(today.and_hms_opt(8, 0, 0).unwrap(), None);
+    let mut all = d.clone();
+    all.start_empty();
+    assert!(all.is_bare() && !all.shows_examples());
+    assert_eq!((all.calendars.len(), all.lists.len()), (1, 0));
+    assert!(all.frames.is_empty());
+
+    let own = d.new_id();
+    let study = d.lists.iter().find(|l| l.name == "Study").unwrap().id;
+    d.tasks.push(Task {
+        id: own,
+        title: "Read chapter 4".into(),
+        list: study,
+        ..Default::default()
+    });
+    let dentist = d.events.iter_mut().find(|e| e.title == "Dentist").unwrap();
+    dentist.title = "Dentist, Mrs Lang".into();
+    let (named, family) = (dentist.id, 3);
+    dentist.calendar = family;
+    d.start_empty();
+    let left: Vec<u64> = d.tasks.iter().map(|t| t.id).collect();
+    assert_eq!(left, [own]);
+    let left: Vec<u64> = d.events.iter().map(|e| e.id).collect();
+    assert_eq!(left, [named]);
+    assert_eq!(d.lists.iter().map(|l| l.id).collect::<Vec<_>>(), [study]);
+    assert!(d.calendar(family).is_some());
+    assert!(!d.is_bare());
+}
+
+/// A first start says its content is an example, and keeps saying so until
+/// the person answers; data from before it did is the person's own.
+#[test]
+fn a_first_start_is_marked_as_examples() {
+    let dir = std::env::temp_dir().join(format!("katlendar-first-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (data, config) = (dir.join("data.json"), dir.join("config.json"));
+    let (d, _) = Data::start(&data, &config, ymd(11, 16));
+    assert!(d.shows_examples());
+    let text = serde_json::to_string(&d).unwrap();
+    assert!(Data::from_json(&text).unwrap().shows_examples());
+    let old = serde_json::to_string(&Data::sample(ymd(11, 16))).unwrap();
+    assert!(!old.contains("examples"));
+    assert!(!Data::from_json(&old).unwrap().shows_examples());
+    let _ = std::fs::remove_dir_all(&dir);
+}

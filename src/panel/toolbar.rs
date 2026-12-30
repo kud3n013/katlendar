@@ -250,6 +250,7 @@ impl App {
             galley,
             text,
         );
+        focus_button(ui, &resp, tr("Go to a date"));
         resp.on_hover_text(tr("Go to a date"))
     }
 

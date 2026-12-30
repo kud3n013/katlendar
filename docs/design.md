@@ -344,6 +344,9 @@ view a dot. The calendars menu
   layers icon until a sync works. Its tooltip names each account or calendar, why, and when it was
   last read; a click opens Settings › Calendars. An error is said in plain words; its technical
   part stands on a second line (`sync::plain`), shown only in a tooltip there.
+- **The examples line** stands under the toolbar from a first start until the person answers: an
+  outlined row with "These are examples.", Start empty, Connect a calendar and Keep them. An empty
+  app names its first steps under the panel's lists instead (`src/first.rs`).
 - **The focus timer** stands before the layers icon on a `fill` ground, only while it runs or
   has just run out: the task's tick box and name, a ring that fills, the time left in whole
   minutes (seconds only in the last one), pause, and its menu, which can also turn it off. Where
@@ -404,7 +407,13 @@ name's line, and never at the end of the row. `guide::info` draws it everywhere.
     day. A single day has rows on 30% of its height, and the chip opens the rest in place.
 - **Past and dimmed:** a past block keeps its colour at 55% opacity, and its text stays at 4.5:1
   against what it sits on.
+- **By keyboard:** the week and the month are one Tab stop. The arrow keys go from event to event and
+  turn the page past the last one, Enter opens the card, Del deletes, Escape leaves. The event has a
+  2 px `accent` ring outside its edge (`views/keyboard.rs`). The agenda's rows are stops themselves.
 - **Selected:** a stronger fill and a 1.5 px `text` line at the block's edge. Dragging lifts it with `shadow::MENU`.
+- **Dragged onto the task panel:** a task's block is unscheduled when it is let go there, and the
+  word "Unschedule" beside the pointer says so. An event has no place there: it shows where it was,
+  with the "no drop" pointer, and stays.
 - **Done tasks:** a checked box and struck-through title, at the past opacity.
 - **Agenda rows** are three columns: a lead slot (the colour dot, or a task's box in its place),
   the time, as wide as the widest time and left-aligned like “All day”, and the title. Every title

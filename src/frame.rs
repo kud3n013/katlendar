@@ -302,6 +302,7 @@ impl eframe::App for App {
         self.ui_sidebar(ui);
         self.ui_toolbar(ui);
         self.ui_focus_row(ui);
+        self.ui_examples_row(ui);
         // moving in time slides the old page out and the new one in, the way
         // the days run; another view fades in
         let time = ctx.input(|i| i.time);
@@ -366,11 +367,7 @@ impl eframe::App for App {
                             // opened again, it starts at today
                             self.agenda_page = None;
                         }
-                        match self.view {
-                            View::Month => self.ui_month(ui),
-                            View::Agenda => self.ui_agenda(ui),
-                            _ => self.ui_time_grid(ui),
-                        }
+                        self.ui_calendar(ui);
                     },
                 );
                 // keep what was painted, in its resting place, for the next slide

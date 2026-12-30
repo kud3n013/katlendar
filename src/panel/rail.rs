@@ -144,6 +144,7 @@ impl App {
                         }
                     });
                     context_menu(&space, |ui| self.panel_menu(ui, true));
+                    crate::controls::follow_focus(ui);
                 });
         });
         hot
@@ -473,6 +474,7 @@ impl App {
                                     }
                                     Shelf::Tool(_) => {}
                                 }
+                                crate::controls::follow_focus(ui);
                             });
                     });
             });
