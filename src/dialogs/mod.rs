@@ -34,7 +34,7 @@ pub fn place_beside(ctx: &egui::Context, id: Id, r: egui::Rect, size: egui::Vec2
         .map(|a| a.size())
         .unwrap_or(size);
     let (w, h, gap) = (size.x, size.y, 10.0);
-    let screen = ctx.content_rect().shrink(8.0);
+    let screen = ctx.content_rect().shrink(SCREEN_GAP);
     let pos = if r.right() + gap + w <= screen.right() {
         pos2(r.right() + gap, r.top())
     } else if r.left() - gap - w >= screen.left() {
@@ -50,6 +50,43 @@ pub fn place_beside(ctx: &egui::Context, id: Id, r: egui::Rect, size: egui::Vec2
         pos.y
             .clamp(screen.top(), (screen.bottom() - h).max(screen.top())),
     )
+}
+
+/// How far a popup stays from the edges of the window.
+const SCREEN_GAP: f32 = 8.0;
+
+/// How wide the inside of a popup is: `want`, or what a small window leaves.
+fn popup_width(ctx: &egui::Context, want: f32) -> f32 {
+    want.min(ctx.content_rect().width() - 2.0 * (SCREEN_GAP + EDITOR_MARGIN))
+}
+
+/// How high what stands in a popup may still get below the cursor, when
+/// `foot` stays free under it.
+fn popup_room(ui: &egui::Ui, foot: f32) -> f32 {
+    let used = ui.cursor().top() - ui.max_rect().top();
+    let all = ui.ctx().content_rect().height() - 2.0 * (SCREEN_GAP + EDITOR_MARGIN);
+    (all - used - foot).max(60.0)
+}
+
+/// The fields of a popup. In a window too low for them they scroll, and the
+/// buttons that come after them stay in view.
+fn popup_fields<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let spacing = ui.spacing().item_spacing.y;
+    let foot = crate::controls::HEIGHT + theme::space::TIGHT + 3.0 * spacing;
+    let clip = ui.clip_rect();
+    egui::ScrollArea::vertical()
+        .id_salt("fields")
+        .max_height(popup_room(ui, foot))
+        .min_scrolled_height(0.0)
+        .show(ui, |ui| {
+            // the outline of a field runs a little past it
+            let own = ui.clip_rect();
+            ui.set_clip_rect(own.expand2(egui::vec2(4.0, 0.0)).intersect(clip));
+            let out = add(ui);
+            crate::controls::follow_focus(ui);
+            out
+        })
+        .inner
 }
 
 /// A "+" beside a dropdown: a small field pops up under it, and Enter
@@ -1093,8 +1130,8 @@ impl App {
                 egui::Frame::new()
                     .inner_margin(EDITOR_MARGIN - own)
                     .show(ui, |ui| {
-                        ui.set_width(POPUP_W);
-                        let save = form(self, ui);
+                        ui.set_width(popup_width(ui.ctx(), POPUP_W));
+                        let save = popup_fields(ui, |ui| form(self, ui));
                         ui.add_space(theme::space::TIGHT);
                         out = editor_buttons(ui, offer, asking);
                         out.save |= save;

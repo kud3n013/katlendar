@@ -129,10 +129,14 @@ impl App {
 
     // ------------------------------------------------------------ top bar
 
-    /// The dates on screen, `month` in bold and then `year`, with a
-    /// chevron: a ghost button that opens the small month to go to a date.
-    fn date_title(&self, ui: &mut egui::Ui, month: &str, year: Option<i32>) -> egui::Response {
-        let (bg, muted, text) = (self.pal.bg, self.pal.muted, self.pal.text);
+    /// The words of [`Self::date_title`], laid out.
+    fn date_words(
+        &self,
+        ui: &egui::Ui,
+        month: &str,
+        year: Option<i32>,
+    ) -> std::sync::Arc<egui::Galley> {
+        let (muted, text) = (self.pal.muted, self.pal.text);
         let mut job = egui::text::LayoutJob::default();
         let fmt = |font: FontId, color: Color32| egui::TextFormat {
             font_id: font,
@@ -153,7 +157,19 @@ impl App {
             theme::space::SNUG,
             fmt(FontId::proportional(theme::size::BODY), muted),
         );
-        let galley = ui.fonts_mut(|f| f.layout_job(job));
+        ui.fonts_mut(|f| f.layout_job(job))
+    }
+
+    /// How wide [`Self::date_title`] gets.
+    fn date_title_w(&self, ui: &egui::Ui, month: &str, year: Option<i32>) -> f32 {
+        self.date_words(ui, month, year).size().x + 2.0 * theme::space::ITEM
+    }
+
+    /// The dates on screen, `month` in bold and then `year`, with a
+    /// chevron: a ghost button that opens the small month to go to a date.
+    fn date_title(&self, ui: &mut egui::Ui, month: &str, year: Option<i32>) -> egui::Response {
+        let (bg, text) = (self.pal.bg, self.pal.text);
+        let galley = self.date_words(ui, month, year);
         let pad = vec2(theme::space::ITEM, 0.0);
         let size = vec2(
             galley.size().x + 2.0 * pad.x,
@@ -202,7 +218,7 @@ impl App {
                             days.last().copied().unwrap_or(self.anchor),
                         ),
                     };
-                    let (month, year) = month_range(first, last, ui.available_width() < 560.0);
+                    let from = ui.cursor().left();
                     ui.spacing_mut().item_spacing.x = theme::space::TIGHT;
                     // back, today and forward, beside the dates they move
                     let ctx = ui.ctx().clone();
@@ -241,16 +257,30 @@ impl App {
                         self.run(&ctx, Cmd::Next);
                     }
                     ui.add_space(theme::space::ITEM);
-                    // the dates shown; clicking them opens the small month
-                    let r = self.date_title(ui, &month, year);
-                    if r.clicked() {
-                        self.quick_nav = !self.quick_nav;
+                    // the dates shown, as long as they fit before the menus at
+                    // the far end, whose width is known from the frame before;
+                    // clicking them opens the small month
+                    let menus = ui.data(|d| d.get_temp::<f32>(ids::header_menus()));
+                    let room = ui.available_width() - menus.unwrap_or(120.0);
+                    let roomy = ui.available_width() + ui.cursor().left() - from >= 560.0;
+                    let title = [!roomy, true]
+                        .into_iter()
+                        .map(|tiny| month_range(first, last, tiny))
+                        .chain([(first.format("%b").to_string(), None)])
+                        .find(|(m, y)| self.date_title_w(ui, m, *y) <= room);
+                    if let Some((month, year)) = title {
+                        let r = self.date_title(ui, &month, year);
+                        if r.clicked() {
+                            self.quick_nav = !self.quick_nav;
+                        }
+                        go_at = r.rect.left_bottom() + vec2(0.0, theme::space::SNUG);
                     }
-                    go_at = r.rect.left_bottom() + vec2(0.0, theme::space::SNUG);
                     // the view menu sits in the far corner
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         self.view_menu(ui);
                         self.calendars_menu(ui, c);
+                        let w = ui.max_rect().right() - ui.cursor().right();
+                        ui.data_mut(|d| d.insert_temp(ids::header_menus(), w));
                         self.focus_in_header(ui);
                     });
                 });

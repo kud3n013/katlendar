@@ -144,7 +144,7 @@ impl App {
             self.data.prefs.fmt_time(at(ed.frame.end_min))
         );
         win.show(ctx, |ui| {
-            ui.set_width(POPUP_W);
+            ui.set_width(popup_width(ctx, POPUP_W));
             if ed.from_block.is_some() {
                 ui.horizontal(|ui| {
                     let kinds = [CreateKind::Task, CreateKind::Event, CreateKind::Frame];
@@ -169,9 +169,11 @@ impl App {
                 });
             }
             // the fields fade in and the window grows or shrinks to them
-            let mut morph = morph_begin(ui, 2);
-            p.save = self.frame_form(&mut morph, ed, new_list);
-            morph_end(ui, &morph);
+            popup_fields(ui, |ui| {
+                let mut morph = morph_begin(ui, 2);
+                p.save = self.frame_form(&mut morph, ed, new_list);
+                morph_end(ui, &morph);
+            });
             ui.add_space(theme::space::TIGHT);
             let pressed = editor_buttons(ui, Offer::default(), false);
             p.save |= pressed.save;

@@ -435,6 +435,8 @@ pub struct App {
     pub due_plan: Option<crate::views::DuePlan>,
     /// where the deadlines were last drawn, for their motion
     pub due_chips: crate::views::DueChips,
+    /// the day whose all-day rows are all shown, however many
+    pub all_day_open: Option<NaiveDate>,
     pub ctx_target: Option<u64>,
     /// the frame (and its day) under the last right-click, if no event was
     pub ctx_frame: Option<(u64, NaiveDate)>,
@@ -539,6 +541,10 @@ pub struct App {
     /// set while the window is too narrow for the panel and several days:
     /// whether the panel was open, and the view, to put back afterwards
     pub compact: Option<(bool, View)>,
+    /// the panel was folded only because the days had no room beside it
+    pub panel_folded: bool,
+    /// the window width and the number of days that was last decided for
+    pub room_for: Option<(i32, usize)>,
     /// the font family and text size now in use; None until first set
     pub font_applied: Option<(String, f32)>,
     /// installed font families, listed once the settings ask for them
@@ -900,6 +906,7 @@ impl App {
             drag_due: None,
             due_plan: None,
             due_chips: Default::default(),
+            all_day_open: None,
             ctx_target: None,
             ctx_frame: None,
             slide: motion::Slide::default(),
@@ -968,6 +975,8 @@ impl App {
             grid_scroll: (scroll.max(0.0), 0.0),
             zoom_goal: None,
             compact: None,
+            panel_folded: false,
+            room_for: None,
             font_applied: None,
             font_names: None,
             sort_by: 0,
@@ -1327,6 +1336,7 @@ impl App {
         if let Some((open, _)) = self.compact {
             self.data.prefs.sidebar_open = open;
         }
+        self.data.prefs.sidebar_open |= self.panel_folded;
         if self.keep_settings {
             let _ = self.data.save_data(&crate::model::data_path());
         } else {

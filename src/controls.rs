@@ -370,6 +370,29 @@ pub fn bar_row<R>(ui: &mut egui::Ui, height: f32, add: impl FnOnce(&mut egui::Ui
     .inner
 }
 
+/// Called at the end of what scrolls in `ui`: when a key moved the focus to
+/// something in it that is out of view, it scrolls there.
+pub fn follow_focus(ui: &mut egui::Ui) {
+    let seen = ui.scope_id().with("focus seen");
+    let now = ui.memory(|m| m.focused());
+    let last = ui.data_mut(|d| {
+        let last = d.get_temp::<Option<Id>>(seen).flatten();
+        d.insert_temp(seen, now);
+        last
+    });
+    let Some(id) = now.filter(|_| now != last) else {
+        return;
+    };
+    let Some(r) = ui.ctx().read_response(id) else {
+        return;
+    };
+    let inside = r.layer_id == ui.layer_id() && ui.min_rect().contains(r.rect.center());
+    if inside && !ui.clip_rect().contains_rect(r.rect) {
+        // a little of what comes next stays in view too
+        ui.scroll_to_rect(r.rect.expand2(egui::vec2(0.0, theme::space::GROUP)), None);
+    }
+}
+
 /// The title a dialog without a title bar starts with.
 pub fn dialog_title(ui: &mut egui::Ui, text: impl Into<String>) -> egui::Response {
     ui.label(RichText::new(text).font(theme::bold(theme::size::TITLE)))
