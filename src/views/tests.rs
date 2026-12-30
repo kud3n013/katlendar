@@ -172,3 +172,30 @@ fn a_read_only_event_says_so_when_it_is_dragged() {
     assert_eq!(starts(&h), noon());
     assert!(h.state().create.is_none());
 }
+
+/// The panel makes room for days that would be too narrow to read, and
+/// comes back; opened or closed by hand, it stays so at that width.
+#[test]
+fn the_panel_folds_when_the_days_have_no_room() {
+    let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
+    let ctx = egui::Context::default();
+    app.view = View::Week;
+    app.data.prefs.sidebar_open = true;
+    app.data.prefs.sidebar_w = 410.0;
+    let open = |app: &mut App, w: f32| {
+        app.fold_for_room(w);
+        app.data.prefs.sidebar_open
+    };
+    assert!(open(&mut app, 1280.0));
+    assert!(!open(&mut app, 850.0));
+    // one day has room beside it
+    app.view = View::Days(1);
+    assert!(open(&mut app, 850.0));
+    app.view = View::Week;
+    assert!(!open(&mut app, 850.0));
+    app.run(&ctx, Cmd::ToggleTasks);
+    assert!(open(&mut app, 850.0));
+    // closed by hand it is not brought back
+    app.run(&ctx, Cmd::ToggleTasks);
+    assert!(!open(&mut app, 850.0) && !open(&mut app, 1280.0));
+}

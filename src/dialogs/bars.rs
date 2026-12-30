@@ -4,6 +4,14 @@
 
 use super::*;
 
+/// How wide the command bar and the new task bar are where there is room.
+const BAR_W: f32 = 520.0;
+
+/// How far below the top edge they sit: less in a low window.
+fn bar_top(ctx: &egui::Context) -> f32 {
+    (ctx.content_rect().height() * 0.12).min(90.0)
+}
+
 /// A row of the command bar.
 #[derive(Clone, Copy)]
 enum Found {
@@ -100,9 +108,9 @@ impl App {
             .title_bar(false)
             .frame(crate::controls::dialog_frame(&ctx.global_style()))
             .resizable(false)
-            .anchor(Align2::CENTER_TOP, [0.0, 90.0])
+            .anchor(Align2::CENTER_TOP, [0.0, bar_top(ctx)])
             .show(ctx, |ui| {
-                ui.set_width(520.0);
+                ui.set_width(popup_width(ctx, BAR_W));
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(icons::SQUARE_CHECK).size(theme::size::UI).color(muted));
                     let r = ui.add(
@@ -211,9 +219,9 @@ impl App {
             .title_bar(false)
             .frame(crate::controls::dialog_frame(&ctx.global_style()))
             .resizable(false)
-            .anchor(Align2::CENTER_TOP, [0.0, 90.0])
+            .anchor(Align2::CENTER_TOP, [0.0, bar_top(ctx)])
             .show(ctx, |ui| {
-                ui.set_width(520.0);
+                ui.set_width(popup_width(ctx, BAR_W));
                 // the arrows choose a row, so the field must not take them
                 let (up, down) = ui.input_mut(|i| {
                     let mut hit = |k| i.count_and_consume_key(egui::Modifiers::NONE, k);
@@ -236,8 +244,10 @@ impl App {
                 self.command_mark = (self.command_mark + down).min(last).saturating_sub(up);
                 let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
                 egui::ScrollArea::vertical()
-                    .max_height(380.0)
+                    .max_height((popup_room(ui, 0.0) - bar_top(ctx)).min(380.0))
                     .show(ui, |ui| {
+                        // the scroll bar has its own place, beside the times
+                        ui.set_width(ui.available_width() - theme::space::INSET);
                         if rows.is_empty() {
                             ui.label(
                                 RichText::new(trf("Nothing found for “{}”", &[&q.trim()]))

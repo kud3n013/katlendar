@@ -7,6 +7,29 @@ use chrono::Duration;
 use eframe::egui;
 
 impl App {
+    /// Folds the task panel when the days beside it get too narrow to read,
+    /// and brings it back when there is room again. Decided anew only when
+    /// the window or the view changes, so a panel opened by hand stays.
+    pub fn fold_for_room(&mut self, width: f32) {
+        let days = match self.view {
+            View::Days(n) => (n as usize).min(7),
+            View::Agenda => 1,
+            _ => 7,
+        };
+        let now = Some((width.round() as i32, days));
+        if self.compact.is_some() || self.room_for == now {
+            return;
+        }
+        self.room_for = now;
+        let prefs = &mut self.data.prefs;
+        let tight = width - prefs.sidebar_w - GUTTER_W < days as f32 * DAY_MIN_W;
+        if tight && prefs.sidebar_open {
+            (prefs.sidebar_open, self.panel_folded) = (false, true);
+        } else if !tight && self.panel_folded {
+            (prefs.sidebar_open, self.panel_folded) = (true, false);
+        }
+    }
+
     pub fn screenshot(&mut self, ctx: &egui::Context) {
         let Some(path) = self.shot.clone() else {
             return;
@@ -255,7 +278,9 @@ impl eframe::App for App {
             || (self.shot.is_some() && testaid::get().narrow);
         match (narrow, self.compact) {
             (true, None) => {
-                self.compact = Some((self.data.prefs.sidebar_open, self.view));
+                let open = self.data.prefs.sidebar_open || self.panel_folded;
+                self.panel_folded = false;
+                self.compact = Some((open, self.view));
                 self.data.prefs.sidebar_open = false;
                 if !matches!(self.view, View::Agenda) {
                     self.view = View::Days(1);
@@ -268,6 +293,7 @@ impl eframe::App for App {
             }
             _ => {}
         }
+        self.fold_for_room(ctx.content_rect().width());
         self.ui_sidebar(ui);
         self.ui_toolbar(ui);
         self.ui_focus_row(ui);

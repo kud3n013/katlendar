@@ -486,6 +486,7 @@ impl App {
             Cmd::FocusStop => self.focus_do(ctx, katlendar_core::focus::FocusAction::Stop),
             Cmd::ToggleTasks => {
                 self.data.prefs.sidebar_open = !self.data.prefs.sidebar_open;
+                self.panel_folded = false;
                 // kept for next time, unless a narrow window is what hid it
                 if self.compact.is_none() {
                     self.save();
