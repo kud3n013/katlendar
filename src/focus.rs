@@ -18,6 +18,8 @@ use std::time::Duration;
 /// own under it.
 const RUN_W: f32 = 300.0;
 const OVER_W: f32 = 360.0;
+/// With this much it also says when the planned time ends.
+const ENDS_W: f32 = 420.0;
 /// The widest a task's name gets in it.
 const NAME_W: f32 = 200.0;
 /// A change older than this (Katlendar was closed, or the computer slept)
@@ -322,6 +324,7 @@ impl App {
     ) {
         let Some(task) = s.task else { return };
         let (_, muted, _) = c;
+        let wide = ui.available_width() >= ENDS_W;
         let more = bar_btn(ui, icons::ELLIPSIS, tr("Focus timer"), c);
         egui::Popup::menu(&more).show(|ui| self.focus_menu(ui, s));
         if s.state == Phase::Break
@@ -342,6 +345,12 @@ impl App {
             (_, true) => trf("Paused · {}", &[&left]),
             (Phase::Break, _) => trf("Break · {}", &[&left]),
             _ => left,
+        };
+        // the time left is the round's, so this is where a block that was
+        // made longer or shorter shows
+        let left = match s.ends.filter(|_| wide) {
+            Some(at) => trf("{} · ends {}", &[&left, &self.focus_clock(at)]),
+            None => left,
         };
         let tip = self.focus_tip(s);
         ui.label(RichText::new(left).size(theme::size::BODY).color(muted))
@@ -619,6 +628,7 @@ impl App {
             len_s: len * 60,
             paused: (what == "paused").then_some(at),
             started: at - chrono::Duration::minutes(37),
+            with: None,
         });
     }
 }
