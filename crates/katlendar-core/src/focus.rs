@@ -78,6 +78,25 @@ pub struct Run {
     pub paused: Option<DateTime<Utc>>,
     /// when the whole timer began
     pub started: DateTime<Utc>,
+    /// it began in its block, and follows when the block's start moves;
+    /// None for one that was started by hand before any block
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with: Option<WithBlock>,
+}
+
+/// What it takes to begin a timer again at its block's new start.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WithBlock {
+    /// the block's start, as the timer knows it
+    pub start: DateTime<Utc>,
+    /// it begins no earlier: when it was started by hand or late, or when
+    /// the timer before it ended
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earliest: Option<DateTime<Utc>>,
+    /// seconds it stood still since, less those of breaks that were skipped
+    pub held_s: i64,
+    /// seconds worked on the task before
+    pub before_s: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -309,6 +328,10 @@ impl Focus {
         let runs = run.is_some();
         if let Some(r) = run {
             r.task = to;
+            let sum = self.worked.get(&to).copied().unwrap_or(0) - worked.unwrap_or(0);
+            r.add_before(sum);
+        } else if let Some(r) = self.run.as_mut().filter(|r| r.task == to) {
+            r.add_before(worked.unwrap_or(0));
         }
         if worked.is_some() || off || runs {
             self.rev += 1;
@@ -348,6 +371,20 @@ impl Run {
         self.since + Duration::seconds(self.len_s)
     }
 
+    /// It stood still for that long, or skipped it if it is negative.
+    fn hold(&mut self, time: Duration) {
+        if let Some(w) = &mut self.with {
+            w.held_s += time.num_seconds();
+        }
+    }
+
+    /// Another task's time worked came to this one's.
+    fn add_before(&mut self, seconds: i64) {
+        if let Some(w) = &mut self.with {
+            w.before_s += seconds;
+        }
+    }
+
     /// Seconds worked in this part, up to `now`.
     fn worked_s(&self, now: DateTime<Utc>) -> i64 {
         if self.part != Part::Work {
@@ -375,6 +412,7 @@ impl Data {
     ) -> Vec<Change> {
         let mut out = vec![];
         self.focus_adopt(now, zone);
+        self.focus_follow(now, zone, &mut out);
         self.focus_walk(now, zone, &mut out);
         self.focus_check(now, zone, &mut out);
         if start {
@@ -529,6 +567,7 @@ impl Data {
         let ran = r.worked_s(at);
         let gap = (now - at).max(Duration::zero());
         r.since += gap;
+        r.hold(gap);
         r.paused = r.paused.map(|p| p + gap);
         if self.focus_limit(&r, zone) <= now {
             return;
@@ -612,6 +651,7 @@ impl Data {
                         .iter()
                         .any(|b| b.task == r.task))
                 || self.focus_lost(r, now, zone).is_some()
+                || self.focus_moved(r, now, zone).is_some()
         })
     }
 
@@ -658,6 +698,61 @@ impl Data {
                 r.block = Some(b.id);
             }
             self.focus.rev += 1;
+        }
+    }
+
+    /// The new start of the block a timer began with, if it was moved and
+    /// the block is still on.
+    fn focus_moved<Z: TimeZone>(
+        &self,
+        r: &Run,
+        now: DateTime<Utc>,
+        zone: &Z,
+    ) -> Option<DateTime<Utc>> {
+        let known = r.with?.start;
+        let e = self.event(r.block?)?;
+        let b = self.focus_block(e, zone).filter(|b| b.task == r.task)?;
+        (b.start != known && b.start <= now && now < b.end).then_some(b.start)
+    }
+
+    /// A timer that began in its block begins with it again when the
+    /// block's start was moved: the rounds and the time worked are what they
+    /// would be, had the block been there from the first. Pauses and skipped
+    /// breaks still count.
+    fn focus_follow<Z: TimeZone>(&mut self, now: DateTime<Utc>, zone: &Z, out: &mut Vec<Change>) {
+        let Some(old) = self.focus.run.clone() else {
+            return;
+        };
+        let (Some(start), Some(with)) = (self.focus_moved(&old, now, zone), old.with) else {
+            return;
+        };
+        // a paused timer stands where it was paused
+        let upto = old.paused.unwrap_or(now);
+        let first = with.earliest.map_or(start, |e| e.max(start));
+        let since = (first + Duration::seconds(with.held_s)).min(upto);
+        if with.before_s > 0 {
+            self.focus.worked.insert(old.task, with.before_s);
+        } else {
+            self.focus.worked.remove(&old.task);
+        }
+        self.focus.run = Some(Run {
+            part: Part::Work,
+            round: 1,
+            since,
+            len_s: self.prefs.focus_minutes(Part::Work) * 60,
+            paused: None,
+            started: first,
+            with: Some(WithBlock {
+                start,
+                held_s: (since - first).num_seconds(),
+                ..with
+            }),
+            ..old
+        });
+        self.focus.rev += 1;
+        self.focus_walk(upto, zone, out);
+        if let Some(r) = &mut self.focus.run {
+            r.paused = old.paused;
         }
     }
 
@@ -754,7 +849,8 @@ impl Data {
         let ended = self.focus.ended.filter(|e| *e <= now);
         let due = ended.map_or(b.start, |e| e.max(b.start));
         let at = if now - due <= ON_TIME { due } else { now };
-        self.focus_run(b.task, Some(b.id), at, zone, out);
+        let earliest = if at == b.start { ended } else { Some(at) };
+        self.focus_run(b.task, Some((*b, earliest)), at, zone, out);
         true
     }
 
@@ -765,23 +861,31 @@ impl Data {
         ((end - r.since).num_seconds() + 59) / 60
     }
 
+    /// Starts a timer, in a block or without one; in a block it may be moved
+    /// to begin earlier, but not before the moment given with it.
     fn focus_run<Z: TimeZone>(
         &mut self,
         task: u64,
-        block: Option<u64>,
+        block: Option<(Block, Option<DateTime<Utc>>)>,
         at: DateTime<Utc>,
         zone: &Z,
         out: &mut Vec<Change>,
     ) {
         let run = Run {
             task,
-            block,
+            block: block.map(|(b, _)| b.id),
             part: Part::Work,
             round: 1,
             since: at,
             len_s: self.prefs.focus_minutes(Part::Work) * 60,
             paused: None,
             started: at,
+            with: block.map(|(b, earliest)| WithBlock {
+                start: b.start,
+                earliest,
+                held_s: 0,
+                before_s: self.focus.worked.get(&task).copied().unwrap_or(0),
+            }),
         };
         let minutes = self.focus_part_minutes(&run, zone);
         self.focus.run = Some(run);
@@ -848,9 +952,9 @@ impl Data {
             self.focus.stopped.insert(block, now);
         }
         self.focus_end(now, End::Stopped, &mut out);
-        let block = on.iter().find(|b| b.task == task).map(|b| b.id);
-        if let Some(b) = block {
-            self.focus.stopped.remove(&b);
+        let block = on.iter().find(|b| b.task == task).map(|b| (*b, Some(now)));
+        if let Some((b, _)) = &block {
+            self.focus.stopped.remove(&b.id);
         }
         self.focus_run(task, block, now, zone, &mut out);
         Ok(())
@@ -868,7 +972,9 @@ impl Data {
     fn focus_continue(&mut self, now: DateTime<Utc>) -> Result<(), Refusal> {
         let r = self.focus.run.as_mut().ok_or(Refusal::NoTimer)?;
         if let Some(at) = r.paused.take() {
-            r.since += (now - at).max(Duration::zero());
+            let stood = (now - at).max(Duration::zero());
+            r.since += stood;
+            r.hold(stood);
             self.focus.rev += 1;
         }
         Ok(())
@@ -877,10 +983,12 @@ impl Data {
     /// Only a break: a click just as the break ends by itself, or a second
     /// caller, would otherwise cut the work that began short.
     fn focus_skip<Z: TimeZone>(&mut self, now: DateTime<Utc>, zone: &Z) -> Result<(), Refusal> {
-        let r = self.focus.run.clone().ok_or(Refusal::NoTimer)?;
+        let mut r = self.focus.run.clone().ok_or(Refusal::NoTimer)?;
         if r.part != Part::Break {
             return Err(Refusal::NoBreak);
         }
+        // what was left of it is skipped; paused, it also stood still
+        r.hold(now - r.part_end());
         self.focus_next_part(&r, now, zone, &mut vec![]);
         Ok(())
     }
