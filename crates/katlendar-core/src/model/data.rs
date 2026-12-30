@@ -662,6 +662,21 @@ impl Data {
             .copied()?;
         Some((shown, n))
     }
+    /// The block that moves when a person puts the task at another time: the
+    /// next one still to begin, else one that is on. None when a new block
+    /// is right: what is over is work done, and what the focus timer counts
+    /// is under way. The blocks of a repeat, those set aside and those that
+    /// can't be changed here stay too, as they do for the planner.
+    pub fn block_to_move(&self, id: u64, now: NaiveDateTime) -> Option<u64> {
+        let timed = self.focus.run.as_ref().and_then(|r| r.block);
+        self.events
+            .iter()
+            .filter(|e| e.task_id == Some(id) && e.end > now)
+            .filter(|e| !e.all_day && !e.skipped && e.series.is_none())
+            .filter(|e| timed != Some(e.id) && self.locked(e).is_none())
+            .min_by_key(|e| (e.start <= now, e.start))
+            .map(|e| e.id)
+    }
     /// An event's own colour, else its label's, else for a task's block its task's, else the
     /// colour of the first source in the colour priority (by default its
     /// list's, the Inbox being a list too, then its tag's, then its

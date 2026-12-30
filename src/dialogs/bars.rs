@@ -22,8 +22,9 @@ enum Found {
 
 impl App {
     /// Asked when a deadline is let go in the hours: plan a session of the
-    /// task there, or send the deadline back to its day.
-    pub(super) fn dlg_due_plan(&mut self, ctx: &egui::Context) {
+    /// task there, or move the one it has, or send the deadline back to its
+    /// day.
+    pub(crate) fn dlg_due_plan(&mut self, ctx: &egui::Context) {
         let Some(plan) = self.due_plan.as_ref() else {
             return;
         };
@@ -32,6 +33,8 @@ impl App {
             self.due_plan = None;
             return;
         };
+        let block = self.block_to_move(tid).and_then(|id| self.data.event(id));
+        let from = block.map(|e| e.start);
         let p = self.data.prefs.clone();
         let (muted, warn) = (self.pal.muted, self.pal.danger);
         let (mut go, mut back) = (false, false);
@@ -40,13 +43,22 @@ impl App {
         let modal = egui::Modal::new(ids::due_plan()).frame(frame);
         let resp = modal.show(ctx, |ui| {
             ui.set_width(360.0);
-            crate::controls::dialog_title(ui, trf("Plan “{}” here?", &[&t.title]));
+            let title = match from {
+                Some(_) => trf("Move “{}” here?", &[&t.title]),
+                None => trf("Plan “{}” here?", &[&t.title]),
+            };
+            crate::controls::dialog_title(ui, title);
             ui.add_space(theme::space::TIGHT);
             ui.label(format!(
                 "{}, {}",
                 fmt_date(start.date(), today),
                 p.fmt_time(start.time())
             ));
+            if let Some(from) = from {
+                let (day, time) = (fmt_date(from.date(), today), p.fmt_time(from.time()));
+                let was = trf("It is planned for {}, {}.", &[&day, &time]);
+                ui.label(RichText::new(was).color(muted));
+            }
             if let Some(due) = t.due {
                 ui.label(
                     RichText::new(trf("Its deadline stays on {}.", &[&fmt_date(due, today)]))
@@ -62,8 +74,12 @@ impl App {
                 |_| {},
                 |ui| {
                     use crate::controls::{button, Btn};
+                    let yes = match from {
+                        Some(_) => tr("Move here"),
+                        None => tr("Plan here"),
+                    };
                     go = ui
-                        .add(button(ui, Btn::Primary, tr("Plan here")))
+                        .add(button(ui, Btn::Primary, yes))
                         .on_hover_text(tr("Enter"))
                         .clicked();
                     back = ui
