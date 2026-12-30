@@ -386,6 +386,29 @@ pub fn bar_row<R>(ui: &mut egui::Ui, height: f32, add: impl FnOnce(&mut egui::Ui
     .inner
 }
 
+/// Called at the end of what scrolls in `ui`: when a key moved the focus to
+/// something in it that is out of view, it scrolls there.
+pub fn follow_focus(ui: &mut egui::Ui) {
+    let seen = ui.scope_id().with("focus seen");
+    let now = ui.memory(|m| m.focused());
+    let last = ui.data_mut(|d| {
+        let last = d.get_temp::<Option<Id>>(seen).flatten();
+        d.insert_temp(seen, now);
+        last
+    });
+    let Some(id) = now.filter(|_| now != last) else {
+        return;
+    };
+    let Some(r) = ui.ctx().read_response(id) else {
+        return;
+    };
+    let inside = r.layer_id == ui.layer_id() && ui.min_rect().contains(r.rect.center());
+    if inside && !ui.clip_rect().contains_rect(r.rect) {
+        // a little of what comes next stays in view too
+        ui.scroll_to_rect(r.rect.expand2(egui::vec2(0.0, theme::space::GROUP)), None);
+    }
+}
+
 /// The title a dialog without a title bar starts with.
 pub fn dialog_title(ui: &mut egui::Ui, text: impl Into<String>) -> egui::Response {
     ui.label(RichText::new(text).font(theme::bold(theme::size::TITLE)))
@@ -518,6 +541,30 @@ impl Reorder {
     /// The row being dragged.
     pub fn held(&self) -> Option<usize> {
         self.held
+    }
+
+    /// Whether a row of any such list is being dragged. Escape is then the
+    /// list's own.
+    pub fn is_held(ctx: &egui::Context) -> bool {
+        let seen = ctx.data(|d| d.get_temp::<(egui::ViewportId, u64)>(crate::ids::reordering()));
+        // each window counts its own frames
+        seen.is_some_and(|(w, f)| w == ctx.viewport_id() && f + 1 >= ctx.cumulative_frame_nr())
+    }
+
+    /// Whether Escape was pressed while a row is held: it is let go and
+    /// nothing moves.
+    pub fn given_up(&mut self, ui: &egui::Ui) -> bool {
+        if self.held.is_none() || self.posed {
+            return false;
+        }
+        let seen = (ui.ctx().viewport_id(), ui.ctx().cumulative_frame_nr());
+        ui.data_mut(|d| d.insert_temp(crate::ids::reordering(), seen));
+        let esc = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if esc {
+            self.held = None;
+            ui.data_mut(|d| d.remove_temp::<usize>(self.id));
+        }
+        esc
     }
 
     /// While a row is held: the gap between rows it is over, and how far to

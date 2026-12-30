@@ -81,6 +81,10 @@ fixed! {
     peek = "peek";
     /// how tall the panel row of the task being carried is
     drag_row_h = "drag_row_h";
+    /// how wide the menus at the end of the top bar are
+    header_menus = "header_menus";
+    /// the last frame a row of a list was held to go elsewhere in it
+    reordering = "reordering";
     /// set while the task carried is over a landing slot in the panel
     drag_over_slot = "drag_over_slot";
     /// the task last let go at a new place in the panel, and when

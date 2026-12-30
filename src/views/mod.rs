@@ -28,6 +28,8 @@ impl App {
 mod agenda;
 mod menu;
 mod month;
+#[cfg(test)]
+mod tests;
 mod time_grid;
 pub use menu::{block_context_menu, context_menu, menu_on, Menu};
 

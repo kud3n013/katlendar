@@ -280,6 +280,9 @@ Pages are built from the helpers in `src/settings/mod.rs` only.
 - Enter in the name saves, and so does Ctrl+Enter anywhere, as Save's tooltip says.
 - Labels sit in one column of one width, shared by sibling editors. The label is `LABEL` `muted`,
   aligned to the control's text baseline.
+- Whatever is drawn inside the main window stays inside it, in a small tile too
+  (`dialogs::popup_width`). In a low one the fields scroll and the buttons stay in view
+  (`dialogs::popup_fields`), and Tab scrolls to what it reaches (`controls::follow_focus`).
 - Dialogs have no resize grip; they size to their content. That includes an editor drawn inside
   the main window where the system can't open one; a window of its own keeps the system's edges.
 - Tabs (Task / Event / Frame) are a segmented control: one `fill` track, with the selected tab
@@ -330,6 +333,10 @@ fields drop down: today has today's marker, the picked day a 2 px `accent` ring,
 view a dot. The calendars menu
 (show, hide, subscribe, refresh, re-sync) has the layers icon, so no two header icons look alike.
 
+- **When the window gets narrow**, the task panel folds to its strip as soon as a day beside it
+  would be under 64 px (`DAY_MIN_W`), and comes back with the room. One opened by hand stays. Under
+  700 px (`COMPACT_W`) the calendar shows one day. The dates get shorter before they would touch
+  the icons, and go last.
 - **The focus timer** stands before the layers icon on a `fill` ground, only while it runs or
   has just run out: the task's tick box and name, a ring that fills, the time left in whole
   minutes (seconds only in the last one), pause, and its menu, which can also turn it off. Where
@@ -384,7 +391,8 @@ name's line, and never at the end of the row. `guide::info` draws it everywhere.
   - An event is a colour fill: 55% on `bg` in light, the dark block tint in dark, under `text`.
   - A task is a `fill` chip with its flag icon.
   - Titles end in "…".
-  - Above 3 rows, a "+N more" chip.
+  - Events and deadlines share 3 rows; with more, the last one is a "+N more" chip that opens the
+    day. A single day has rows on 30% of its height, and the chip opens the rest in place.
 - **Past and dimmed:** a past block keeps its colour at 55% opacity, and its text stays at 4.5:1
   against what it sits on.
 - **Selected:** a 2 px `accent` ring outside the block. Dragging lifts it with `shadow::MENU`.

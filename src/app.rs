@@ -435,6 +435,8 @@ pub struct App {
     pub due_plan: Option<crate::views::DuePlan>,
     /// where the deadlines were last drawn, for their motion
     pub due_chips: crate::views::DueChips,
+    /// the day whose all-day rows are all shown, however many
+    pub all_day_open: Option<NaiveDate>,
     pub ctx_target: Option<u64>,
     /// the frame (and its day) under the last right-click, if no event was
     pub ctx_frame: Option<(u64, NaiveDate)>,
@@ -472,6 +474,8 @@ pub struct App {
     pub prefs_focused: bool,
     pub command_bar: Option<String>,
     pub command_focus: bool,
+    /// the row of the command bar that Enter takes
+    pub command_mark: usize,
     pub new_task_text: String,
     pub new_task_open: bool,
     pub new_task_focus: bool,
@@ -537,6 +541,10 @@ pub struct App {
     /// set while the window is too narrow for the panel and several days:
     /// whether the panel was open, and the view, to put back afterwards
     pub compact: Option<(bool, View)>,
+    /// the panel was folded only because the days had no room beside it
+    pub panel_folded: bool,
+    /// the window width and the number of days that was last decided for
+    pub room_for: Option<(i32, usize)>,
     /// the font family and text size now in use; None until first set
     pub font_applied: Option<(String, f32)>,
     /// installed font families, listed once the settings ask for them
@@ -901,6 +909,7 @@ impl App {
             drag_due: None,
             due_plan: None,
             due_chips: Default::default(),
+            all_day_open: None,
             ctx_target: None,
             ctx_frame: None,
             slide: motion::Slide::default(),
@@ -926,6 +935,7 @@ impl App {
             prefs_focused: false,
             command_bar: None,
             command_focus: false,
+            command_mark: 0,
             new_task_text: String::new(),
             new_task_open: false,
             new_task_focus: false,
@@ -968,6 +978,8 @@ impl App {
             grid_scroll: (scroll.max(0.0), 0.0),
             zoom_goal: None,
             compact: None,
+            panel_folded: false,
+            room_for: None,
             font_applied: None,
             font_names: None,
             sort_by: 0,
@@ -1327,6 +1339,7 @@ impl App {
         if let Some((open, _)) = self.compact {
             self.data.prefs.sidebar_open = open;
         }
+        self.data.prefs.sidebar_open |= self.panel_folded;
         if self.keep_settings {
             let _ = self.data.save_data(&crate::model::data_path());
         } else {
@@ -1903,6 +1916,41 @@ impl App {
         }
     }
 
+    /// Whether something is held that Escape puts back: a block, a new one
+    /// being drawn, or a task.
+    pub fn is_dragging(&self) -> bool {
+        self.drag.is_some() || self.drag_task.is_some()
+    }
+
+    /// Ends a drag as if it had not begun. A block goes back to its time, on
+    /// a page that shows it, and what else changed in the meantime stays.
+    pub fn put_back(&mut self) {
+        self.drag_task = None;
+        self.drag_due = None;
+        let Some(Drag::Move { id, .. } | Drag::Resize { id }) = self.drag.take() else {
+            return;
+        };
+        self.block_home(id);
+        self.drop_step();
+        self.commit();
+        let day = self.data.event(id).map(|e| e.start.date());
+        if let Some(day) = day.filter(|d| !self.visible_days().contains(d)) {
+            self.anchor = day;
+        }
+    }
+
+    /// Shows a block being dragged where it was when the drag began.
+    pub fn block_home(&mut self, id: u64) {
+        // the drag began with a snapshot
+        let was = self.undo.last().and_then(|d| d.event(id));
+        let Some((start, end)) = was.map(|e| (e.start, e.end)) else {
+            return;
+        };
+        if let Some(e) = self.data.event_mut(id) {
+            (e.start, e.end) = (start, end);
+        }
+    }
+
     /// True (with a message) when the event belongs to a subscribed calendar.
     pub fn refuse_remote(&mut self, ctx: &egui::Context, id: u64) -> bool {
         if let Some(why) = self.data.event(id).and_then(|e| self.data.locked(e)) {
@@ -2277,6 +2325,26 @@ impl App {
         let r = self.act(Command::DeleteTask { id: task_id });
         self.selected = None;
         self.tell(ctx, &r);
+    }
+
+    /// Turns to the page of an event, and scrolls to its hour. One that lasts
+    /// all day shows the hour it is now.
+    pub fn bring_in_view(&mut self, event: u64) {
+        let Some(e) = self.data.event(event) else {
+            return;
+        };
+        self.look_at(match e.all_day {
+            true => e.start.date().and_time(Self::now().time()),
+            false => e.start,
+        });
+    }
+
+    /// Turns to the page of a moment, and scrolls to a little before it.
+    pub fn look_at(&mut self, at: NaiveDateTime) {
+        self.anchor_to(at.date());
+        let p = &self.data.prefs;
+        let min = opening_scroll_min(at) - p.grid_start_h * 60;
+        self.scroll_to = Some((min as f32 / 60.0 * p.hour_height()).max(0.0));
     }
 
     /// Shows a day if the current view does not already.

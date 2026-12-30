@@ -268,21 +268,13 @@ impl App {
 
     fn show_items(&mut self, ctx: &egui::Context, items: &[Item]) {
         let middle = egui::Rect::from_center_size(ctx.content_rect().center(), egui::Vec2::ZERO);
-        let start = match items {
+        match items {
             [Item {
                 about: About::Event(id),
                 ..
-            }] => self.data.event(*id).map(|e| match e.all_day {
-                true => e.start.date().and_time(Self::now().time()),
-                false => e.start,
-            }),
-            _ => None,
-        };
-        let at = start.unwrap_or_else(Self::now);
-        self.anchor_to(at.date());
-        let p = &self.data.prefs;
-        let min = opening_scroll_min(at) - p.grid_start_h * 60;
-        self.scroll_to = Some((min as f32 / 60.0 * p.hour_height()).max(0.0));
+            }] if self.data.event(*id).is_some() => self.bring_in_view(*id),
+            _ => self.look_at(Self::now()),
+        }
         if let [one] = items {
             match one.about {
                 About::Event(id) if self.data.event(id).is_some() => self.peek_event(id, middle),

@@ -6,10 +6,76 @@ use super::*;
 /// An all-day chip's height, and the step from one row of them to the next
 const CHIP_H: f32 = 22.0;
 const CHIP_PITCH: f32 = CHIP_H + theme::space::HAIR;
-/// All-day rows a week shows before the last one turns into "+N more"
+/// All-day rows a week shows, events and deadlines together, before the
+/// last one turns into "+N more"
 const MAX_ROWS: usize = 3;
+/// How much of the calendar's height the all-day rows of a single day may
+/// take before they are cut the same way
+const DAY_ROWS_SHARE: f32 = 0.3;
+/// A day narrower than this has no letter beside its number in the header
+const DAY_NAME_W: f32 = 50.0;
 /// The today marker around a day's number in the header
 const TODAY_DISC: f32 = 24.0;
+
+/// One day's all-day rows: its events, then its deadlines, then "+N more".
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct DayRows {
+    /// the row its deadlines start in
+    from: usize,
+    /// how many of them are shown
+    due: usize,
+    /// how many events and deadlines "+N more" stands for
+    more: usize,
+}
+
+/// Fits the all-day rows of the days shown into `cap` rows. `events` are
+/// (first day, last day, row), `due` how many deadlines each day has. A day
+/// with more than `cap` keeps its last row for "+N more". Gives which events
+/// are left out, and each day's rows.
+fn all_day_rows(
+    events: &[(usize, usize, usize)],
+    due: &[usize],
+    cap: usize,
+) -> (Vec<bool>, Vec<DayRows>) {
+    let mut out = vec![false; events.len()];
+    let mut over = vec![false; due.len()];
+    let on = |e: &(usize, usize, usize), d: usize| e.0 <= d && d <= e.1;
+    loop {
+        // the first row free under what is shown of a day's events
+        let from: Vec<usize> = (0..due.len())
+            .map(|d| {
+                let shown = events.iter().zip(&out).filter(|(e, o)| !**o && on(e, d));
+                shown.map(|(e, _)| e.2 + 1).max().unwrap_or(0)
+            })
+            .collect();
+        let before = (out.clone(), over.clone());
+        for d in 0..due.len() {
+            over[d] |= from[d] + due[d] > cap;
+            // an event left out on one of its days is left out on them all
+            over[d] |= events.iter().zip(&out).any(|(e, o)| *o && on(e, d));
+        }
+        for (e, o) in events.iter().zip(&mut out) {
+            *o |= e.2 + 1 >= cap && (e.0..=e.1).any(|d| over[d]);
+        }
+        if before == (out.clone(), over.clone()) {
+            let days = (0..due.len()).map(|d| {
+                let hidden = events.iter().zip(&out).filter(|(e, o)| **o && on(e, d));
+                let room = match over[d] {
+                    true => (cap - 1).saturating_sub(from[d]),
+                    false => due[d],
+                };
+                let shown = due[d].min(room);
+                DayRows {
+                    from: from[d],
+                    due: shown,
+                    more: hidden.count() + due[d] - shown,
+                }
+            });
+            let days = days.collect();
+            return (out, days);
+        }
+    }
+}
 
 /// Places the events of one day side by side ("overlap" layout). `boxes` are (top, bottom) in pixels, already in
 /// event order; `inset` is the overlap inset as a share of the day's width.
@@ -175,9 +241,9 @@ impl App {
     /// clicked or dragged. They glide to a new place, wherever their due
     /// date was changed; ones coming into view fade in, ones leaving fade
     /// out, and the others close up. `gap` is the one being carried: only
-    /// an outline where it would land. `at` is the left of the day columns,
-    /// the top of the all-day area, the top of the deadline rows and the
-    /// column width.
+    /// an outline where it would land. `rows` says where each day's start and
+    /// how many are shown. `at` is the left of the day columns, the top of
+    /// the all-day area and the column width.
     #[allow(clippy::too_many_arguments)]
     fn paint_deadlines(
         &mut self,
@@ -185,12 +251,13 @@ impl App {
         hp: &egui::Painter,
         hresp: &egui::Response,
         due_by_day: &[Vec<u64>],
+        rows: &[DayRows],
         gap: Option<u64>,
-        at: (f32, f32, f32, f32),
+        at: (f32, f32, f32),
         snap: bool,
         now: f64,
     ) -> Vec<(u64, Rect)> {
-        let (x0, top, rows_top, col_w) = at;
+        let (x0, top, col_w) = at;
         let origin = vec2(x0, top);
         let mut out = vec![];
         let mut shown = std::collections::HashMap::new();
@@ -207,8 +274,9 @@ impl App {
         let flying = self.due_chips.flight.filter(|f| now < f.1).map(|f| f.0);
         let fly_layer =
             ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, ids::due_fly()));
-        for (i, list) in due_by_day.iter().enumerate() {
-            for (k, tid) in list.iter().enumerate() {
+        for (i, (list, rows)) in due_by_day.iter().zip(rows).enumerate() {
+            let rows_top = top + 47.0 + rows.from as f32 * CHIP_PITCH;
+            for (k, tid) in list.iter().take(rows.due).enumerate() {
                 let Some(t) = self.data.task(*tid) else {
                     continue;
                 };
@@ -449,11 +517,24 @@ impl App {
         let now_s = ctx.input(|i| i.time);
         let top = ui.cursor().top();
         let x0 = ui.cursor().left() + GUTTER_W;
-        // a crowded week keeps three rows: two of events and one of "+N
-        // more" chips. The day view has room to show them all
-        let cap = n > 1 && row_end.len() > MAX_ROWS;
-        let ev_rows = if cap { MAX_ROWS } else { row_end.len() };
-        let rows_top = top + 47.0 + ev_rows as f32 * CHIP_PITCH;
+        // a crowded week keeps three rows, the last one "+N more" chips. A
+        // single day has room for more of them, and shows all when asked to
+        let open = n == 1 && self.all_day_open == Some(days[0]);
+        let share = (ui.available_height() * DAY_ROWS_SHARE / CHIP_PITCH) as usize;
+        let cap = match n {
+            1 if open => usize::MAX,
+            1 => share.max(MAX_ROWS),
+            _ => MAX_ROWS,
+        };
+        let spans: Vec<(usize, usize, usize)> = placed
+            .iter()
+            .map(|(e, row)| {
+                let on = |d: &NaiveDate| *d >= e.start.date() && *d < end_of(e);
+                let first = days.iter().position(on).unwrap_or(0);
+                (first, days.iter().rposition(on).unwrap_or(0), *row)
+            })
+            .collect();
+        let row_y = |row: usize| 47.0 + row as f32 * CHIP_PITCH;
         let on = self.data.prefs.due_on_calendar;
         let mut due_by_day: Vec<Vec<u64>> =
             days.iter().map(|d| self.calendar_deadlines(*d)).collect();
@@ -473,14 +554,35 @@ impl App {
             }) {
                 let di = (((q.x - x0) / col_w) as usize).min(n - 1);
                 due_by_day.iter_mut().for_each(|v| v.retain(|x| *x != tid));
-                let k = (((q.y - rows_top) / CHIP_PITCH).floor().max(0.0) as usize)
-                    .min(due_by_day[di].len());
+                let len = due_by_day[di].len();
+                // with it, the day has one more; it lands among those shown
+                let mut with: Vec<usize> = due_by_day.iter().map(Vec::len).collect();
+                with[di] += 1;
+                let r = all_day_rows(&spans, &with, cap).1[di];
+                let last = if r.more > 0 {
+                    r.due.saturating_sub(1)
+                } else {
+                    len
+                };
+                let k = (((q.y - top - row_y(r.from)) / CHIP_PITCH).floor().max(0.0) as usize)
+                    .min(last);
                 due_by_day[di].insert(k, tid);
                 slot = Some((di, tid));
             }
         }
-        let due_rows = due_by_day.iter().map(Vec::len).max().unwrap_or(0);
-        let rows = (ev_rows + due_rows).max(1) as f32;
+        let counts: Vec<usize> = due_by_day.iter().map(Vec::len).collect();
+        let (left_out, day_rows) = all_day_rows(&spans, &counts, cap);
+        // a day opened to show them all has a row to close it again
+        let shut = open && day_rows[0].from + day_rows[0].due > share.max(MAX_ROWS);
+        let of_day = |r: &DayRows| r.from + r.due + (r.more > 0 || shut) as usize;
+        let of_events = spans.iter().zip(&left_out).filter(|(_, o)| !**o);
+        let rows = day_rows
+            .iter()
+            .map(of_day)
+            .chain(of_events.map(|(e, _)| e.2 + 1))
+            .max()
+            .unwrap_or(0)
+            .max(1) as f32;
         // laid out anew (other days, other widths): everything is just there
         let geom = (days[0], n, col_w.round() as i32);
         let snap = self.due_chips.geom != Some(geom);
@@ -495,7 +597,7 @@ impl App {
         hp.text(
             pos2(x0 - 8.0, hrect.top() + 50.0),
             Align2::RIGHT_TOP,
-            "all-day",
+            tr("all-day"),
             FontId::proportional(theme::size::CAPTION),
             self.pal.muted,
         );
@@ -529,15 +631,19 @@ impl App {
             );
             let gd = hp.layout_no_wrap(num.clone(), font.clone(), self.pal.muted);
             let disc = if is_today { TODAY_DISC } else { gd.size().x };
-            let total = gn.size().x + theme::space::SNUG + disc;
+            // columns too narrow for both have the number only
+            let named = match col_w < DAY_NAME_W {
+                true => 0.0,
+                false => gn.size().x + theme::space::SNUG,
+            };
+            let total = named + disc;
             let left = cx + (col_w - total) / 2.0;
             let cy = hrect.top() + 22.0;
-            hp.galley(
-                pos2(left, cy - gn.size().y / 2.0),
-                gn.clone(),
-                self.pal.muted,
-            );
-            let dc = pos2(left + gn.size().x + theme::space::SNUG + disc / 2.0, cy);
+            if named > 0.0 {
+                let at = pos2(left, cy - gn.size().y / 2.0);
+                hp.galley(at, gn, self.pal.muted);
+            }
+            let dc = pos2(left + named + disc / 2.0, cy);
             if is_today {
                 today_marker(&hp, dc, num, font, TODAY_DISC);
             } else {
@@ -560,20 +666,14 @@ impl App {
             Stroke::new(theme::stroke::HAIR, self.pal.border),
         );
         let mut chips: Vec<(u64, Rect)> = vec![];
-        for (e, row) in &placed {
-            if cap && *row >= MAX_ROWS - 1 {
+        for ((e, _), ((a, b, row), out)) in placed.iter().zip(spans.iter().zip(&left_out)) {
+            if *out {
                 continue;
             }
-            let end = end_of(e);
-            let first = days.iter().position(|d| *d >= e.start.date() && *d < end);
-            let last = days.iter().rposition(|d| *d >= e.start.date() && *d < end);
-            let (Some(a), Some(b)) = (first, last) else {
-                continue;
-            };
-            let y = hrect.top() + 47.0 + *row as f32 * CHIP_PITCH;
+            let y = hrect.top() + row_y(*row);
             let r = Rect::from_min_max(
-                pos2(x0 + a as f32 * col_w + 2.0, y),
-                pos2(x0 + (b + 1) as f32 * col_w - 4.0, y + CHIP_H),
+                pos2(x0 + *a as f32 * col_w + 2.0, y),
+                pos2(x0 + (*b + 1) as f32 * col_w - 4.0, y + CHIP_H),
             );
             let g = fade_to(ui.ctx(), ("chip", e.id), e.skipped);
             let color = mix(rgb(self.data.event_color(e)), self.pal.muted, g);
@@ -615,18 +715,20 @@ impl App {
         }
         // what the last row holds back, a chip per day; it opens that day
         let mut more: Vec<(NaiveDate, Rect)> = vec![];
-        if cap {
-            for (i, d) in days.iter().enumerate() {
-                let hidden = placed
-                    .iter()
-                    .filter(|(e, row)| {
-                        *row >= MAX_ROWS - 1 && e.start.date() <= *d && end_of(e) > *d
-                    })
-                    .count();
-                if hidden == 0 {
+        {
+            for (i, (d, r)) in days.iter().zip(&day_rows).enumerate() {
+                if r.more == 0 && !shut {
                     continue;
                 }
-                let y = hrect.top() + 47.0 + (MAX_ROWS - 1) as f32 * CHIP_PITCH;
+                // one carried to a day that is full lands behind the chip
+                let lands = slot.is_some_and(|(di, tid)| {
+                    di == i && !due_by_day[i].iter().take(r.due).any(|t| *t == tid)
+                });
+                let words = match shut {
+                    true => tr("Show less").to_string(),
+                    false => trf("+{} more", &[&r.more]),
+                };
+                let y = hrect.top() + row_y(of_day(r) - 1);
                 let r = Rect::from_min_max(
                     pos2(x0 + i as f32 * col_w + 2.0, y),
                     pos2(x0 + (i + 1) as f32 * col_w - 4.0, y + CHIP_H),
@@ -641,11 +743,15 @@ impl App {
                         self.pal.fill
                     },
                 );
+                if lands {
+                    let line = Stroke::new(1.5, self.pal.accent);
+                    hp.rect_stroke(r, theme::radius::CHIP, line, StrokeKind::Inside);
+                }
                 text_fit(
                     &hp.with_clip_rect(r.shrink(2.0)),
                     r.left_center() + vec2(6.0, 0.0),
                     Align2::LEFT_CENTER,
-                    trf("+{} more", &[&hidden]),
+                    words,
                     FontId::proportional(theme::size::SMALL),
                     self.pal.muted,
                     r.right() - 4.0,
@@ -658,8 +764,9 @@ impl App {
             &hp,
             &hresp,
             &due_by_day,
+            &day_rows,
             slot.map(|s| s.1),
-            (x0, top, rows_top, col_w),
+            (x0, top, col_w),
             snap,
             now_s,
         );
@@ -714,8 +821,11 @@ impl App {
                 } else if let Some((id, r)) = chips.iter().find(|(_, r)| r.contains(pos)) {
                     self.peek_event(*id, *r);
                 } else if let Some((d, _)) = more.iter().find(|(_, r)| r.contains(pos)) {
-                    self.anchor = *d;
-                    self.view = View::Days(1);
+                    self.all_day_open = (!open).then_some(*d);
+                    if n > 1 {
+                        self.anchor = *d;
+                        self.view = View::Days(1);
+                    }
                 } else if self.peek.take().is_some() {
                     // a click beside an open card only closes it
                 } else if pos.x >= x0 && pos.y > hrect.top() + 44.0 {
@@ -1283,12 +1393,10 @@ impl App {
         if resp.drag_started_by(PointerButton::Primary) {
             if let Some(o) = ui.input(|i| i.pointer.press_origin()) {
                 // a skipped event is drawn over, not moved
-                if let Some(it) = hit(o).filter(|it| {
-                    !self
-                        .data
-                        .event(it.id)
-                        .is_some_and(|e| e.skipped || self.data.locked(e).is_some())
-                }) {
+                let on = hit(o).filter(|it| !self.data.event(it.id).is_some_and(|e| e.skipped));
+                if on.is_some_and(|it| self.refuse_remote(&ctx, it.id)) {
+                    // it stays, and the message says why
+                } else if let Some(it) = on {
                     let id = it.id;
                     let resize = o.y > it.rect.bottom() - 6.0;
                     self.snapshot();
@@ -1322,10 +1430,24 @@ impl App {
                 }
             }
         }
+        // over the task panel, or a list folded out of it, a block is not on
+        // the calendar: it shows where it was, and let go there it stays
+        let off = ctx.input(|i| i.pointer.latest_pos()).is_some_and(|q| {
+            self.over_flyer(q)
+                || match p.sidebar_side {
+                    PanelSide::Left => q.x < rect.left(),
+                    PanelSide::Right => q.x > rect.right(),
+                }
+        });
         if resp.dragged_by(PointerButton::Primary) {
             if let Some(pos) = resp.interact_pointer_pos() {
                 let t = pos_to(pos);
                 match &mut self.drag {
+                    Some(Drag::Move { id, .. }) if off => {
+                        let id = *id;
+                        self.block_home(id);
+                        ctx.set_cursor_icon(egui::CursorIcon::NoDrop);
+                    }
                     Some(Drag::Move { id, grab_min }) => {
                         let ns = snap_dt(t - Duration::minutes(*grab_min), snap, 0);
                         // its buffers stop at another event's, never over them
@@ -1378,7 +1500,7 @@ impl App {
                     ui.scroll_with_delta(vec2(0.0, push * 14.0 * dt));
                     ctx.request_repaint();
                 }
-                if matches!(self.drag, Some(Drag::Move { .. })) {
+                if matches!(self.drag, Some(Drag::Move { .. })) && !off {
                     let dir = if pos.x > view.right() - zone {
                         1
                     } else if pos.x < x0 + zone {
@@ -1413,6 +1535,18 @@ impl App {
             }
         }
         if resp.drag_stopped() {
+            let held = match self.drag {
+                Some(Drag::Move { id, .. } | Drag::Resize { id }) => Some(id),
+                _ => None,
+            };
+            if off && matches!(self.drag, Some(Drag::Move { .. })) {
+                self.put_back();
+            } else if let Some(name) = held.and_then(|id| self.session_kept_out(id)) {
+                self.put_back();
+                self.warn(&ctx, trf("“{}” keeps other tasks out", &[&name]));
+            }
+        }
+        if resp.drag_stopped() {
             match self.drag.take() {
                 Some(Drag::Create { mut draft, .. }) => {
                     draft.id = self.data.new_id();
@@ -1432,16 +1566,6 @@ impl App {
                         anchor,
                         self.data.default_list(),
                     ));
-                }
-                Some(Drag::Move { id, .. }) | Some(Drag::Resize { id })
-                    if self.session_kept_out(id).is_some() =>
-                {
-                    // back to where it was: the drag began with a snapshot
-                    let name = self.session_kept_out(id).unwrap_or_default();
-                    if let Some(d) = self.drop_step() {
-                        self.data = d;
-                    }
-                    self.warn(&ctx, trf("“{}” keeps other tasks out", &[&name]));
                 }
                 Some(Drag::Move { id, .. }) => {
                     let sched = self
@@ -1797,4 +1921,25 @@ impl App {
             }
         }
     }
+}
+
+#[test]
+fn a_crowded_day_keeps_its_last_all_day_row_for_the_rest() {
+    let row = |from, due, more| DayRows { from, due, more };
+    // what fits is all shown, each day's deadlines right under its events
+    let (out, days) = all_day_rows(&[(0, 1, 0), (1, 1, 1)], &[2, 1, 3], 3);
+    assert_eq!(out, [false, false]);
+    assert_eq!(days, [row(1, 2, 0), row(2, 1, 0), row(0, 3, 0)]);
+    // five events and twenty deadlines on one day
+    let five: Vec<_> = (0..5).map(|r| (0, 0, r)).collect();
+    let (out, days) = all_day_rows(&five, &[20], 3);
+    assert_eq!(out, [false, false, true, true, true]);
+    assert_eq!(days, [row(2, 0, 23)]);
+    assert_eq!(all_day_rows(&[], &[20], 3).1, [row(0, 2, 18)]);
+    // an event left out on the full day is missing on its other day too
+    let (out, days) = all_day_rows(&[(0, 0, 0), (0, 0, 1), (0, 1, 2)], &[1, 0], 3);
+    assert_eq!(out, [false, false, true]);
+    assert_eq!(days, [row(2, 0, 2), row(0, 0, 1)]);
+    // opened, a day shows them all
+    assert_eq!(all_day_rows(&five, &[20], usize::MAX).1, [row(5, 20, 0)]);
 }

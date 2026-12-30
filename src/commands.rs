@@ -494,6 +494,7 @@ impl App {
             Cmd::FocusStop => self.focus_do(ctx, katlendar_core::focus::FocusAction::Stop),
             Cmd::ToggleTasks => {
                 self.data.prefs.sidebar_open = !self.data.prefs.sidebar_open;
+                self.panel_folded = false;
                 // kept for next time, unless a narrow window is what hid it
                 if self.compact.is_none() {
                     self.save();
@@ -598,6 +599,13 @@ impl App {
         }
         let (cmd_mod, shift) = ctx.input(|i| (i.modifiers.command, i.modifiers.shift));
         let pressed = |k: Key| ctx.input(|i| i.key_pressed(k));
+        // Escape first puts back what is held, and does nothing else
+        if pressed(Key::Escape) && self.is_dragging() {
+            return self.put_back();
+        }
+        if pressed(Key::Escape) && crate::controls::Reorder::is_held(ctx) {
+            return;
+        }
         let hit = |b: &KeyBind| b.ctrl == cmd_mod && b.shift == shift && pressed(b.key);
         let bound: Vec<(Cmd, Vec<KeyBind>)> =
             COMMANDS.iter().map(|c| (c.0, self.binds(c.0))).collect();

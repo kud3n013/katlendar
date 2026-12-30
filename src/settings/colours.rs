@@ -291,6 +291,10 @@ impl App {
         if let Some(s) = start {
             held = Some(s);
         }
+        if held.is_some() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+            // put back where it was
+            (held, letgo) = (None, false);
+        }
         if aid.is_none() && (letgo || (held.is_some() && !ctx.input(|i| i.pointer.any_down()))) {
             if let Some((h, t)) = target {
                 let x = order.remove(h);
