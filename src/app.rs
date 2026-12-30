@@ -83,9 +83,19 @@ pub struct CreateEdit {
     /// how the block repeats, and when that ends
     pub repeat: Repeat,
     pub ends: Ends,
+    /// whether it asks to drop what was typed
+    pub asking: bool,
 }
 
 impl CreateEdit {
+    /// Whether closing it would lose something typed.
+    pub fn typed(&self) -> bool {
+        let words = [&self.ev.title, &self.ev.notes, &self.due_text];
+        words.iter().any(|t| !t.trim().is_empty())
+            || self.ev.place.is_some()
+            || !self.task.tags.is_empty()
+    }
+
     /// A new task made here goes to `list` unless another is picked.
     pub fn new(ev: Event, kind: CreateKind, anchor_rect: egui::Rect, list: u64) -> Self {
         CreateEdit {
@@ -100,6 +110,7 @@ impl CreateEdit {
             due_text: String::new(),
             repeat: Repeat::None,
             ends: Ends::Never,
+            asking: false,
         }
     }
 }
@@ -437,6 +448,10 @@ pub struct App {
     pub due_chips: crate::views::DueChips,
     /// the day whose all-day rows are all shown, however many
     pub all_day_open: Option<NaiveDate>,
+    /// the first day of the page the agenda last showed, and a day it is to
+    /// scroll to
+    pub agenda_page: Option<NaiveDate>,
+    pub agenda_to: Option<NaiveDate>,
     pub ctx_target: Option<u64>,
     /// the frame (and its day) under the last right-click, if no event was
     pub ctx_frame: Option<(u64, NaiveDate)>,
@@ -907,6 +922,8 @@ impl App {
             due_plan: None,
             due_chips: Default::default(),
             all_day_open: None,
+            agenda_page: None,
+            agenda_to: None,
             ctx_target: None,
             ctx_frame: None,
             slide: motion::Slide::default(),
@@ -1501,20 +1518,30 @@ impl App {
                 .is_some_and(|f| f.from_block.is_some())
     }
 
-    /// Closes the window beside a drawn block, whichever kind it shows.
-    pub fn close_block_window(&mut self) {
-        self.create = None;
-        if self
-            .frame_editor
-            .as_ref()
-            .is_some_and(|f| f.from_block.is_some())
-        {
+    /// Closes the window beside a drawn block, whichever kind it shows. With
+    /// something typed in it, it asks instead, and this gives false.
+    pub fn leave_block_window(&mut self) -> bool {
+        if let Some(c) = self.create.as_mut().filter(|c| c.typed()) {
+            c.asking = true;
+            return false;
+        }
+        let new_frame = |f: &&FrameEdit| f.from_block.is_some();
+        if let Some(f) = self.frame_editor.as_ref().filter(new_frame) {
+            if !f.frame.name.trim().is_empty() {
+                self.asking.insert(Editor::Frame);
+                return false;
+            }
+            self.asking.remove(&Editor::Frame);
             self.frame_editor = None;
         }
+        self.create = None;
+        true
     }
 
     pub fn open_create(&mut self, start: NaiveDateTime, mins: i64, anchor_rect: egui::Rect) {
-        self.close_block_window();
+        if !self.leave_block_window() {
+            return;
+        }
         let id = self.data.new_id();
         self.create = Some(CreateEdit::new(
             Event {
@@ -1677,6 +1704,9 @@ impl App {
     /// Opens the editor on a new task with a block at `start`; the task is
     /// kept only once saved.
     pub fn open_new_task_at(&mut self, start: NaiveDateTime, mins: i64) {
+        if !self.leave_block_window() {
+            return;
+        }
         let task = Task {
             id: self.data.new_id(),
             duration_min: Some(mins),
@@ -1702,7 +1732,6 @@ impl App {
             ends: Ends::Never,
             scope_ask: None,
         })));
-        self.create = None;
         self.selected = None;
         self.peek = None;
     }
@@ -1714,6 +1743,9 @@ impl App {
     /// Opens the editor for an event; with a block rect it sits beside it.
     /// Subscribed events open to be read; saving them is refused.
     pub fn edit_event_at(&mut self, id: u64, anchor_rect: Option<egui::Rect>) {
+        if !self.leave_block_window() {
+            return;
+        }
         if let Some(ev) = self.shown_event(id) {
             let task = ev.task_id.and_then(|t| self.data.task(t)).map(TaskEdit::of);
             self.open_editor(Opening::Event(Box::new(EventEdit {
@@ -1727,7 +1759,6 @@ impl App {
                 ends: Ends::Never,
                 scope_ask: None,
             })));
-            self.create = None;
             self.peek = None;
         }
     }
@@ -1745,8 +1776,8 @@ impl App {
 
     fn open_peek(&mut self, of: PeekOf, anchor: egui::Rect) {
         // a block window being filled in keeps the place beside its block
-        if self.block_window_open() {
-            self.close_block_window();
+        if !self.leave_block_window() {
+            return;
         }
         self.peek = Some(Peek {
             of,
@@ -1759,6 +1790,9 @@ impl App {
     /// Opens the editor on a new event that copies `id`: its own calendar
     /// if it came from one that can't be written, and no repeat.
     pub fn duplicate_event(&mut self, id: u64, anchor_rect: Option<egui::Rect>) {
+        if !self.leave_block_window() {
+            return;
+        }
         let Some(src) = self.data.event(id).filter(|e| e.task_id.is_none()) else {
             return;
         };
@@ -1780,7 +1814,6 @@ impl App {
             ends: Ends::Never,
             scope_ask: None,
         })));
-        self.create = None;
         self.peek = None;
     }
 
@@ -2339,6 +2372,7 @@ impl App {
     /// Turns to the page of a moment, and scrolls to a little before it.
     pub fn look_at(&mut self, at: NaiveDateTime) {
         self.anchor_to(at.date());
+        self.agenda_to = Some(at.date());
         let p = &self.data.prefs;
         let min = opening_scroll_min(at) - p.grid_start_h * 60;
         self.scroll_to = Some((min as f32 / 60.0 * p.hour_height()).max(0.0));

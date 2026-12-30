@@ -199,3 +199,37 @@ fn the_panel_folds_when_the_days_have_no_room() {
     app.run(&ctx, Cmd::ToggleTasks);
     assert!(!open(&mut app, 850.0) && !open(&mut app, 1280.0));
 }
+
+/// Escape at the window of a new block closes it when nothing is typed, asks
+/// when something is, and at the question goes back to editing.
+#[test]
+fn escape_asks_before_it_drops_typed_words() {
+    let mut h = day(|_| {});
+    let open = |h: &mut Harness<'static, App>| {
+        let start = noon() + Duration::hours(3);
+        let app = h.state_mut();
+        app.open_create(start, 30, Rect::from_min_size(at_zero(), vec2(10.0, 10.0)));
+    };
+    let esc = |h: &mut Harness<'static, App>| {
+        h.key_press(egui::Key::Escape);
+        h.run_steps(2);
+        h.state().create.as_ref().map(|c| c.asking)
+    };
+    open(&mut h);
+    assert_eq!(esc(&mut h), None);
+    open(&mut h);
+    h.state_mut().create.as_mut().unwrap().ev.title = "Talk".into();
+    assert_eq!(esc(&mut h), Some(true));
+    assert_eq!(esc(&mut h), Some(false));
+    // so does a click beside it
+    let beside = at(&h, 16.0);
+    h.input_mut().events.push(egui::Event::PointerMoved(beside));
+    h.run_steps(2);
+    button(&mut h, beside, true);
+    button(&mut h, beside, false);
+    assert!(h.state().create.as_ref().unwrap().asking);
+}
+
+fn at_zero() -> egui::Pos2 {
+    pos2(500.0, 300.0)
+}

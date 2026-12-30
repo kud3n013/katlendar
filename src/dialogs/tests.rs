@@ -1502,3 +1502,30 @@ fn the_command_bar_takes_the_marked_row() {
     h.run_steps(2);
     assert!(h.state().command_bar.is_some());
 }
+
+/// The new block window drops nothing typed without asking; untouched, it
+/// closes at once.
+#[test]
+fn the_new_block_window_asks_before_it_drops_words() {
+    use egui_kittest::kittest::Queryable;
+    let mut h = create_window(CreateKind::Task);
+    assert!(h.state_mut().leave_block_window());
+    assert!(h.state().create.is_none());
+    let mut h = create_window(CreateKind::Task);
+    h.state_mut().create.as_mut().unwrap().ev.title = "Prepare the talk".into();
+    assert!(!h.state_mut().leave_block_window());
+    h.run_steps(3);
+    h.get_by_label("Discard unsaved changes?");
+    h.get_by_label("Keep editing").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Discard unsaved changes?").is_none());
+    // another block opens nothing while it asks
+    h.state_mut().peek_event(700, egui::Rect::NOTHING);
+    h.state_mut().edit_event(700);
+    h.run_steps(3);
+    assert!(h.state().peek.is_none() && h.state().editor.is_none());
+    h.get_by_label("Discard").click();
+    h.run_steps(3);
+    assert!(h.state().create.is_none());
+    assert_eq!(h.state().data.events.len(), 1);
+}
