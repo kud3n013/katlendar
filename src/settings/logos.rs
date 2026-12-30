@@ -92,7 +92,8 @@ mod tests {
         }
         let ctx = egui::Context::default();
         ctx.set_fonts(fonts);
-        let _ = ctx.run_ui(Default::default(), |_| {});
+        let mut out = ctx.run_ui(Default::default(), |_| {});
+        out.textures_delta.clear();
         for (kind, name) in super::super::calendars::KINDS {
             let Some(parts) = layers(name, Color32::WHITE) else {
                 assert!([1, 2].contains(&kind), "{name} has no logo");
