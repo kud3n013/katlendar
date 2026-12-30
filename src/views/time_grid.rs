@@ -1407,10 +1407,9 @@ impl App {
                         let grab_min = (pos_to(o) - e.start).num_minutes();
                         self.drag = Some(Drag::Move { id, grab_min });
                     }
-                } else if o.x >= x0 {
+                } else if o.x >= x0 && self.leave_block_window() {
                     let anchor = snap_dt(pos_to(o), snap, -1);
                     self.close_inline_editor();
-                    self.close_block_window();
                     self.selected = None;
                     self.drag = Some(Drag::Create {
                         anchor,
@@ -1559,13 +1558,14 @@ impl App {
                         .unwrap_or_else(|| {
                             Rect::from_center_size(rect.center(), vec2(120.0, 40.0))
                         });
-                    self.close_block_window();
-                    self.create = Some(CreateEdit::new(
-                        draft,
-                        CreateKind::Task,
-                        anchor,
-                        self.data.default_list(),
-                    ));
+                    if self.leave_block_window() {
+                        self.create = Some(CreateEdit::new(
+                            draft,
+                            CreateKind::Task,
+                            anchor,
+                            self.data.default_list(),
+                        ));
+                    }
                 }
                 Some(Drag::Move { id, .. }) => {
                     let sched = self
@@ -1638,7 +1638,7 @@ impl App {
                     }
                 } else if (self.editor.is_some() && !self.own_windows) || self.block_window_open() {
                     self.close_inline_editor();
-                    self.close_block_window();
+                    self.leave_block_window();
                 } else if self.peek.take().is_some() {
                     // a click beside an open card only closes it
                     self.selected = None;

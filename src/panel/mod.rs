@@ -1834,6 +1834,47 @@ impl App {
         self.commit();
     }
 
+    /// The right-click menu of a task's row. `salt` names its section.
+    fn task_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, t: &Task, salt: &str) {
+        let id = t.id;
+        let mut m = Menu::start(ui);
+        if m.item(ui, icons::PEN, tr("Edit…"), false).clicked() {
+            self.edit_task(id);
+            ui.close();
+        }
+        self.note_item(ui, &mut m, id);
+        if m.item(ui, icons::LIST_PLUS, tr("Add subtask"), false)
+            .clicked()
+        {
+            let end = Some(Typed::New(None));
+            self.renaming = Some(Renaming::new(id, end, salt, ""));
+            ui.close();
+        }
+        // one that comes from GitHub stays in its list
+        if !self.data.is_mirrored(t) {
+            m.sub(ui, icons::ARROW_RIGHT, tr("Move to list"), |ui| {
+                let s = Menu::start(ui);
+                for (lid, name, col) in self.list_items(true) {
+                    let (icon, name) = name.split_once(' ').unwrap_or_default();
+                    let icon = (icon, Some(col));
+                    let on = t.list == lid;
+                    if s.pick(ui, on, icon, name, "").clicked() {
+                        self.move_to_list(id, lid);
+                        ui.close();
+                    }
+                }
+                s.end(ui);
+            });
+        }
+        self.focus_sub(ui, &m, id);
+        m.line(ui);
+        if m.item(ui, icons::TRASH, tr("Delete task"), true).clicked() {
+            self.delete_task(ctx, id);
+            ui.close();
+        }
+        m.end(ui);
+    }
+
     /// One task in a list. `tint` is the colour its hover is washed in.
     /// Gives back where the row is.
     fn task_row(
@@ -1851,9 +1892,17 @@ impl App {
         let (muted, text, border) = (self.pal.muted, self.pal.text, self.pal.border);
         let scheduled = self.data.task_is_scheduled(id);
         ui.push_id((salt, id), |ui| {
-            // one click opens the card of its details beside the row; two
-            // change its name in place
-            let (mut peeked, mut lifted) = (false, false);
+            // the row from its top to its chips, as tall as it was last drawn:
+            // under its buttons, so each of them keeps its own click
+            let head_id = ui.scope_id().with("head");
+            let last = ui.data(|d| d.get_temp::<egui::Vec2>(head_id));
+            let head = last.map(|size| {
+                let r = Rect::from_min_size(ui.cursor().min, size);
+                ui.interact(r, head_id.with("row"), Sense::CLICK | Sense::DRAG)
+            });
+            let mut head_bottom = ui.cursor().top();
+            // the title, unless its name is being changed
+            let mut name: Option<egui::Response> = None;
             let mut renamed: Option<bool> = None;
             // the hover goes under the row, painted once its size is known,
             // and the glow of a task just let go here under that
@@ -1927,76 +1976,7 @@ impl App {
                                                     .sense(Sense::click_and_drag()),
                                             )
                                             .on_hover_cursor(egui::CursorIcon::Grab);
-                                        if r.drag_started() {
-                                            self.drag_task = Some(id);
-                                            lifted = true;
-                                        }
-                                        if r.double_clicked() {
-                                            // the card the first click opened gives way
-                                            self.peek = None;
-                                            self.renaming =
-                                                Some(Renaming::new(id, None, salt, &t.title));
-                                        } else if r.clicked() {
-                                            peeked = true;
-                                        }
-                                        context_menu(&r, |ui| {
-                                            let mut m = Menu::start(ui);
-                                            if m.item(ui, icons::PEN, tr("Edit…"), false).clicked()
-                                            {
-                                                self.edit_task(id);
-                                                ui.close();
-                                            }
-                                            self.note_item(ui, &mut m, id);
-                                            if m.item(
-                                                ui,
-                                                icons::LIST_PLUS,
-                                                tr("Add subtask"),
-                                                false,
-                                            )
-                                            .clicked()
-                                            {
-                                                let end = Some(Typed::New(None));
-                                                self.renaming =
-                                                    Some(Renaming::new(id, end, salt, ""));
-                                                ui.close();
-                                            }
-                                            // one that comes from GitHub stays in its list
-                                            if !self.data.is_mirrored(&t) {
-                                                m.sub(
-                                                    ui,
-                                                    icons::ARROW_RIGHT,
-                                                    tr("Move to list"),
-                                                    |ui| {
-                                                        let s = Menu::start(ui);
-                                                        for (lid, name, col) in
-                                                            self.list_items(true)
-                                                        {
-                                                            let (icon, name) = name
-                                                                .split_once(' ')
-                                                                .unwrap_or_default();
-                                                            let icon = (icon, Some(col));
-                                                            let on = t.list == lid;
-                                                            if s.pick(ui, on, icon, name, "")
-                                                                .clicked()
-                                                            {
-                                                                self.move_to_list(id, lid);
-                                                                ui.close();
-                                                            }
-                                                        }
-                                                        s.end(ui);
-                                                    },
-                                                );
-                                            }
-                                            self.focus_sub(ui, &m, id);
-                                            m.line(ui);
-                                            if m.item(ui, icons::TRASH, tr("Delete task"), true)
-                                                .clicked()
-                                            {
-                                                self.delete_task(ctx, id);
-                                                ui.close();
-                                            }
-                                            m.end(ui);
-                                        });
+                                        name = Some(r);
                                     },
                                 );
                                 [
@@ -2154,6 +2134,7 @@ impl App {
                             });
                         });
                     }
+                    head_bottom = ui.min_rect().bottom();
                     if unfolded {
                         let was = typing.is_some();
                         let mut words = typing.take().and_then(|r| {
@@ -2184,6 +2165,29 @@ impl App {
                     }
                     btns
                 });
+            let row = inner.response.rect;
+            ui.data_mut(|d| d.insert_temp(head_id, vec2(row.width(), head_bottom - row.top())));
+            // one click opens the card of its details beside the row; two
+            // change its name in place
+            let (mut peeked, mut lifted) = (false, false);
+            if let Some(r) = name {
+                let r = match head {
+                    Some(head) => r | head.on_hover_cursor(egui::CursorIcon::Grab),
+                    None => r,
+                };
+                if r.drag_started() {
+                    self.drag_task = Some(id);
+                    lifted = true;
+                }
+                if r.double_clicked() {
+                    // the card the first click opened gives way
+                    self.peek = None;
+                    self.renaming = Some(Renaming::new(id, None, salt, &t.title));
+                } else if r.clicked() {
+                    peeked = true;
+                }
+                context_menu(&r, |ui| self.task_menu(ui, ctx, &t, salt));
+            }
             // test aid: the first task's card open (KATLENDAR_SHOW_PEEK=task),
             // or that of the task with the given name
             let aid = self.shot.is_some()

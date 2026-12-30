@@ -208,6 +208,25 @@ pub fn dark_tint(bg: Color32, text: Color32, c: Color32, strength: f32) -> Color
     }
 }
 
+/// An event's fill on a light theme: `c` at `strength` on a pale grey, held
+/// back as far as needed for its time line ([`light_sub`]) to keep 4.5:1.
+pub fn light_tint(c: Color32, strength: f32) -> Color32 {
+    let light = Color32::from_gray(245);
+    let mut t = strength.clamp(0.0, 1.0);
+    loop {
+        let fill = mix(light, c, t);
+        if t <= 0.0 || contrast(light_sub(fill), fill) >= 4.5 {
+            return fill;
+        }
+        t = (t - 0.02).max(0.0);
+    }
+}
+
+/// The time line on an event's `fill` on a light theme.
+pub fn light_sub(fill: Color32) -> Color32 {
+    mix(INK, fill, 0.25)
+}
+
 // ---- text ----
 
 /// Text sizes, smallest first. Six sizes in one family; weight and colour
@@ -372,7 +391,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dark_event_text_reads_on_every_colour() {
+    fn event_text_reads_on_every_colour() {
         let pal = Palette::new(true);
         let mut colours: Vec<Color32> = crate::model::EVENT_COLORS
             .iter()
@@ -385,6 +404,12 @@ mod tests {
             Color32::BLACK,
         ]);
         for c in colours {
+            for strength in [0.5, 0.75, 1.0] {
+                let fill = light_tint(c, strength);
+                assert!(contrast(INK, fill) >= 4.5, "{c:?} at {strength}");
+                let time = contrast(light_sub(fill), fill);
+                assert!(time >= 4.5, "{c:?} at {strength}: {time}");
+            }
             for strength in [DARK_TINT, 0.6, 1.0] {
                 let fill = dark_tint(pal.bg, pal.text, c, strength);
                 assert!(contrast(pal.text, fill) >= 4.5, "{c:?} at {strength}");

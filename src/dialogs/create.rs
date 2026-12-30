@@ -13,6 +13,7 @@ impl App {
             return;
         };
         let (mut save, mut cancel, mut to_frame) = (false, false, false);
+        let asking = c.asking && c.typed();
         let mut new_list: Option<String> = None;
         let all_tags = self.all_tags(&c.task.tags);
         let muted = self.pal.muted;
@@ -90,7 +91,7 @@ impl App {
                 save |= editor_title(ui, &mut c.ev.title, hint, &mut c.focus);
                 // the fields below change with the kind: they fade in and the
                 // window grows or shrinks to them
-                popup_fields(ui, |outer_ui| {
+                popup_fields(ui, asking, |outer_ui| {
                     let mut morph = morph_begin(outer_ui, c.kind as u8);
                     let ui = &mut morph;
                     let label = |ui: &mut egui::Ui, t: &str| editor_label(ui, t, muted);
@@ -176,9 +177,10 @@ impl App {
                     morph_end(outer_ui, &morph);
                 });
                 ui.add_space(theme::space::TIGHT);
-                let pressed = editor_buttons(ui, Offer::default(), false);
+                let pressed = editor_buttons(ui, Offer::default(), asking);
                 save |= pressed.save;
-                cancel = pressed.cancel;
+                cancel = pressed.discard || (pressed.cancel && !c.typed());
+                c.asking = (asking || pressed.cancel) && !pressed.keep;
             });
         if let Some(name) = new_list {
             c.task.list = self.new_list(&name);

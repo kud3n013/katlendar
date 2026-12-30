@@ -914,3 +914,58 @@ fn task_actions_are_named_and_focusable_without_hover() {
         assert!(h.get_all_by_label(action).any(|n| n.is_focused()));
     }
 }
+
+/// All of a task's row answers, not its title alone, and its buttons keep
+/// what they do.
+#[test]
+fn a_task_row_is_a_target_from_end_to_end() {
+    let mut h = panel(vec2(500.0, 1400.0), true);
+    let id = |h: &Harness<'static, App>, title: &str| {
+        let t = h.state().data.tasks.iter().find(|t| t.title == title);
+        t.unwrap().id
+    };
+    let task = id(&h, "Send the invoice");
+    let name = label(&h, "Send the invoice");
+    let at = |h: &mut Harness<'static, App>, pos: egui::Pos2| {
+        h.state_mut().peek = None;
+        h.input_mut().events.push(egui::Event::PointerMoved(pos));
+        h.run_steps(2);
+        for pressed in [true, false] {
+            h.input_mut().events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+            h.run_steps(2);
+        }
+        // no double click with the next one
+        h.run_steps(40);
+        h.state().peek.as_ref().map(|p| p.of)
+    };
+    // right of the title, and among the chips under it
+    let beside = pos2(name.right() + 60.0, name.center().y);
+    let chips = pos2(name.left() + 100.0, name.bottom() + 14.0);
+    assert_eq!(at(&mut h, beside), Some(crate::PeekOf::Task(task)));
+    assert_eq!(at(&mut h, chips), Some(crate::PeekOf::Task(task)));
+    // the subtasks' chip unfolds them, and opens no card
+    let sub = pos2(name.left() + 14.0, name.bottom() + 14.0);
+    assert_eq!(at(&mut h, sub), None);
+    assert_eq!(
+        h.ctx.data(|d| d.get_temp::<bool>(ids::subtasks(task))),
+        Some(true)
+    );
+    // the tick box ticks
+    let tick = pos2(name.left() - 18.0, name.center().y);
+    assert_eq!(at(&mut h, tick), None);
+    assert!(h.state().data.task(task).unwrap().done);
+    let name = label(&h, "Write the monthly report");
+    let beside = pos2(name.right() + 60.0, name.center().y);
+    right_click(&mut h, beside);
+    assert!(item(&h, "Delete task").is_some());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    carry(&mut h, beside, beside + vec2(0.0, 40.0));
+    let report = id(&h, "Write the monthly report");
+    assert_eq!(h.state().drag_task, Some(report));
+}

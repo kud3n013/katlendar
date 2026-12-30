@@ -111,6 +111,8 @@ impl App {
         back: &mut Option<CreateKind>,
     ) -> Pressed {
         let mut p = Pressed::default();
+        let typed = !ed.frame.name.trim().is_empty();
+        let asking = typed && self.asking.contains(&crate::Editor::Frame);
         let muted = self.pal.muted;
         let win_id = if ed.from_block.is_some() {
             ids::create_popup()
@@ -169,15 +171,20 @@ impl App {
                 });
             }
             // the fields fade in and the window grows or shrinks to them
-            popup_fields(ui, |ui| {
+            popup_fields(ui, asking, |ui| {
                 let mut morph = morph_begin(ui, 2);
                 p.save = self.frame_form(&mut morph, ed, new_list);
                 morph_end(ui, &morph);
             });
             ui.add_space(theme::space::TIGHT);
-            let pressed = editor_buttons(ui, Offer::default(), false);
+            let pressed = editor_buttons(ui, Offer::default(), asking);
             p.save |= pressed.save;
-            p.cancel = pressed.cancel;
+            p.cancel = pressed.discard || (pressed.cancel && !typed);
+            if pressed.cancel && typed {
+                self.asking.insert(crate::Editor::Frame);
+            } else if pressed.keep || p.save || p.cancel {
+                self.asking.remove(&crate::Editor::Frame);
+            }
         });
         p
     }
