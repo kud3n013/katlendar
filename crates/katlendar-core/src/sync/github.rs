@@ -1,6 +1,7 @@
-//! GitHub, through its REST API, as a task list: the open issues and pull
-//! requests assigned to the person, and the pull requests that wait for
-//! their review. GitHub is only read, never written to.
+//! GitHub, through its REST API, as a task list of what the person has to
+//! do: the open issues and pull requests assigned to them, the pull requests
+//! that wait for their review, and their own that a reviewer wants changed.
+//! GitHub is only read, never written to.
 //!
 //! The person signs in to katlendar's GitHub App ([`CLIENT_ID`]) and
 //! installs it where it may look, or pastes a token they made. The app sees
@@ -19,6 +20,11 @@
 //! new here is looked at before it becomes a task, and one missing from the
 //! search is looked at before its task goes or is done. The search can also
 //! fail or be at its limit alone; what is assigned is taken in all the same.
+//!
+//! The person's own pull requests are found by a search as well. It names
+//! one as long as a reviewer's last word was to ask for changes, also after
+//! the person asked them to look again. So whether there is something to
+//! change is always read off the pull request and its reviews.
 //!
 //! An issue is known by GitHub's numeric id, which a renamed repository
 //! does not change. A moved issue is found through the redirect at its old
@@ -95,6 +101,16 @@ pub struct GitHub {
     app: bool,
     /// the person the token belongs to, once that was asked
     me: OnceCell<u64>,
+}
+
+/// What reviewers want changed in a pull request.
+#[derive(PartialEq)]
+enum Changes {
+    /// someone asked for changes and was not asked to look again
+    Wanted,
+    /// it was so once
+    Settled,
+    Never,
 }
 
 struct Reply {
@@ -477,14 +493,12 @@ impl GitHub {
         Ok(mine)
     }
 
-    /// What the search finds waiting for the person's own review, and
-    /// whether organisations were left out. The newest first, since it names
-    /// no more than 1,000. An app has to say that it looks for pull
-    /// requests, or is refused.
-    fn found(&self) -> Result<(Vec<Value>, bool), SyncError> {
-        let q = "is%3Apull-request+state%3Aopen+user-review-requested%3A%40me";
+    /// The open pull requests a search finds, and whether organisations were
+    /// left out. The newest first, since it names no more than 1,000. An app
+    /// has to say that it looks for pull requests, or is refused.
+    fn found(&self, which: &str) -> Result<(Vec<Value>, bool), SyncError> {
         self.pages(format!(
-            "{}/search/issues?q={q}&sort=created&order=desc&per_page=100",
+            "{}/search/issues?q=is%3Apull-request+state%3Aopen+{which}&sort=created&order=desc&per_page=100",
             self.base
         ))
     }
@@ -513,7 +527,7 @@ impl GitHub {
         named: &HashSet<String>,
         open: &HashSet<&str>,
     ) -> Result<(Vec<FeedTask>, bool), SyncError> {
-        let (found, partial) = self.found()?;
+        let (found, partial) = self.found("user-review-requested%3A%40me")?;
         let mut out = vec![];
         for v in &found {
             let uid = uid_of(v).ok_or_else(unread)?;
@@ -553,6 +567,60 @@ impl GitHub {
         Ok(sent >= asked)
     }
 
+    /// What reviewers want changed in `pull`, which is at `v`. Each one's
+    /// last word counts, and a dismissed review asks for nothing any more. A
+    /// comment is no such word: someone who was asked to look again and only
+    /// comments still wants the changes, and it is the author's turn again.
+    fn changes(&self, v: &Value, pull: &Value) -> Result<Changes, SyncError> {
+        let url = v["pull_request"]["url"].as_str().ok_or_else(unread)?;
+        // the oldest first
+        let (all, _) = self.pages(format!("{url}/reviews?per_page=100"))?;
+        let mut last: HashMap<u64, bool> = HashMap::new();
+        let mut is = Changes::Never;
+        for r in &all {
+            let wants = match r["state"].as_str().ok_or_else(unread)? {
+                "CHANGES_REQUESTED" => true,
+                "APPROVED" | "DISMISSED" => false,
+                _ => continue,
+            };
+            // someone whose account is gone can't be asked again
+            if let Some(who) = r["user"]["id"].as_u64() {
+                last.insert(who, wants);
+                is = Changes::Settled;
+            }
+        }
+        for (who, wants) in last {
+            if wants && !wants_review(pull, who)? {
+                is = Changes::Wanted;
+            }
+        }
+        Ok(is)
+    }
+
+    /// The person's own pull requests to change that are in neither `named`
+    /// nor `open`.
+    fn to_change(
+        &self,
+        named: &HashSet<String>,
+        open: &HashSet<&str>,
+    ) -> Result<Vec<FeedTask>, SyncError> {
+        let mut out = vec![];
+        let (found, _) = self.found("author%3A%40me+review%3Achanges_requested")?;
+        for v in found {
+            let uid = uid_of(&v).ok_or_else(unread)?;
+            if named.contains(&uid) || open.contains(uid.as_str()) {
+                continue;
+            }
+            let Some(pull) = self.pull_request(&v)? else {
+                continue;
+            };
+            if !closed(&pull)? && self.changes(&v, &pull)? == Changes::Wanted {
+                out.push(task_of(&v, false, false)?);
+            }
+        }
+        Ok(out)
+    }
+
     /// What becomes of the task for `v`, which was open here and is not
     /// named now.
     fn judge(&self, v: &Value) -> Result<Say, SyncError> {
@@ -566,9 +634,16 @@ impl GitHub {
         if v["pull_request"].is_null() {
             return Ok(Say::Goes);
         }
+        let own = v["user"]["id"].as_u64() == Some(me);
         Ok(match self.pull_request(v)? {
             None => Say::Stays,
             Some(p) if closed(&p)? => Say::Over,
+            Some(p) if own => match self.changes(v, &p)? {
+                Changes::Wanted => Say::Open,
+                // asked to look again, approved or dismissed: it was dealt with
+                Changes::Settled => Say::Over,
+                Changes::Never => Say::Goes,
+            },
             Some(p) if wants_review(&p, me)? => Say::Review,
             Some(_) if self.reviewed(v, me)? => Say::Over,
             Some(_) => Say::Goes,
@@ -659,16 +734,21 @@ impl Provider for GitHub {
             }
         }
         let open = known.iter().map(|(u, _)| u.as_str()).collect();
-        match self.to_review(&named, &open) {
-            Ok((more, left_out)) => {
-                partial |= left_out;
-                for t in more {
-                    if named.insert(t.uid.clone()) {
-                        d.tasks.push(t);
+        // whatever the second search says of what is open here already, that
+        // is looked at below
+        let own = self.to_change(&named, &open).map(|own| (own, false));
+        for found in [self.to_review(&named, &open), own] {
+            match found {
+                Ok((more, left_out)) => {
+                    partial |= left_out;
+                    for t in more {
+                        if named.insert(t.uid.clone()) {
+                            d.tasks.push(t);
+                        }
                     }
                 }
+                Err(e) => d.trouble = Some(e),
             }
-            Err(e) => d.trouble = Some(e),
         }
         for (uid, address) in &known {
             if named.contains(uid) {

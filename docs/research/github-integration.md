@@ -85,6 +85,17 @@ Requests to a team are left out.
   and whether it names pull requests of organisations left out for single
   sign-on.
 
+**Update 2026-12-28, own pull requests to change.** Built: the person's own
+pull requests join the list when a reviewer asks for changes.
+
+- `author:@me review:changes_requested` finds them, with no new permission.
+  https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests
+- Looked at in 18 public pull requests, because the docs don't say: the search
+  names one also when someone else approved, and still after the reviewer was
+  asked to look again (10 of the 18). So it can't tell when the changes are
+  dealt with. Each reviewer's last review that approves, asks for changes or
+  was dismissed does, together with `requested_reviewers`.
+
 Research notes, gathered 2026-11-20. Scope: how katlendar (a Rust/egui Linux desktop calendar and task planner,
 GPL-2.0, local-first, one JSON data file, no account of its own, blocking `ureq` on worker threads) could
 show a person's GitHub work as **tasks** and their GitHub activity as **read-only calendar events**.

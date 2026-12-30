@@ -13,7 +13,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 /// What GitHub says: title, open, mine; by number. From 100 on they are pull
-/// requests that wait for the person's review.
+/// requests that wait for the person's review. From 200 on they are the
+/// person's own, a reviewer wants changes, and the last word is whether they
+/// were asked to look again.
 type Issues = Arc<Mutex<Vec<(u64, &'static str, bool, bool)>>>;
 
 fn serve(issues: Issues) -> String {
@@ -40,6 +42,11 @@ fn serve(issues: Issues) -> String {
                     v["pull_request"] = json!({ "url": url });
                     v["requested_reviewers"] = json!([{"id": 7}]);
                 }
+                if i.0 >= 200 {
+                    v["user"] = json!({"id": 7});
+                    v["assignees"] = json!([]);
+                    v["requested_reviewers"] = if i.3 { json!([{"id": 5}]) } else { json!([]) };
+                }
                 v
             };
             let all = issues.lock().unwrap().clone();
@@ -49,13 +56,21 @@ fn serve(issues: Issues) -> String {
             } else if url.starts_with("/issues?") {
                 Value::from(
                     all.iter()
-                        .filter(|i| i.2 && i.3)
+                        .filter(|i| i.2 && i.3 && i.0 < 200)
                         .map(one)
                         .collect::<Vec<_>>(),
                 )
             } else if url.starts_with("/search/issues?") {
-                let wait: Vec<_> = all.iter().filter(|i| i.2 && i.0 >= 100).map(one).collect();
+                let ids = if url.contains("author") {
+                    200..300
+                } else {
+                    100..200
+                };
+                let of = all.iter().filter(|i| i.2 && ids.contains(&i.0));
+                let wait: Vec<_> = of.map(one).collect();
                 json!({"total_count": wait.len(), "incomplete_results": false, "items": wait})
+            } else if url.contains("/reviews?") {
+                json!([{"id": 1, "user": {"id": 5}, "state": "CHANGES_REQUESTED", "submitted_at": "2027-01-11T09:00:00Z"}])
             } else {
                 let n: u64 = url.rsplit('/').next().unwrap().parse().unwrap();
                 one(all.iter().find(|i| i.0 == n).unwrap())
@@ -408,6 +423,36 @@ fn the_timer_runs_on_while_a_review_is_assigned_too_and_ends_with_it() {
     s.sync();
     assert!(s.d.task(task).unwrap().done);
     assert_eq!(s.timer(), [What::Ended(End::Done)]);
+    assert_eq!(s.d.focus.worked.get(&task), Some(&600));
+    assert_eq!(s.note(), NOTE);
+}
+
+#[test]
+fn asking_for_a_new_review_ends_the_timer_on_ones_own_pull_request() {
+    let mut s = Both::new();
+    s.issues.lock().unwrap().push((200, "Mine", true, false));
+    s.sync();
+    let (task, _) = s.block("Mine", 60);
+    let mut r = Reminders::default();
+    assert!(r.check(&s.d, &s.utc()).is_empty());
+    s.now += Duration::minutes(51);
+    let shown = r.check(&s.d, &s.utc());
+    assert_eq!((shown.len(), shown[0].task), (1, Some(task)));
+    s.now += Duration::minutes(9);
+    assert!(matches!(s.timer()[..], [What::Work { round: 1, .. }]));
+    s.now += Duration::minutes(10);
+    s.sync();
+    assert!(s.timer().is_empty(), "the timer goes on");
+    s.issues.lock().unwrap().last_mut().unwrap().3 = true;
+    s.sync();
+    assert!(s.d.task(task).unwrap().done);
+    assert_eq!(s.timer(), [What::Ended(End::Done)]);
+    assert_eq!(s.d.focus.worked.get(&task), Some(&600));
+    // changes are wanted again: the same task, with the time worked
+    s.issues.lock().unwrap().last_mut().unwrap().3 = false;
+    s.sync();
+    assert_eq!(s.id("Mine"), task);
+    assert!(!s.d.task(task).unwrap().done);
     assert_eq!(s.d.focus.worked.get(&task), Some(&600));
     assert_eq!(s.note(), NOTE);
 }

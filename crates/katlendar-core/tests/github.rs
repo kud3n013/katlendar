@@ -26,10 +26,26 @@ struct Issue {
     pull: bool,
     /// the person's review is wanted
     asked: bool,
+    /// it is the person's own
+    own: bool,
+    /// who else is asked for a review
+    others: Vec<u64>,
     /// who sent a review, its state and when
     reviews: Vec<(u64, &'static str, String)>,
     /// who was asked for a review, and when
     asks: Vec<(u64, String)>,
+}
+
+impl Issue {
+    fn wants_changes(&self) -> bool {
+        let mut last = HashMap::new();
+        for (who, state, _) in &self.reviews {
+            if !["COMMENTED", "PENDING"].contains(state) {
+                last.insert(who, *state);
+            }
+        }
+        last.values().any(|s| *s == "CHANGES_REQUESTED")
+    }
 }
 
 /// What goes wrong with one request.
@@ -84,6 +100,7 @@ impl Fake {
             "labels": i.labels.iter().map(|l| json!({"name": l})).collect::<Vec<_>>(),
             "assignees": if i.mine { json!([{"id": 3}, {"id": ME}]) } else { json!([{"id": 3}]) },
             "body": "words of the issue",
+            "user": {"id": if i.own { ME } else { 3 }},
         });
         if i.pull {
             v["pull_request"] = json!({
@@ -131,7 +148,8 @@ impl Fake {
                 v["id"] = json!(5000 + i.id);
                 v["url"] = json!(format!("{base}{pull}"));
                 v.as_object_mut().unwrap().remove("pull_request");
-                let who: &[u64] = if i.asked { &[4, ME] } else { &[4] };
+                let mut who = i.others.clone();
+                who.extend(i.asked.then_some(ME));
                 v["requested_reviewers"] = who.iter().map(person).collect();
                 v["requested_teams"] = json!([{"id": ME}]);
                 return Some((200, v.to_string(), vec![]));
@@ -204,17 +222,24 @@ impl Fake {
         }
         if path == "/search/issues" {
             // an app that does not say which of the two it looks for is refused
-            for q in [
-                "is%3Apull-request",
-                "state%3Aopen",
-                "user-review-requested%3A%40me",
-            ] {
+            for q in ["is%3Apull-request", "state%3Aopen"] {
                 assert!(query.contains(q), "{query}");
+            }
+            let to_review = query.contains("user-review-requested%3A%40me&");
+            if !to_review {
+                assert!(query.contains("+author%3A%40me+review%3Achanges_requested&"));
             }
             let all: Vec<Value> = (self.issues.iter())
                 .filter(|i| i.pull && !self.hidden.contains(&i.repo))
                 .filter(|i| {
-                    self.still.contains(&i.id) || i.open && i.asked && !self.not_yet.contains(&i.id)
+                    let names = if to_review {
+                        i.asked
+                    } else {
+                        // someone's last word, asked to look again or not
+                        i.own && i.wants_changes()
+                    };
+                    to_review != i.own && self.still.contains(&i.id)
+                        || i.open && names && !self.not_yet.contains(&i.id)
                 })
                 .map(|i| self.json(base, i))
                 .collect();
@@ -420,6 +445,15 @@ impl App {
         });
     }
 
+    /// A reviewer says something about the person's pull request.
+    fn says(&self, id: u64, who: u64, state: &'static str) {
+        let at = self.at(id).clock();
+        self.change(id, |i| {
+            i.others.retain(|o| *o != who);
+            i.reviews.push((who, state, at));
+        });
+    }
+
     /// What is here from GitHub, in any list.
     fn all(&self) -> Vec<String> {
         let account = Some(self.d.accounts[0].id);
@@ -486,6 +520,8 @@ fn issue(id: u64, title: &str) -> Issue {
         mine: true,
         pull: false,
         asked: false,
+        own: false,
+        others: vec![4],
         reviews: vec![],
         asks: vec![],
     }
@@ -498,6 +534,17 @@ fn request(id: u64, title: &str) -> Issue {
         mine: false,
         asked: true,
         asks: vec![(ME, "2026-12-20T00:00:00Z".into())],
+        ..issue(id, title)
+    }
+}
+
+/// A pull request of the person's own.
+fn own(id: u64, title: &str) -> Issue {
+    Issue {
+        pull: true,
+        mine: false,
+        own: true,
+        others: vec![],
         ..issue(id, title)
     }
 }
@@ -1255,7 +1302,7 @@ fn the_searchs_own_limit_does_not_hold_up_what_is_assigned() {
     assert_eq!(searches(&a), before, "the search is left in peace");
     std::thread::sleep(std::time::Duration::from_millis(2100));
     a.sync();
-    assert_eq!(searches(&a), before + 1);
+    assert_eq!(searches(&a), before + 2, "reviews and own ones");
     assert!(a.d.accounts[0].error.is_none());
 }
 
@@ -1373,4 +1420,236 @@ fn a_renamed_repository_keeps_a_review_too() {
     a.planned("Two", id);
     assert!(a.task("Two").done);
     assert!(a.task("Two").notes.starts_with("[o/new-name#2]"));
+}
+
+#[test]
+fn ones_own_pull_request_comes_in_when_changes_are_wanted() {
+    let mut a = App::new(vec![issue(1, "One"), own(2, "Mine"), own(3, "Other")]);
+    a.says(3, 5, "COMMENTED");
+    a.says(3, 6, "APPROVED");
+    a.sync();
+    assert_eq!(a.all(), ["One"], "nothing to change");
+    a.says(2, 5, "CHANGES_REQUESTED");
+    a.sync();
+    assert!(a.task("Mine").tags.is_empty());
+    assert_eq!(
+        a.task("Mine").notes,
+        "[o/r#2](https://github.com/o/r/pull/2)"
+    );
+    let id = a.plan("Mine");
+    // someone else approves, and the reviewer adds a comment
+    a.says(2, 6, "APPROVED");
+    a.says(2, 5, "COMMENTED");
+    a.sync();
+    a.planned("Mine", id);
+    assert!(!a.task("Mine").done);
+    let no = a.run(Command::DeleteTask { id });
+    assert!(matches!(no, Err(Refusal::Locked { .. })));
+    for _ in 0..2 {
+        // asked to look again: done, although the search goes on naming it
+        a.change(2, |i| i.others = vec![5]);
+        for _ in 0..3 {
+            a.sync();
+            a.restart();
+            a.planned("Mine", id);
+            assert!(a.task("Mine").done);
+        }
+        // not good enough yet: the same task again
+        a.says(2, 5, "CHANGES_REQUESTED");
+        a.sync();
+        a.planned("Mine", id);
+        assert!(!a.task("Mine").done);
+    }
+    assert_eq!(a.all(), ["Mine", "One"]);
+}
+
+#[test]
+fn a_new_review_that_only_comments_makes_it_the_authors_turn_again() {
+    let mut a = App::new(vec![own(2, "Mine")]);
+    a.says(2, 5, "CHANGES_REQUESTED");
+    a.sync();
+    let id = a.plan("Mine");
+    for _ in 0..2 {
+        a.change(2, |i| i.others = vec![5]);
+        a.sync();
+        a.planned("Mine", id);
+        assert!(a.task("Mine").done);
+        // it answers the request, but takes nothing back
+        a.says(2, 5, "COMMENTED");
+        for _ in 0..2 {
+            a.sync();
+            a.restart();
+            a.planned("Mine", id);
+            assert!(!a.task("Mine").done);
+        }
+    }
+    a.says(2, 5, "APPROVED");
+    a.sync();
+    a.planned("Mine", id);
+    assert!(a.task("Mine").done);
+}
+
+#[test]
+fn changes_that_are_dealt_with_in_any_way_end_the_task() {
+    type Change = fn(&mut Issue);
+    let ways: [(&str, Change); 5] = [
+        ("merged or closed", |i| i.open = false),
+        ("asked again", |i| i.others = vec![5]),
+        ("approved without being asked", |i| {
+            i.reviews
+                .push((5, "APPROVED", "2026-12-22T00:00:00Z".into()))
+        }),
+        ("dismissed", |i| i.reviews[0].1 = "DISMISSED"),
+        ("asked again and closed", |i| {
+            (i.open, i.others) = (false, vec![5])
+        }),
+    ];
+    for (way, how) in ways {
+        let mut a = App::new(vec![own(2, "Mine")]);
+        a.says(2, 5, "CHANGES_REQUESTED");
+        a.sync();
+        let id = a.plan("Mine");
+        a.change(2, how);
+        a.sync();
+        a.sync();
+        a.planned("Mine", id);
+        assert!(a.task("Mine").done, "{way}");
+    }
+}
+
+#[test]
+fn each_of_two_reviewers_has_to_be_asked_again() {
+    let mut a = App::new(vec![own(2, "Mine")]);
+    a.says(2, 5, "CHANGES_REQUESTED");
+    a.says(2, 6, "CHANGES_REQUESTED");
+    a.sync();
+    a.change(2, |i| i.others = vec![5]);
+    a.sync();
+    assert!(!a.task("Mine").done);
+    a.change(2, |i| i.others = vec![5, 6]);
+    a.sync();
+    assert!(a.task("Mine").done);
+}
+
+#[test]
+fn ones_own_pull_request_that_is_assigned_too_is_one_task() {
+    let mut a = App::new(vec![
+        Issue {
+            mine: true,
+            ..own(2, "Mine")
+        },
+        Issue {
+            mine: true,
+            ..own(3, "Never reviewed")
+        },
+    ]);
+    let id = a.plan("Mine");
+    a.says(2, 5, "CHANGES_REQUESTED");
+    a.sync();
+    assert_eq!(a.all(), ["Mine", "Never reviewed"]);
+    // assigned, it is open until it is merged or closed
+    a.change(2, |i| i.others = vec![5]);
+    a.sync();
+    a.planned("Mine", id);
+    assert!(!a.task("Mine").done);
+    a.says(2, 5, "CHANGES_REQUESTED");
+    a.change(2, |i| i.mine = false);
+    a.change(3, |i| i.mine = false);
+    a.sync();
+    a.planned("Mine", id);
+    assert!(!a.task("Mine").done, "still to change");
+    assert_eq!(a.all(), ["Mine"]);
+    a.change(2, |i| i.others = vec![5]);
+    a.sync();
+    assert!(a.task("Mine").done);
+    // assigned again, there is something to do again
+    a.change(2, |i| i.mine = true);
+    a.sync();
+    a.planned("Mine", id);
+    assert!(!a.task("Mine").done);
+}
+
+#[test]
+fn a_late_search_or_a_lost_answer_leaves_ones_own_pull_requests_alone() {
+    let start = || {
+        let mut a = App::new(vec![issue(1, "One"), own(2, "Mine"), own(3, "New")]);
+        a.says(2, 5, "CHANGES_REQUESTED");
+        a.sync();
+        let id = a.plan("Mine");
+        a.says(3, 5, "CHANGES_REQUESTED");
+        (a, id)
+    };
+    let (mut a, id) = start();
+    a.fake.lock().unwrap().not_yet = vec![2, 3];
+    a.sync();
+    a.planned("Mine", id);
+    assert!(!a.task("Mine").done);
+    assert_eq!(a.all(), ["Mine", "One"]);
+    for fault in [
+        Fault::Status(500, &[]),
+        Fault::Status(422, &[]),
+        Fault::Html,
+        Fault::Odd,
+    ] {
+        for path in [
+            "/search/issues",
+            "/repos/o/r/pulls/3",
+            "/repos/o/r/pulls/3/reviews",
+        ] {
+            let (mut a, id) = start();
+            a.change(1, |i| i.open = false);
+            a.change(2, |i| i.others = vec![5]);
+            if path == "/search/issues" {
+                // the search for reviews, which comes first or second
+                a.fault(path, fault);
+            }
+            a.fault(path, fault);
+            a.sync();
+            assert!(a.fake.lock().unwrap().faults.is_empty(), "{path}");
+            // the list went on without the search, and the account says so
+            a.planned("Mine", id);
+            assert!(a.task("One").done && a.task("Mine").done, "{path}");
+            assert_eq!(a.all(), ["Mine", "One"]);
+            assert!(a.d.accounts[0].error.is_some());
+            assert!(a.engine.backoff.is_empty());
+            a.sync();
+            assert_eq!(a.all(), ["Mine", "New", "One"], "{path}");
+            assert!(a.d.accounts[0].error.is_none());
+        }
+        for path in [
+            "/repos/o/r/issues/2",
+            "/repos/o/r/pulls/2",
+            "/repos/o/r/pulls/2/reviews",
+        ] {
+            let (mut a, id) = start();
+            a.change(2, |i| i.others = vec![5]);
+            a.fault(path, fault);
+            a.sync();
+            a.planned("Mine", id);
+            assert!(!a.task("Mine").done, "{path}");
+            a.sync();
+            a.planned("Mine", id);
+            assert!(a.task("Mine").done, "{path}");
+        }
+    }
+    // one that GitHub won't show for a moment stays as well
+    let (mut a, id) = start();
+    a.fault("/repos/o/r/pulls/2", Fault::Status(403, &[]));
+    a.sync();
+    a.planned("Mine", id);
+    assert!(!a.task("Mine").done);
+}
+
+#[test]
+fn a_sync_searches_twice_and_no_more() {
+    let mut a = App::new(vec![issue(1, "One"), own(2, "Mine"), request(3, "Theirs")]);
+    a.says(2, 5, "CHANGES_REQUESTED");
+    a.sync();
+    a.fake.lock().unwrap().log.clear();
+    a.sync();
+    let f = a.fake.lock().unwrap();
+    let to = |p: &str| f.log.iter().filter(|l| l.starts_with(p)).count();
+    assert_eq!((to("/search"), to("/issues?")), (2, 1));
+    // the issue, the pull request and its reviews, for the one to change
+    assert_eq!(to("/repos/"), 3);
 }
