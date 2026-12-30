@@ -1283,12 +1283,10 @@ impl App {
         if resp.drag_started_by(PointerButton::Primary) {
             if let Some(o) = ui.input(|i| i.pointer.press_origin()) {
                 // a skipped event is drawn over, not moved
-                if let Some(it) = hit(o).filter(|it| {
-                    !self
-                        .data
-                        .event(it.id)
-                        .is_some_and(|e| e.skipped || self.data.locked(e).is_some())
-                }) {
+                let on = hit(o).filter(|it| !self.data.event(it.id).is_some_and(|e| e.skipped));
+                if on.is_some_and(|it| self.refuse_remote(&ctx, it.id)) {
+                    // it stays, and the message says why
+                } else if let Some(it) = on {
                     let id = it.id;
                     let resize = o.y > it.rect.bottom() - 6.0;
                     self.snapshot();
@@ -1322,10 +1320,24 @@ impl App {
                 }
             }
         }
+        // over the task panel, or a list folded out of it, a block is not on
+        // the calendar: it shows where it was, and let go there it stays
+        let off = ctx.input(|i| i.pointer.latest_pos()).is_some_and(|q| {
+            self.over_flyer(q)
+                || match p.sidebar_side {
+                    PanelSide::Left => q.x < rect.left(),
+                    PanelSide::Right => q.x > rect.right(),
+                }
+        });
         if resp.dragged_by(PointerButton::Primary) {
             if let Some(pos) = resp.interact_pointer_pos() {
                 let t = pos_to(pos);
                 match &mut self.drag {
+                    Some(Drag::Move { id, .. }) if off => {
+                        let id = *id;
+                        self.block_home(id);
+                        ctx.set_cursor_icon(egui::CursorIcon::NoDrop);
+                    }
                     Some(Drag::Move { id, grab_min }) => {
                         let ns = snap_dt(t - Duration::minutes(*grab_min), snap, 0);
                         // its buffers stop at another event's, never over them
@@ -1378,7 +1390,7 @@ impl App {
                     ui.scroll_with_delta(vec2(0.0, push * 14.0 * dt));
                     ctx.request_repaint();
                 }
-                if matches!(self.drag, Some(Drag::Move { .. })) {
+                if matches!(self.drag, Some(Drag::Move { .. })) && !off {
                     let dir = if pos.x > view.right() - zone {
                         1
                     } else if pos.x < x0 + zone {
@@ -1413,6 +1425,18 @@ impl App {
             }
         }
         if resp.drag_stopped() {
+            let held = match self.drag {
+                Some(Drag::Move { id, .. } | Drag::Resize { id }) => Some(id),
+                _ => None,
+            };
+            if off && matches!(self.drag, Some(Drag::Move { .. })) {
+                self.put_back();
+            } else if let Some(name) = held.and_then(|id| self.session_kept_out(id)) {
+                self.put_back();
+                self.warn(&ctx, trf("“{}” keeps other tasks out", &[&name]));
+            }
+        }
+        if resp.drag_stopped() {
             match self.drag.take() {
                 Some(Drag::Create { mut draft, .. }) => {
                     draft.id = self.data.new_id();
@@ -1432,16 +1456,6 @@ impl App {
                         anchor,
                         self.data.default_list(),
                     ));
-                }
-                Some(Drag::Move { id, .. }) | Some(Drag::Resize { id })
-                    if self.session_kept_out(id).is_some() =>
-                {
-                    // back to where it was: the drag began with a snapshot
-                    let name = self.session_kept_out(id).unwrap_or_default();
-                    if let Some(d) = self.drop_step() {
-                        self.data = d;
-                    }
-                    self.warn(&ctx, trf("“{}” keeps other tasks out", &[&name]));
                 }
                 Some(Drag::Move { id, .. }) => {
                     let sched = self

@@ -1900,6 +1900,41 @@ impl App {
         }
     }
 
+    /// Whether something is held that Escape puts back: a block, a new one
+    /// being drawn, or a task.
+    pub fn is_dragging(&self) -> bool {
+        self.drag.is_some() || self.drag_task.is_some()
+    }
+
+    /// Ends a drag as if it had not begun. A block goes back to its time, on
+    /// a page that shows it, and what else changed in the meantime stays.
+    pub fn put_back(&mut self) {
+        self.drag_task = None;
+        self.drag_due = None;
+        let Some(Drag::Move { id, .. } | Drag::Resize { id }) = self.drag.take() else {
+            return;
+        };
+        self.block_home(id);
+        self.drop_step();
+        self.commit();
+        let day = self.data.event(id).map(|e| e.start.date());
+        if let Some(day) = day.filter(|d| !self.visible_days().contains(d)) {
+            self.anchor = day;
+        }
+    }
+
+    /// Shows a block being dragged where it was when the drag began.
+    pub fn block_home(&mut self, id: u64) {
+        // the drag began with a snapshot
+        let was = self.undo.last().and_then(|d| d.event(id));
+        let Some((start, end)) = was.map(|e| (e.start, e.end)) else {
+            return;
+        };
+        if let Some(e) = self.data.event_mut(id) {
+            (e.start, e.end) = (start, end);
+        }
+    }
+
     /// True (with a message) when the event belongs to a subscribed calendar.
     pub fn refuse_remote(&mut self, ctx: &egui::Context, id: u64) -> bool {
         if let Some(why) = self.data.event(id).and_then(|e| self.data.locked(e)) {
