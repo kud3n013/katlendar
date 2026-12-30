@@ -2,10 +2,12 @@
 //! actions on the calendar that the views and commands share.
 
 use crate::api::{Command, Outcome, Refusal};
+use crate::ipc::Shown;
 use crate::model::*;
 use crate::*;
 use chrono::{Datelike, Duration, Local, Months, NaiveDate, NaiveDateTime};
 use eframe::egui;
+use katlendar_core::reminders::About;
 use std::path::PathBuf;
 
 /// How long after a task was let go on the calendar, in minutes, letting it
@@ -613,9 +615,10 @@ pub struct App {
     pub fresh_window: bool,
     /// a command to run once the window opens again from the tray
     pub after_open: Option<Cmd>,
-    /// Katlendar was opened again while something here was being edited,
-    /// so this window comes to the front instead of making way; with the
-    /// new copy's leave to come forward (Wayland's activation token)
+    /// This window is to come to the front: Katlendar was opened again
+    /// while something here was being edited, or another program asked to
+    /// see an event or a task; with that program's leave to come forward
+    /// (Wayland's activation token)
     pub come_forward: Option<Option<String>>,
     /// the window's size, so it opens again from the tray as it was
     pub window_size: Option<egui::Vec2>,
@@ -2120,12 +2123,20 @@ impl App {
         };
         let mut changed = false;
         let mut handover = None;
+        let mut forward = None;
         let result = loop {
             let handled = server.poll(|request| match request {
                 crate::ipc::Request::Handover { token } => {
                     let granted = !self.editing();
                     handover = Some((granted, token));
                     crate::ipc::Response::Handover { granted }
+                }
+                crate::ipc::Request::Show { item, token } => {
+                    let shown = self.show_item(item);
+                    if shown != Shown::NotFound {
+                        forward = Some(token);
+                    }
+                    crate::ipc::Response::Show { shown }
                 }
                 crate::ipc::Request::Run { command, now } => {
                     let result = self.act_at(command, now);
@@ -2158,15 +2169,50 @@ impl App {
                 self.save();
                 self.quit(ctx);
             }
-            Some((false, token)) => {
-                self.come_forward = Some(token);
-                ctx.request_repaint();
-            }
+            Some((false, token)) => forward = Some(token),
             None => {}
+        }
+        if forward.is_some() {
+            self.come_forward = forward;
+            ctx.request_repaint();
         }
         // the change and its toast are drawn as soon as the window is
         if changed {
             ctx.request_repaint();
+        }
+    }
+
+    /// Opens the editor of an event or a task that another program asked to
+    /// see, with an event's day and hour on the calendar behind it. The
+    /// caller brings the window forward. Nothing being typed is lost: an
+    /// editor with changes asks about them first, as for a click, and a new
+    /// block being filled in stays.
+    pub fn show_item(&mut self, item: About) -> Shown {
+        let found = match item {
+            About::Event(id) => self.data.event(id).is_some(),
+            About::Task(id) => self.data.task(id).is_some(),
+        };
+        if !found {
+            return Shown::NotFound;
+        }
+        if self.block_window_open() {
+            return Shown::Busy;
+        }
+        let which = match item {
+            About::Event(id) => {
+                self.bring_in_view(id);
+                self.edit_event(id);
+                Editor::Event
+            }
+            About::Task(id) => {
+                self.edit_task(id);
+                Editor::Task
+            }
+        };
+        if self.waiting.contains_key(&which) {
+            Shown::Asking
+        } else {
+            Shown::Opened
         }
     }
 

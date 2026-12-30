@@ -8,6 +8,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+/// Keeps the tests that point XDG_RUNTIME_DIR at a socket of their own
+/// apart: `cargo test` runs them side by side in one process.
+static RUNTIME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn root(label: &str) -> std::path::PathBuf {
     let n = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -91,6 +95,7 @@ fn collections_mark_the_read_only_ones() {
 
 #[test]
 fn cli_uses_live_gui_ipc_when_endpoint_is_present() {
+    let _lock = RUNTIME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = root("ipc");
     let runtime = root.join("runtime");
     std::fs::create_dir_all(&runtime).unwrap();
@@ -195,5 +200,68 @@ fn focus_is_controlled_and_watched() {
 
     watch.kill().unwrap();
     let _ = watch.wait();
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// `show` says by its exit code whether the item is open, and whether a
+/// Katlendar has to be started for it.
+#[test]
+fn show_reports_what_came_of_it() {
+    let _lock = RUNTIME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    use katlendar_core::{ipc::Shown, reminders::About};
+    let root = root("show");
+    let runtime = root.join("runtime");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let cli = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_katlendar-cli"));
+        command
+            .args(["--json", "show"])
+            .args(args)
+            .env("XDG_RUNTIME_DIR", &runtime)
+            .env("XDG_ACTIVATION_TOKEN", "leave")
+            .stdout(Stdio::piped());
+        command
+    };
+    let read = |output: std::process::Output| -> (Option<i32>, serde_json::Value) {
+        let value = serde_json::from_slice(&output.stdout).unwrap();
+        (output.status.code(), value)
+    };
+    let (code, said) = read(cli(&["event", "5"]).output().unwrap());
+    assert_eq!((code, &said["ok"]), (Some(5), &false.into()));
+
+    std::env::set_var("XDG_RUNTIME_DIR", &runtime);
+    let mut server = Server::bind_with_timeout(std::time::Duration::from_secs(2)).unwrap();
+    for (shown, code, ok) in [
+        (Some(Shown::Opened), 0, true),
+        (Some(Shown::Asking), 0, true),
+        (Some(Shown::Busy), 4, false),
+        (Some(Shown::NotFound), 4, false),
+        // an older window
+        (None, 3, false),
+    ] {
+        let child = cli(&["task", "5"]).spawn().unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while std::time::Instant::now() < until
+            && !server
+                .poll(|request| {
+                    assert!(matches!(
+                        request,
+                        Request::Show { item: About::Task(5), token: Some(t) } if t == "leave"
+                    ));
+                    match shown {
+                        Some(shown) => Response::Show { shown },
+                        None => Response::Error {
+                            message: "unknown variant `show`, expected one of `run`, `ask`".into(),
+                        },
+                    }
+                })
+                .unwrap()
+        {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let (got, said) = read(child.wait_with_output().unwrap());
+        assert_eq!(got, Some(code), "{shown:?}: {said}");
+        assert_eq!(said["ok"], ok, "{shown:?}: {said}");
+    }
     let _ = std::fs::remove_dir_all(root);
 }

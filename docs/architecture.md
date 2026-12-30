@@ -62,6 +62,8 @@ src/                    the egui app: window state and drawing
                         of their own, and collections.rs holds Active
                         calendars beside Task lists
   set_aside.rs          the notice that a file could not be read at the start
+  activate.rs           brings the open window forward on Wayland with
+                        another program's leave
   maps/                 map pictures, the map, place search and the picker
   notify/               shows a system notification and hears what was
                         pressed, a file for each system; knows nothing of
@@ -163,6 +165,13 @@ its back would lose.
   or a `Query`, and the answer is the `Outcome`, `Refusal` or `Answer`. A
   command that comes this way takes the same undo and save path as a click.
   It is answered while the window is hidden too.
+- **Two requests are for the window itself:** `Handover`, sent by a second
+  copy as it opens, and `Show`, which brings the window forward with the
+  editor of one event or task open (`katlendar-cli show`). They are no
+  `Command` or `Query`, as they neither change nor read the data, and nothing
+  stands in for them without a window. Each carries the caller's leave to
+  bring a window forward on Wayland (an activation token). A window that
+  opens takes it through winit; one that is open, through `src/activate.rs`.
 - **The client.** The command line and the MCP server go through
   `agent::Client`. It asks the window first. Only when there is no window to
   reach does it open the data itself, through `store::Store`: take the same
