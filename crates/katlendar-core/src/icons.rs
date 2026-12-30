@@ -1,5 +1,7 @@
 //! Glyphs of the icon font (assets/tabler/tabler.ttf), which has Tabler's
-//! drawings; the comment behind each is its name there.
+//! drawings; the comment behind each is its name there. calendar-tick,
+//! chevrons-inward, cloud-reload, stack-open and stopwatch-off are not Tabler's
+//! but drawn in assets/tabler/build.py, to be read at small sizes.
 //!
 //! The code points are the app's own, and what each stands for never changes:
 //! a task list's icon is saved as one, and an older Katlendar reads the same
@@ -15,7 +17,7 @@ pub const CHEVRON_RIGHT: &str = "\u{e06f}"; // chevron-right
 pub const CHEVRON_DOWN: &str = "\u{e06d}"; // chevron-down
 pub const CHEVRON_UP: &str = "\u{e070}"; // chevron-up
 pub const REFRESH: &str = "\u{e145}"; // refresh
-pub const RESYNC: &str = "\u{e6e3}"; // cloud-download
+pub const RESYNC: &str = "\u{e6e3}"; // cloud-reload
 pub const SETTINGS: &str = "\u{e154}"; // settings
 pub const PLUS: &str = "\u{e13d}"; // plus
 pub const MINUS: &str = "\u{e11c}"; // minus
@@ -25,7 +27,7 @@ pub const TERMINAL: &str = "\u{e181}"; // terminal
 pub const CALENDAR: &str = "\u{e063}"; // calendar
 pub const CALENDAR_DAYS: &str = "\u{e2b9}"; // calendar-week
 pub const CALENDAR_PLUS: &str = "\u{e2bc}"; // calendar-plus
-pub const CALENDAR_CHECK: &str = "\u{e2b7}"; // calendar-check
+pub const CALENDAR_CHECK: &str = "\u{e2b7}"; // calendar-tick
 pub const SHUFFLE: &str = "\u{e15e}"; // arrows-shuffle
 pub const UNDO: &str = "\u{e2a1}"; // arrow-back-up
 pub const COPY: &str = "\u{e09e}"; // copy
@@ -39,7 +41,7 @@ pub const SUN: &str = "\u{e178}"; // sun
 pub const CHECK: &str = "\u{e06c}"; // check
 pub const X: &str = "\u{e1b2}"; // x
 pub const TIMER: &str = "\u{e1e0}"; // stopwatch
-pub const TIMER_OFF: &str = "\u{e249}"; // clock-off
+pub const TIMER_OFF: &str = "\u{e249}"; // stopwatch-off
 pub const PLAY: &str = "\u{e13c}"; // player-play
 pub const PAUSE: &str = "\u{e12e}"; // player-pause
 pub const SKIP_FORWARD: &str = "\u{e160}"; // player-skip-forward
@@ -57,14 +59,14 @@ pub const TAG: &str = "\u{e17f}"; // tag
 pub const SLIDERS: &str = "\u{e29a}"; // adjustments-horizontal
 pub const SQUARE_CHECK: &str = "\u{e559}"; // square-check
 pub const CHEVRONS_RIGHT: &str = "\u{e073}"; // chevrons-right
-pub const CHEVRONS_DOWN_UP: &str = "\u{e228}"; // fold
-pub const CHEVRONS_UP_DOWN: &str = "\u{e211}"; // separator-horizontal
+pub const CHEVRONS_DOWN_UP: &str = "\u{e228}"; // chevrons-inward
+pub const CHEVRONS_UP_DOWN: &str = "\u{e211}"; // selector
 pub const ARROW_RIGHT: &str = "\u{e049}"; // arrow-right
 pub const CLOCK: &str = "\u{e087}"; // clock
 pub const PALETTE: &str = "\u{e1dd}"; // palette
 pub const BLEND: &str = "\u{e59c}"; // blend-mode
 pub const GRIP: &str = "\u{e0eb}"; // grip-vertical
-pub const PEN: &str = "\u{e172}"; // edit
+pub const PEN: &str = "\u{e172}"; // pencil
 pub const BAN: &str = "\u{e051}"; // ban
 pub const ALERT: &str = "\u{e193}"; // alert-triangle
 pub const DOWNLOAD: &str = "\u{e0b2}"; // download
@@ -72,7 +74,7 @@ pub const MAP: &str = "\u{e110}"; // map
 pub const MAP_PIN: &str = "\u{e111}"; // map-pin
 pub const EXTERNAL_LINK: &str = "\u{e0b9}"; // external-link
 pub const BOOK_OPEN: &str = "\u{e05f}"; // book
-pub const LAYERS: &str = "\u{e529}"; // stack-2
+pub const LAYERS: &str = "\u{e529}"; // stack-open
 pub const COPY_PLUS: &str = "\u{e3fd}"; // copy-plus
 pub const CALENDAR_X: &str = "\u{e2bf}"; // calendar-x
 pub const LOCK: &str = "\u{e10b}"; // lock
