@@ -41,6 +41,7 @@ pub enum Cmd {
     Prefs,
     Shortcuts,
     Refresh,
+    Resync,
     Quit,
 }
 
@@ -95,6 +96,12 @@ pub const COMMANDS: &[(Cmd, &str, &str, &str)] = &[
         Cmd::Refresh,
         later("Refresh your calendars"),
         "R",
+        later("Calendar view"),
+    ),
+    (
+        Cmd::Resync,
+        later("Re-sync your calendars from scratch"),
+        "",
         later("Calendar view"),
     ),
     (
@@ -264,6 +271,7 @@ impl Cmd {
             Cmd::Prefs => "settings",
             Cmd::Shortcuts => "shortcuts",
             Cmd::Refresh => "refresh",
+            Cmd::Resync => "resync",
             Cmd::Quit => "quit",
         }
     }
@@ -533,6 +541,13 @@ impl App {
                     self.say(ctx, tr("Refreshing calendars…"), false);
                 }
             }
+            Cmd::Resync => {
+                if self.sync_again(ctx) == 0 {
+                    self.warn(ctx, tr("No subscribed calendars or accounts to refresh"));
+                } else {
+                    self.say(ctx, tr("Reading all your calendars again…"), false);
+                }
+            }
             Cmd::Quit => self.quit(ctx),
         }
     }
@@ -611,8 +626,10 @@ impl App {
                 return self.run(ctx, c);
             }
         }
-        // a place picker over the window closes first
-        if pressed(Key::Escape) && !crate::maps::picker::is_open(ctx) {
+        // a place picker over the window closes first, and so does an open
+        // list of calendars or task lists, after its search is emptied
+        let first = crate::maps::picker::is_open(ctx) || crate::choices::is_open(ctx);
+        if pressed(Key::Escape) && !first {
             if self.command_bar.take().is_some() {
             } else if self.new_task_open {
                 self.new_task_open = false;

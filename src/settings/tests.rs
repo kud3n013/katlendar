@@ -451,12 +451,14 @@ fn colour_priority_moves_without_dragging() {
 fn settings_are_found_by_other_words_too() {
     let names = |q: &str| -> Vec<&str> {
         let w = search_words(q);
-        let hit = |a: &&(&str, &str)| search_hit(&w, &[a.0, a.1]);
+        let hit = |a: &&(&str, &str)| found_in(&w, &[a.0, a.1]);
         ALSO.iter().filter(hit).map(|a| a.0).collect()
     };
     assert_eq!(names("dark"), ["Theme"]);
     assert!(names("accent").contains(&"Main colour"));
-    assert!(names("main color").contains(&"Main colour"));
+    for q in ["main color", "main colou", "main colour"] {
+        assert!(names(q).contains(&"Main colour"), "{q}");
+    }
     assert_eq!(names("zoom"), ["Size"]);
 }
 

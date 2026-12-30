@@ -672,6 +672,9 @@ impl App {
                 p.geo = Some(geo);
             }
         }
+        if let Some(n) = testaid::get().calendars.filter(|_| shot.is_some()) {
+            testaid::many_calendars(&mut data, n);
+        }
         // for screenshots of the settings: a signed-in account to look at
         if shot.is_some() && testaid::get().demo_account {
             data.accounts.push(Account {

@@ -200,7 +200,7 @@ impl App {
         let look = self.pick_look();
         let cal_color = self.data.calendar_color(ed.frame.calendar);
         let all_tags = self.all_tags(&ed.frame.filter.tags);
-        let lists = self.list_items(false);
+        let lists = Choices::lists(&self.data, false);
         let hour12 = self.data.prefs.hour12;
         let save = editor_title(
             ui,
@@ -213,13 +213,8 @@ impl App {
         };
         editor_grid(ui, "framegrid", |ui| {
             label(ui, tr("Calendar"));
-            calendar_pick(
-                ui,
-                "fcal",
-                self.data.calendars.iter().filter(|c| c.is_local()),
-                self.data.calendar(ed.frame.calendar),
-                &mut ed.frame.calendar,
-            );
+            let calendars = Choices::calendars(&self.data, Calendar::is_local);
+            calendars.dropdown(ui, "fcal", None, &mut ed.frame.calendar);
             ui.end_row();
 
             label(ui, tr("Colour"));
@@ -302,22 +297,8 @@ impl App {
         editor_grid(ui, "framefilter", |ui| {
             label(ui, tr("Lists"));
             ui.horizontal(|ui| {
-                let items: Vec<(String, egui::Color32, bool)> = lists
-                    .iter()
-                    .map(|(id, text, col)| (text.clone(), *col, ed.frame.filter.lists.contains(id)))
-                    .collect();
-                if let Some(i) = pick_many(ui, "flists", tr("No list"), &items) {
-                    if i == CLEAR {
-                        ed.frame.filter.lists.clear();
-                    } else {
-                        let id = lists[i].0;
-                        if items[i].2 {
-                            ed.frame.filter.lists.retain(|l| *l != id);
-                        } else {
-                            ed.frame.filter.lists.push(id);
-                        }
-                    }
-                }
+                let picked = &mut ed.frame.filter.lists;
+                lists.dropdown_many(ui, "flists", tr("No list"), picked);
                 if let Some(name) = add_button(ui, "flist", tr("New list")) {
                     *new_list = Some(name);
                 }

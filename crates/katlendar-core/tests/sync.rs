@@ -690,3 +690,104 @@ fn reminders_of_events_kept_from_before_come_in_once() {
         (&[30][..], "my own")
     );
 }
+
+/// Asked to read everything again, the next pull of a calendar and of a
+/// task list goes without what was kept of the last one. It stays asked
+/// for through a pull that was under way and through one that failed.
+#[test]
+fn everything_is_read_again_when_asked() {
+    use std::sync::{Arc, Mutex};
+    #[derive(Default)]
+    struct Log {
+        asked: Vec<(String, bool)>,
+        down: bool,
+    }
+    struct Server(Arc<Mutex<Log>>);
+    impl Server {
+        fn read(
+            &self,
+            cal: &sync::RemoteCalendar,
+            state: Option<&str>,
+        ) -> Result<sync::Delta, sync::SyncError> {
+            let mut log = self.0.lock().unwrap();
+            let whole = (state, &cal.ctag, &cal.labels_state) == (None, &None, &None);
+            log.asked.push((cal.id.clone(), whole));
+            if log.down {
+                return Err(sync::SyncError::Other("down".into()));
+            }
+            Ok(sync::Delta {
+                full: state.is_none(),
+                state: Some("s".into()),
+                ctag: Some("7".into()),
+                ..Default::default()
+            })
+        }
+    }
+    impl sync::Provider for Server {
+        fn list_calendars(&mut self) -> Result<Vec<sync::RemoteCalendar>, sync::SyncError> {
+            let named = |id: &str, tasks: bool| sync::RemoteCalendar {
+                id: id.into(),
+                name: id.into(),
+                events: !tasks,
+                tasks,
+                ..Default::default()
+            };
+            Ok(vec![named("work", false), named("todo", true)])
+        }
+        fn pull(
+            &mut self,
+            cal: &sync::RemoteCalendar,
+            state: Option<&str>,
+            _now: NaiveDateTime,
+        ) -> Result<sync::Delta, sync::SyncError> {
+            self.read(cal, state)
+        }
+        fn pull_tasks(
+            &mut self,
+            cal: &sync::RemoteCalendar,
+            state: Option<&str>,
+            _now: NaiveDateTime,
+        ) -> Result<sync::Delta, sync::SyncError> {
+            self.read(cal, state)
+        }
+    }
+    let mut d = data();
+    let account = d.new_id();
+    d.accounts.push(Account {
+        id: account,
+        ..Default::default()
+    });
+    let log = Arc::new(Mutex::new(Log::default()));
+    let server = log.clone();
+    let mut engine = SyncEngine {
+        connect: Some(Arc::new(move |_| Ok(Box::new(Server(server.clone()))))),
+        ..Default::default()
+    };
+    let asked = || std::mem::take(&mut log.lock().unwrap().asked);
+    let both = |whole| [("work".to_string(), whole), ("todo".to_string(), whole)];
+
+    engine.sync_now(&mut d, now());
+    assert_eq!(asked(), both(true), "the first read");
+    engine.sync_now(&mut d, now());
+    assert_eq!(asked(), both(false));
+
+    // asked for while a pull is on its way: that one is not it
+    let under_way = engine.pull(&mut d, account, now()).unwrap();
+    engine.read_again(&d);
+    let reports = std::cell::RefCell::new(vec![]);
+    under_way.run(&|r| reports.borrow_mut().push(r));
+    for r in reports.into_inner() {
+        engine.take(&mut d, r, now(), 0.0);
+    }
+    assert_eq!(asked(), both(false));
+    // nor is one that fails
+    log.lock().unwrap().down = true;
+    engine.sync_now(&mut d, now());
+    log.lock().unwrap().down = false;
+    assert_eq!(asked(), both(true));
+    engine.sync_now(&mut d, now());
+    assert_eq!(asked(), both(true));
+    // once it worked, only what changed is asked for again
+    engine.sync_now(&mut d, now());
+    assert_eq!(asked(), both(false));
+}

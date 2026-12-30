@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 
 const NS: &str = r#"xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav""#;
 
-/// A CalDAV server as far as these tests need it: it has no change tags, so
-/// each sync reads everything.
+/// A CalDAV server as far as these tests need it: it has no change tags
+/// unless `tag` is set, so each sync reads everything.
 #[derive(Default)]
 pub struct Dav {
     /// address, and whether it holds tasks rather than events
@@ -19,6 +19,9 @@ pub struct Dav {
     pub broken: Option<&'static str>,
     /// what it was asked to write or delete, as "PUT /address"
     pub writes: Vec<String>,
+    /// the change tag of every collection; the same one means that nothing
+    /// changed, and what they hold is not read
+    pub tag: Option<&'static str>,
 }
 
 impl Dav {
@@ -87,7 +90,14 @@ impl Dav {
                 }));
                 all(parts)
             }
-            "PROPFIND" => all(vec![found(url, String::new())]),
+            "PROPFIND" => {
+                let tag = |t| {
+                    format!(
+                        "<cs:getctag xmlns:cs=\"http://calendarserver.org/ns/\">{t}</cs:getctag>"
+                    )
+                };
+                all(vec![found(url, self.tag.map(tag).unwrap_or_default())])
+            }
             "REPORT" => {
                 let kind = if body.contains("VTODO") {
                     "BEGIN:VTODO"
