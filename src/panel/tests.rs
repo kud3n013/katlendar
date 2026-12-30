@@ -304,6 +304,17 @@ fn a_carried_subtask_makes_room_where_it_lands() {
     near(now[0], was[0]);
     near(now[1], was[1]);
     near(now[3], was[3]);
+    // with Escape it goes back, and what was chosen stays so
+    let notes = h.state().data.task(id).unwrap().notes.clone();
+    let from = label(&h, "a one").center();
+    h.state_mut().selected = Some(1);
+    carry(&mut h, from, from + vec2(0.0, 80.0));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    let_go(&mut h, from + vec2(0.0, 80.0));
+    assert_eq!(h.state().data.task(id).unwrap().notes, notes);
+    assert_eq!(h.state().selected, Some(1));
+    near(top(&h, "a one"), now[1]);
     // carried to its own place it stays, and the text is as it was
     let notes = h.state().data.task(id).unwrap().notes.clone();
     let from = label(&h, "a one").center();

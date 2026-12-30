@@ -272,8 +272,8 @@ impl App {
             [Item {
                 about: About::Event(id),
                 ..
-            }] if self.data.event(*id).is_some() => self.turn_to_event(*id),
-            _ => self.turn_to(Self::now()),
+            }] if self.data.event(*id).is_some() => self.bring_in_view(*id),
+            _ => self.look_at(Self::now()),
         }
         if let [one] = items {
             match one.about {
@@ -282,23 +282,6 @@ impl App {
                 _ => {}
             }
         }
-    }
-
-    /// Turns the calendar to the day and hour of an event.
-    pub fn turn_to_event(&mut self, id: u64) {
-        let Some(e) = self.data.event(id) else { return };
-        self.turn_to(match e.all_day {
-            true => e.start.date().and_time(Self::now().time()),
-            false => e.start,
-        });
-    }
-
-    /// Turns the calendar to `at`: its day, scrolled to its hour.
-    fn turn_to(&mut self, at: chrono::NaiveDateTime) {
-        self.anchor_to(at.date());
-        let p = &self.data.prefs;
-        let min = opening_scroll_min(at) - p.grid_start_h * 60;
-        self.scroll_to = Some((min as f32 / 60.0 * p.hour_height()).max(0.0));
     }
 
     /// Shows a made-up reminder, to see how they look.

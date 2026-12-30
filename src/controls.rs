@@ -504,6 +504,30 @@ impl Reorder {
         self.held
     }
 
+    /// Whether a row of any such list is being dragged. Escape is then the
+    /// list's own.
+    pub fn is_held(ctx: &egui::Context) -> bool {
+        let seen = ctx.data(|d| d.get_temp::<(egui::ViewportId, u64)>(crate::ids::reordering()));
+        // each window counts its own frames
+        seen.is_some_and(|(w, f)| w == ctx.viewport_id() && f + 1 >= ctx.cumulative_frame_nr())
+    }
+
+    /// Whether Escape was pressed while a row is held: it is let go and
+    /// nothing moves.
+    pub fn given_up(&mut self, ui: &egui::Ui) -> bool {
+        if self.held.is_none() || self.posed {
+            return false;
+        }
+        let seen = (ui.ctx().viewport_id(), ui.ctx().cumulative_frame_nr());
+        ui.data_mut(|d| d.insert_temp(crate::ids::reordering(), seen));
+        let esc = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if esc {
+            self.held = None;
+            ui.data_mut(|d| d.remove_temp::<usize>(self.id));
+        }
+        esc
+    }
+
     /// While a row is held: the gap between rows it is over, and how far to
     /// the side it was carried. None once it is let go.
     pub fn carried(&self, ui: &egui::Ui) -> Option<(usize, f32)> {

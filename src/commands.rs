@@ -583,6 +583,13 @@ impl App {
         }
         let (cmd_mod, shift) = ctx.input(|i| (i.modifiers.command, i.modifiers.shift));
         let pressed = |k: Key| ctx.input(|i| i.key_pressed(k));
+        // Escape first puts back what is held, and does nothing else
+        if pressed(Key::Escape) && self.is_dragging() {
+            return self.put_back();
+        }
+        if pressed(Key::Escape) && crate::controls::Reorder::is_held(ctx) {
+            return;
+        }
         let hit = |b: &KeyBind| b.ctrl == cmd_mod && b.shift == shift && pressed(b.key);
         let bound: Vec<(Cmd, Vec<KeyBind>)> =
             COMMANDS.iter().map(|c| (c.0, self.binds(c.0))).collect();

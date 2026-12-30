@@ -719,7 +719,9 @@ impl<'a> Rows<'a> {
             });
             row.into_iter().for_each(|row| self.order.hold(row));
         }
-        if let Some(row) = self.order.held() {
+        if self.order.given_up(ui) {
+            self.rest();
+        } else if let Some(row) = self.order.held() {
             let from = self.shown.get(row).map(|r| r.0);
             match (from, self.order.carried(ui)) {
                 (Some(from), Some((slot, aside))) => self.carry(ui, from, slot, aside),

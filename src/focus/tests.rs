@@ -205,6 +205,33 @@ fn a_narrow_header_gives_the_bar_a_row_of_its_own() {
     }
 }
 
+/// The round goes on when the block gets longer, so the bar says when the
+/// planned time ends; and a new start begins the round again.
+#[test]
+fn the_bar_shows_a_block_that_was_changed() {
+    let mut app = app_with_block(0, 60);
+    app.focus_tick(&ctx());
+    let mut h = harness(app, 1200.0);
+    let ends = |h: &Harness<'static, App>| {
+        let app = h.state();
+        let end = app.data.event(700).unwrap().end;
+        format!("ends {}", app.data.prefs.fmt_time(end.time()))
+    };
+    let before = ends(&h);
+    h.get_by_label_contains(&before);
+    h.state_mut().data.event_mut(700).unwrap().end += chrono::Duration::minutes(45);
+    h.run_steps(3);
+    assert_ne!(ends(&h), before);
+    h.get_by_label_contains(&ends(&h));
+
+    let left = h.state().focus_now().left_s;
+    let e = h.state_mut().data.event_mut(700).unwrap();
+    e.start -= chrono::Duration::minutes(10);
+    h.state_mut().focus_tick(&ctx());
+    let gone = left - h.state().focus_now().left_s;
+    assert!((598..=602).contains(&gone), "{gone}");
+}
+
 #[test]
 fn only_what_just_happened_is_news() {
     let mut app = app_with_block(0, 120);

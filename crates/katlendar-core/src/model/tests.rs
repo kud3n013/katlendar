@@ -3119,3 +3119,52 @@ fn what_leaves_with_an_account_is_counted_as_it_goes() {
     // asking changes nothing
     assert!(d.account(50).is_some() && d.calendar(53).is_some());
 }
+
+#[test]
+fn a_search_finds_the_next_of_a_repeat_and_what_is_near_first() {
+    let now = NaiveDate::from_ymd_opt(2026, 12, 30)
+        .unwrap()
+        .and_hms_opt(10, 0, 0)
+        .unwrap();
+    let ev = |id: u64, title: &str, hours: i64| Event {
+        id,
+        title: title.into(),
+        start: now + Duration::hours(hours),
+        end: now + Duration::hours(hours + 1),
+        ..Default::default()
+    };
+    let mut d = Data::sample(now.date());
+    d.events.clear();
+    // a weekly one of this app, one from a server, and single ones
+    for week in -3..=3 {
+        let mut e = ev((10 + week) as u64, "Team sync", week * 168 + 2);
+        e.series = Some(1);
+        d.events.push(e);
+        let mut e = ev((20 + week) as u64, "Sync notes", week * 168 - 30);
+        e.uid = Some("a@server".into());
+        e.recurrence_id = Some(format!("{week}"));
+        d.events.push(e);
+    }
+    d.events.push(ev(30, "Sync with the bank", -1000));
+    d.events.push(ev(31, "Bike sync", -20));
+    d.events.push(ev(32, "Resync the clock", 0));
+    // all of today, stored without a length
+    let mut e = ev(33, "All-day sync", -10);
+    (e.end, e.all_day) = (e.start, true);
+    d.events.push(e);
+    // a repeat that is over is found by its last
+    for id in [40, 41] {
+        let mut e = ev(id, "Old sync", id as i64 * 10 - 1000);
+        e.series = Some(2);
+        d.events.push(e);
+    }
+    let found = |q: &str| {
+        d.find_events(q, now)
+            .iter()
+            .map(|e| e.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(found(" SYNC "), [32, 10, 33, 21, 31, 41, 30]);
+    assert_eq!(found("bank"), [30]);
+    assert!(found("  ").is_empty() && found("nowhere").is_empty());
+}
