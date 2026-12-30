@@ -894,3 +894,54 @@ fn an_empty_start_after_an_unreadable_file_deletes_nothing_on_a_server() {
     let id = app.data.new_id();
     assert!(!ids.contains(&id), "its password is kept under a new name");
 }
+
+/// Whatever failed is named, with why and since when, until it works again.
+#[test]
+fn what_is_not_synced_is_named_until_it_is() {
+    let mut app = synced_app();
+    let time = 0.0;
+    let ctx = egui::Context::default();
+    app.data.account_mut(900).unwrap().home = Some("https://x.example/dav/".into());
+    let name = app.data.account(900).unwrap().label();
+    app.data.calendars.push(Calendar {
+        id: 950,
+        name: "Holidays".into(),
+        url: Some("https://y.example/h.ics".into()),
+        visible: true,
+        last_sync: Some("Tue, Nov 10, 18:00".into()),
+        ..Default::default()
+    });
+    assert!(app.sync_trouble_lines().is_empty());
+    let down = || sync::SyncError::Network("io: failed to lookup address".into());
+    let feed = |res| sync::Report::Pulled { cal: 950, res };
+    app.take_report(&ctx, feed(Err(down())), time);
+    let said = app.toast.as_ref().unwrap().text.clone();
+    assert!(
+        said.starts_with("Holidays: ") && !said.contains("io:"),
+        "{said}"
+    );
+    let listed = sync::Report::Listed {
+        account: 900,
+        first: false,
+        home: None,
+        res: Err(down()),
+    };
+    app.take_report(&ctx, listed, time);
+    let why = "Could not reach the server. Is this computer online?";
+    assert_eq!(
+        app.sync_trouble_lines(),
+        [
+            format!("{name}: {why} Never updated so far."),
+            format!("Holidays: {why} Last updated Tue, Nov 10, 18:00."),
+        ]
+    );
+    // a calendar of the account says no more than the account does
+    app.data.calendar_mut(901).unwrap().error = Some("Broken".into());
+    assert_eq!(app.sync_trouble_lines().len(), 2);
+    app.take_report(&ctx, feed(Ok(Default::default())), time);
+    app.data.account_mut(900).unwrap().error = None;
+    let left = app.sync_trouble_lines();
+    assert!(left.len() == 1 && left[0].contains("Broken"), "{left:?}");
+    app.data.calendar_mut(901).unwrap().error = None;
+    assert!(app.sync_trouble_lines().is_empty());
+}

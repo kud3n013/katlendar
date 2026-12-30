@@ -362,6 +362,10 @@ impl eframe::App for App {
                     egui::UiBuilder::new().max_rect(full.translate(egui::vec2(dx, 0.0))),
                     |ui| {
                         ui.set_opacity(self.slide.opacity(time));
+                        if self.view != View::Agenda {
+                            // opened again, it starts at today
+                            self.agenda_page = None;
+                        }
                         match self.view {
                             View::Month => self.ui_month(ui),
                             View::Agenda => self.ui_agenda(ui),

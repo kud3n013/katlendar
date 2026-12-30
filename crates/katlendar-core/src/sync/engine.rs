@@ -276,7 +276,7 @@ impl Taken {
     pub fn message(&self) -> Option<String> {
         match self {
             Taken::FeedPulled { name, count } => Some(trn(*count, "{}: 1 event", "{}: {} events", &[name, count])),
-            Taken::FeedFailed { name, error } => Some(trf("{}: {}", &[name, error])),
+            Taken::FeedFailed { name, error } => Some(trf("{}: {}", &[name, &sync::plain(error)])),
             Taken::Listed { first: true, count, tasks, .. } => Some(if *tasks {
                 trn(*count, "Connected: 1 task list", "Connected: {} task lists", &[count])
             } else {
@@ -291,7 +291,7 @@ impl Taken {
             Taken::Pushed { task_conflicts, .. } if *task_conflicts > 0 => {
                 Some(tr("Conflict: the task was changed on the server, whose copy was kept. Your edit was saved as a copy in the Inbox.").into())
             }
-            Taken::Pushed { failed: Some(e), .. } => Some(trf("A change could not be sent and will be tried again. {}", &[e])),
+            Taken::Pushed { failed: Some(e), .. } => Some(trf("A change could not be sent and will be tried again. {}", &[&sync::plain(e)])),
             _ => None,
         }
     }

@@ -190,7 +190,8 @@ pub fn get(key: &str, allow_file: bool) -> Result<String, String> {
                 // with the file allowed, a missing keyring is not the cause
                 tr(if allow_file { NOT_IN_FILE } else { NO_KEYRING }).into()
             } else {
-                trf("The keyring does not have it ({}).", &[&e])
+                let plain = tr("The keyring does not have the password or link. Unlock the keyring and sync again, or connect it anew.");
+                format!("{plain}\n{e}")
             })
         }
     }

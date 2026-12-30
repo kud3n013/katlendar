@@ -39,6 +39,17 @@ pub fn danger(dark: bool) -> Color32 {
 pub const SUCCESS: Color32 = Color32::from_rgb(0x4c, 0xc3, 0x7a);
 /// due today or soon
 pub const WARNING: Color32 = Color32::from_rgb(0xff, 0x8f, 0x1e);
+/// the same darker, so an icon reads 3:1 on a light background
+const WARNING_ON_LIGHT: Color32 = Color32::from_rgb(0xc7, 0x6b, 0x00);
+
+/// Orange for an icon that warns, on this theme's surfaces.
+pub fn warning(dark: bool) -> Color32 {
+    if dark {
+        WARNING
+    } else {
+        WARNING_ON_LIGHT
+    }
+}
 /// the line at the current time
 pub const NOW: Color32 = Color32::from_rgb(0xea, 0x43, 0x35);
 /// dark text on a light block
@@ -195,6 +206,25 @@ pub fn dark_tint(bg: Color32, text: Color32, c: Color32, strength: f32) -> Color
         }
         t = (t - 0.02).max(0.0);
     }
+}
+
+/// An event's fill on a light theme: `c` at `strength` on a pale grey, held
+/// back as far as needed for its time line ([`light_sub`]) to keep 4.5:1.
+pub fn light_tint(c: Color32, strength: f32) -> Color32 {
+    let light = Color32::from_gray(245);
+    let mut t = strength.clamp(0.0, 1.0);
+    loop {
+        let fill = mix(light, c, t);
+        if t <= 0.0 || contrast(light_sub(fill), fill) >= 4.5 {
+            return fill;
+        }
+        t = (t - 0.02).max(0.0);
+    }
+}
+
+/// The time line on an event's `fill` on a light theme.
+pub fn light_sub(fill: Color32) -> Color32 {
+    mix(INK, fill, 0.25)
 }
 
 // ---- text ----
@@ -361,7 +391,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dark_event_text_reads_on_every_colour() {
+    fn event_text_reads_on_every_colour() {
         let pal = Palette::new(true);
         let mut colours: Vec<Color32> = crate::model::EVENT_COLORS
             .iter()
@@ -374,6 +404,12 @@ mod tests {
             Color32::BLACK,
         ]);
         for c in colours {
+            for strength in [0.5, 0.75, 1.0] {
+                let fill = light_tint(c, strength);
+                assert!(contrast(INK, fill) >= 4.5, "{c:?} at {strength}");
+                let time = contrast(light_sub(fill), fill);
+                assert!(time >= 4.5, "{c:?} at {strength}: {time}");
+            }
             for strength in [DARK_TINT, 0.6, 1.0] {
                 let fill = dark_tint(pal.bg, pal.text, c, strength);
                 assert!(contrast(pal.text, fill) >= 4.5, "{c:?} at {strength}");
@@ -389,6 +425,7 @@ mod tests {
     fn contrast_matches_wcag() {
         assert!((contrast(Color32::BLACK, Color32::WHITE) - 21.0).abs() < 0.01);
         assert!((contrast(ACCENT, ON_ACCENT) - 4.6).abs() < 0.1);
+        assert!(contrast(warning(false), Color32::from_gray(0xf4)) > 3.0);
     }
 
     #[test]

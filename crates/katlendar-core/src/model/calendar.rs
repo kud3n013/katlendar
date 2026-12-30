@@ -286,6 +286,15 @@ impl Calendar {
     }
 }
 
+/// Something whose last sync failed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SyncTrouble {
+    pub name: String,
+    pub why: String,
+    /// when it was last read, as shown
+    pub last: Option<String>,
+}
+
 #[derive(Clone, Serialize, Deserialize, Default, Debug, PartialEq)]
 pub struct Event {
     pub id: u64,

@@ -283,6 +283,9 @@ Pages are built from the helpers in `src/settings/mod.rs` only.
 - Whatever is drawn inside the main window stays inside it, in a small tile too
   (`dialogs::popup_width`). In a low one the fields scroll and the buttons stay in view
   (`dialogs::popup_fields`), and Tab scrolls to what it reaches (`controls::follow_focus`).
+- A click outside, Escape or Cancel closes an untouched editor at once. With something typed it
+  asks "Discard unsaved changes?" first, the new block window too. Escape while something is
+  dragged puts it back and does nothing else.
 - Dialogs have no resize grip; they size to their content. That includes an editor drawn inside
   the main window where the system can't open one; a window of its own keeps the system's edges.
 - Tabs (Task / Event / Frame) are a segmented control: one `fill` track, with the selected tab
@@ -337,6 +340,10 @@ view a dot. The calendars menu
   would be under 64 px (`DAY_MIN_W`), and comes back with the room. One opened by hand stays. Under
   700 px (`COMPACT_W`) the calendar shows one day. The dates get shorter before they would touch
   the icons, and go last.
+- **While something is not synced**, a warning triangle (`theme::warning`) stands left of the
+  layers icon until a sync works. Its tooltip names each account or calendar, why, and when it was
+  last read; a click opens Settings › Calendars. An error is said in plain words; its technical
+  part stands on a second line (`sync::plain`), shown only in a tooltip there.
 - **The focus timer** stands before the layers icon on a `fill` ground, only while it runs or
   has just run out: the task's tick box and name, a ring that fills, the time left in whole
   minutes (seconds only in the last one), pause, and its menu, which can also turn it off. Where
@@ -362,7 +369,9 @@ name's line, and never at the end of the row. `guide::info` draws it everywhere.
 ## Calendar visuals
 
 - **Blocks** use the `BLOCK` radius, with 4 px between neighbouring blocks.
-  - The fill is the calendar colour at full strength for events.
+  - **On a light theme** an event's fill is the calendar colour at 50% on a pale grey, and stronger
+    while hovered or selected, held back as far as its time line needs for 4.5:1
+    (`theme::light_tint`).
   - **On a dark theme** an event's fill, a timed block's and an all-day chip's alike, is the colour
     at 50% (`DARK_TINT`) on `bg`, under `text`. It is held back further where needed, so that its
     time line (`text` 15% towards the fill) keeps 4.5:1 on every colour (`theme::dark_tint`).
@@ -395,7 +404,7 @@ name's line, and never at the end of the row. `guide::info` draws it everywhere.
     day. A single day has rows on 30% of its height, and the chip opens the rest in place.
 - **Past and dimmed:** a past block keeps its colour at 55% opacity, and its text stays at 4.5:1
   against what it sits on.
-- **Selected:** a 2 px `accent` ring outside the block. Dragging lifts it with `shadow::MENU`.
+- **Selected:** a stronger fill and a 1.5 px `text` line at the block's edge. Dragging lifts it with `shadow::MENU`.
 - **Done tasks:** a checked box and struck-through title, at the past opacity.
 - **Agenda rows** are three columns: a lead slot (the colour dot, or a task's box in its place),
   the time, as wide as the widest time and left-aligned like “All day”, and the title. Every title

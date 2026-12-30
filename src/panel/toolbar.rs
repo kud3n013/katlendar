@@ -46,6 +46,47 @@ impl App {
         }
     }
 
+    /// What is not up to date, one line each: its name, why, and when it was
+    /// last read. Empty when all is well.
+    pub(crate) fn sync_trouble_lines(&self) -> Vec<String> {
+        const MOST: usize = 5;
+        let mut lines: Vec<String> = vec![];
+        for t in self.data.sync_troubles() {
+            let when = match &t.last {
+                Some(last) => trf("Last updated {}.", &[last]),
+                None => tr("Never updated so far.").to_string(),
+            };
+            let why = crate::sync::plain(&t.why);
+            lines.push(format!("{}: {} {}", t.name, why, when));
+        }
+        for (id, why) in &self.sync.unsaved {
+            if let Some(a) = self.data.account(*id).filter(|a| a.error.is_none()) {
+                lines.push(format!("{}: {}", a.label(), crate::sync::plain(why)));
+            }
+        }
+        if lines.len() > MOST {
+            let rest = lines.len() - MOST;
+            lines.truncate(MOST);
+            lines.push(trf("+{} more", &[&rest]));
+        }
+        lines
+    }
+
+    /// A warning sign while something is not synced. It stays until a sync
+    /// works, says what is wrong, and opens the settings where it is mended.
+    fn sync_mark(&mut self, ui: &mut egui::Ui) {
+        let lines = self.sync_trouble_lines();
+        if lines.is_empty() {
+            return;
+        }
+        let warn = theme::warning(self.pal.dark);
+        let c = (self.pal.bg, warn, warn);
+        let tip = format!("{}\n{}", tr("Not up to date"), lines.join("\n"));
+        if icon_btn(ui, icons::ALERT, 16.0, &tip, c).clicked() {
+            self.open_settings(crate::settings::Page::Calendars);
+        }
+    }
+
     /// The button and menu that show and hide calendars.
     fn calendars_menu(&mut self, ui: &mut egui::Ui, c: (Color32, Color32, Color32)) {
         let tip = tr("Calendars: show, hide, refresh");
@@ -294,6 +335,7 @@ impl App {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         self.view_menu(ui);
                         self.calendars_menu(ui, c);
+                        self.sync_mark(ui);
                         let w = ui.max_rect().right() - ui.cursor().right();
                         ui.data_mut(|d| d.insert_temp(ids::header_menus(), w));
                         self.focus_in_header(ui);

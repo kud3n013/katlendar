@@ -70,10 +70,15 @@ fn popup_room(ui: &egui::Ui, foot: f32) -> f32 {
 }
 
 /// The fields of a popup. In a window too low for them they scroll, and the
-/// buttons that come after them stay in view.
-fn popup_fields<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+/// buttons that come after them stay in view, with the line of a question
+/// over them while it is `asking`.
+fn popup_fields<R>(ui: &mut egui::Ui, asking: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let spacing = ui.spacing().item_spacing.y;
-    let foot = crate::controls::HEIGHT + theme::space::TIGHT + 3.0 * spacing;
+    let line = ui.text_style_height(&egui::TextStyle::Body) + spacing;
+    let foot = crate::controls::HEIGHT
+        + theme::space::TIGHT
+        + 3.0 * spacing
+        + if asking { line } else { 0.0 };
     let clip = ui.clip_rect();
     egui::ScrollArea::vertical()
         .id_salt("fields")
@@ -1066,7 +1071,7 @@ impl App {
                     .inner_margin(EDITOR_MARGIN - own)
                     .show(ui, |ui| {
                         ui.set_width(popup_width(ui.ctx(), POPUP_W));
-                        let save = popup_fields(ui, |ui| form(self, ui));
+                        let save = popup_fields(ui, asking || choosing, |ui| form(self, ui));
                         ui.add_space(theme::space::TIGHT);
                         out = editor_buttons(ui, offer, asking);
                         out.save |= save;

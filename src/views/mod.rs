@@ -121,7 +121,6 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
         faded.multiply_opacity(1.0 - (1.0 - SKIPPED_OPACITY) * fade.see_through);
     }
     let p = &faded;
-    let light = Color32::from_gray(if pal.dark { 228 } else { 245 });
     // the fill a colour gives: a task's a wash of it, an event's a soft tint
     let fill_of = |c: Color32| -> Color32 {
         if is_task {
@@ -155,13 +154,14 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
                 base
             }
         } else {
-            let base = if selected { c } else { mix(c, light, 0.5) };
-            let base = if it.draft || it.past {
-                mix(pal.bg, base, 0.45)
+            // selected or hovered it is stronger, as far as its text allows
+            let rest = if selected { 1.0 } else { 0.5 };
+            let base = theme::light_tint(c, rest + (1.0 - rest) * 0.5 * hover);
+            if it.draft || it.past {
+                mix(pal.bg, base, 0.45 + 0.3 * hover)
             } else {
                 base
-            };
-            mix(base, c, 0.5 * hover)
+            }
         }
     };
     let fill = fill_of(it.color);
@@ -173,8 +173,7 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
     } else if pal.dark {
         (pal.text, theme::dark_sub(pal.text, fill))
     } else {
-        let ink = theme::INK;
-        (ink, mix(ink, fill, 0.25))
+        (theme::INK, theme::light_sub(fill))
     };
     match it.grad {
         Some(g) => theme::fill_gradient_squircle(p, r, theme::radius::BLOCK, g.map(fill_of)),

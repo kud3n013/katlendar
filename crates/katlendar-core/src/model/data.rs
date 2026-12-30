@@ -1238,6 +1238,41 @@ impl Data {
         n
     }
 
+    /// What is not up to date because its last sync failed: accounts,
+    /// subscribed calendars, and a calendar or task list of an account that
+    /// is fine otherwise.
+    pub fn sync_troubles(&self) -> Vec<SyncTrouble> {
+        let trouble = |name: String, why: &Option<String>, last: &Option<String>| {
+            why.as_ref().map(|why| SyncTrouble {
+                name,
+                why: why.clone(),
+                last: last.clone(),
+            })
+        };
+        // one still signing in for the first time is not listed yet
+        let accounts = self.accounts.iter().filter(|a| a.home.is_some());
+        let mut all: Vec<SyncTrouble> = accounts
+            .filter_map(|a| trouble(a.label(), &a.error, &a.last_sync))
+            .collect();
+        let fine = |id: Option<u64>| {
+            id.and_then(|id| self.account(id))
+                .is_none_or(|a| a.error.is_none())
+        };
+        // a hidden calendar of an account is not synced
+        let calendars = self
+            .calendars
+            .iter()
+            .filter(|c| c.url.is_some() || (c.account.is_some() && c.visible && fine(c.account)));
+        all.extend(calendars.filter_map(|c| trouble(c.name.clone(), &c.error, &c.last_sync)));
+        let lists = self.lists.iter().filter(|l| fine(l.account));
+        all.extend(lists.filter_map(|l| {
+            let of = l.account.and_then(|a| self.account(a));
+            let last = of.and_then(|a| a.last_sync.clone());
+            trouble(self.list_title(l.id), &l.error, &last)
+        }));
+        all
+    }
+
     /// The events whose title holds `words`, for a search: of a repeat only
     /// the one that runs or comes next, or its last. What is ahead comes
     /// first, soonest on top, then what is past, latest on top.

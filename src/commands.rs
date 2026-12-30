@@ -384,12 +384,7 @@ impl App {
         match cmd {
             Cmd::Today => {
                 self.anchor = today;
-                let p = &self.data.prefs;
-                self.scroll_to = Some(
-                    ((opening_scroll_min(Self::now()) - p.grid_start_h * 60) as f32 / 60.0
-                        * p.hour_height())
-                    .max(0.0),
-                );
+                self.look_at(Self::now());
             }
             Cmd::Next => self.step(1),
             Cmd::Prev => self.step(-1),
@@ -634,7 +629,12 @@ impl App {
             if self.command_bar.take().is_some() {
             } else if self.new_task_open {
                 self.new_task_open = false;
-            } else if self.create.take().is_some() {
+            } else if self.block_window_open() {
+                // Escape at the question goes on editing, as in the editors
+                let asked = self.create.as_mut().map(|c| std::mem::take(&mut c.asking));
+                if !(asked == Some(true) || self.asking.remove(&crate::Editor::Frame)) {
+                    self.leave_block_window();
+                }
             } else if let Some(f) = self.frame_editor.as_ref() {
                 // a kept frame changed in its window asks before it goes
                 if !f.is_new && f.changed(self.data.frame(f.frame.id)) {
