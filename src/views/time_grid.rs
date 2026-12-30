@@ -716,7 +716,7 @@ impl App {
             if !is_draft {
                 chips.push((e.id, r));
                 self.blocks.push(Block {
-                    id: e.id,
+                    at: Stop::Event(e.id),
                     rect: r,
                     view: hp.clip_rect(),
                 });
@@ -779,6 +779,11 @@ impl App {
             snap,
             now_s,
         );
+        let dues = due_chips.iter().map(|(tid, r)| (Stop::Due(*tid), *r));
+        let rest = more.iter().map(|(d, r)| (Stop::More(*d), *r));
+        let view = hp.clip_rect();
+        self.blocks
+            .extend(dues.chain(rest).map(|(at, rect)| Block { at, rect, view }));
         // a deadline is dragged like a task from the list: onto the all-day
         // rows it moves to that day and place, into the hours it plans a
         // session once that is confirmed
@@ -830,11 +835,7 @@ impl App {
                 } else if let Some((id, r)) = chips.iter().find(|(_, r)| r.contains(pos)) {
                     self.peek_event(*id, *r);
                 } else if let Some((d, _)) = more.iter().find(|(_, r)| r.contains(pos)) {
-                    self.all_day_open = (!open).then_some(*d);
-                    if n > 1 {
-                        self.anchor = *d;
-                        self.view = View::Days(1);
-                    }
+                    self.show_rest(*d);
                 } else if self.peek.take().is_some() {
                     // a click beside an open card only closes it
                 } else if pos.x >= x0 && pos.y > hrect.top() + 44.0 {
@@ -1384,7 +1385,7 @@ impl App {
             ));
             if !it.draft {
                 self.blocks.push(Block {
-                    id: it.id,
+                    at: Stop::Event(it.id),
                     rect: it.rect,
                     view: painter.clip_rect(),
                 });

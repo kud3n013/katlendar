@@ -113,6 +113,11 @@ impl App {
                         },
                     );
                     hits.push((badge, Hit::Day(*d)));
+                    self.blocks.push(Block {
+                        at: Stop::Dues(*d),
+                        rect: badge,
+                        view: painter.clip_rect(),
+                    });
                     if resp.hovered()
                         && ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| badge.contains(p)))
                     {
@@ -198,7 +203,7 @@ impl App {
                 }
                 hits.push((er, Hit::Ev(e.id)));
                 self.blocks.push(Block {
-                    id: e.id,
+                    at: Stop::Event(e.id),
                     rect: er,
                     view: clip.clip_rect(),
                 });
@@ -216,6 +221,11 @@ impl App {
                     self.pal.muted,
                 );
                 hits.push((er, Hit::Day(*d)));
+                self.blocks.push(Block {
+                    at: Stop::More(*d),
+                    rect: er,
+                    view: clip.clip_rect(),
+                });
             }
         }
         let cell_at = |pos: Pos2| cells.iter().find(|(r, _)| r.contains(pos)).map(|(_, d)| *d);
