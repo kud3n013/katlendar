@@ -933,6 +933,28 @@ impl App {
         self.grid_scroll = (out.state.clamped_offset().y, out.inner_rect.top());
     }
 
+    /// A word beside the pointer that says what letting go does here.
+    fn pointer_note(&self, ctx: &egui::Context, at: Pos2, words: &str) {
+        let layer = egui::LayerId::new(egui::Order::Tooltip, ids::pointer_note());
+        let p = ctx.layer_painter(layer);
+        let font = FontId::proportional(theme::size::BODY);
+        let text = p.layout_no_wrap(words.into(), font, self.pal.text);
+        let pad = vec2(theme::space::ITEM, theme::space::TIGHT);
+        let size = text.size() + 2.0 * pad;
+        // right of the pointer, or left of it where there is no room
+        let right = at.x + 16.0 + size.x <= ctx.content_rect().right();
+        let x = if right {
+            at.x + 16.0
+        } else {
+            at.x - 16.0 - size.x
+        };
+        let r = Rect::from_min_size(pos2(x, at.y - size.y / 2.0), size);
+        fill_squircle(&p, r, theme::radius::CONTROL, self.pal.bg);
+        let edge = Stroke::new(theme::stroke::HAIR, self.pal.border);
+        stroke_squircle(&p, r, theme::radius::CONTROL, edge);
+        p.galley(r.min + pad, text, self.pal.text);
+    }
+
     fn grid_body(&mut self, ui: &mut egui::Ui, days: &[NaiveDate], col_w: f32, now: NaiveDateTime) {
         let ctx = ui.ctx().clone();
         let p = self.data.prefs.clone();
@@ -1446,7 +1468,8 @@ impl App {
             }
         }
         // over the task panel, or a list folded out of it, a block is not on
-        // the calendar: it shows where it was, and let go there it stays
+        // the calendar: it shows where it was. Let go there, a task's block
+        // is taken off the calendar and an event stays
         let off = ctx.input(|i| i.pointer.latest_pos()).is_some_and(|q| {
             self.over_flyer(q)
                 || match p.sidebar_side {
@@ -1454,6 +1477,13 @@ impl App {
                     PanelSide::Right => q.x > rect.right(),
                 }
         });
+        // outside the window it means neither
+        let inside = |q: Pos2| ctx.content_rect().contains(q);
+        let unplan = match self.drag {
+            Some(Drag::Move { id, .. }) if off => self.data.event(id).and_then(|e| e.task_id),
+            _ => None,
+        }
+        .filter(|_| ctx.input(|i| i.pointer.latest_pos()).is_some_and(inside));
         if resp.dragged_by(PointerButton::Primary) {
             if let Some(pos) = resp.interact_pointer_pos() {
                 let t = pos_to(pos);
@@ -1461,7 +1491,12 @@ impl App {
                     Some(Drag::Move { id, .. }) if off => {
                         let id = *id;
                         self.block_home(id);
-                        ctx.set_cursor_icon(egui::CursorIcon::NoDrop);
+                        if unplan.is_some() {
+                            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+                            self.pointer_note(&ctx, pos, tr("Unschedule"));
+                        } else {
+                            ctx.set_cursor_icon(egui::CursorIcon::NoDrop);
+                        }
                     }
                     Some(Drag::Move { id, grab_min }) => {
                         let ns = snap_dt(t - Duration::minutes(*grab_min), snap, 0);
@@ -1556,6 +1591,9 @@ impl App {
             };
             if off && matches!(self.drag, Some(Drag::Move { .. })) {
                 self.put_back();
+                if let Some(id) = held.filter(|_| unplan.is_some()) {
+                    self.delete_event(&ctx, id);
+                }
             } else if let Some(name) = held.and_then(|id| self.session_kept_out(id)) {
                 self.put_back();
                 self.warn(&ctx, trf("“{}” keeps other tasks out", &[&name]));

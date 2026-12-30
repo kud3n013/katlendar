@@ -395,6 +395,9 @@ name's line, and never at the end of the row. `guide::info` draws it everywhere.
   turn the page past the last one, Enter opens the card, Del deletes, Escape leaves. The event has a
   2 px `accent` ring outside its edge (`views/keyboard.rs`). The agenda's rows are stops themselves.
 - **Selected:** a stronger fill and a 1.5 px `text` line at the block's edge. Dragging lifts it with `shadow::MENU`.
+- **Dragged onto the task panel:** a task's block is unscheduled when it is let go there, and the
+  word "Unschedule" beside the pointer says so. An event has no place there: it shows where it was,
+  with the "no drop" pointer, and stays.
 - **Done tasks:** a checked box and struck-through title, at the past opacity.
 - **Agenda rows** are three columns: a lead slot (the colour dot, or a task's box in its place),
   the time, as wide as the widest time and left-aligned like “All day”, and the title. Every title
