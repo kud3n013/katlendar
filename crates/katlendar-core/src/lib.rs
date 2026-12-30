@@ -18,6 +18,7 @@ pub mod model;
 pub mod notes;
 pub mod platform;
 pub mod reminders;
+pub mod search;
 pub mod secrets;
 pub mod store;
 pub mod strings;

@@ -212,6 +212,12 @@ pub fn pick_value<T: PartialEq>(
 /// its colour `col`, the name in the text colour. Picked, both are in the
 /// colour that reads on the accent.
 pub fn pick_look(ui: &mut egui::Ui, on: bool, text: &str, col: Color32) -> egui::Response {
+    let b = look_button(ui, on, text, col);
+    ui.add(b)
+}
+
+/// The button of a [`pick_look`], for a list that sets its width.
+pub fn look_button(ui: &egui::Ui, on: bool, text: &str, col: Color32) -> egui::Button<'static> {
     let icon = text
         .chars()
         .next()
@@ -233,7 +239,17 @@ pub fn pick_look(ui: &mut egui::Ui, on: bool, text: &str, col: Color32) -> egui:
             egui::Align::Center,
         );
     }
-    ui.add(egui::Button::selectable(on, job))
+    egui::Button::selectable(on, job)
+}
+
+/// The field of every search: an icon, then the hint.
+pub fn search_box<'a>(text: &'a mut String, hint: &str) -> egui::TextEdit<'a> {
+    // a field's own fill: its edge shows it on the sidebar, and the hint
+    // stays 4.5:1 on it
+    egui::TextEdit::singleline(text)
+        .hint_text(format!("{}   {hint}", crate::icons::SEARCH))
+        .font(egui::FontId::proportional(theme::size::UI))
+        .margin(egui::Margin::symmetric(10, 8))
 }
 
 /// A button 28 px tall in UI text.

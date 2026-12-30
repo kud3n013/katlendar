@@ -170,6 +170,9 @@ field shows today's date in the form it takes. A time reads "09:00" (or "9:00 AM
 around the colon. Combos in one column share one width, set by the widest choice. A multi-line
 field such as Notes gets the same fill and edge.
 
+Wherever a calendar or a task list is chosen, `choices::Choices` draws the choices: `dropdown` in a
+form, `toggles` and `picks` in a menu. See "Lists of calendars" under Menus.
+
 ### Toggles and checkboxes
 
 A settings row whose value is yes/no uses `switch` (an `accent` track when on, a `control_edge`
@@ -315,6 +318,19 @@ Pages are built from the helpers in `src/settings/mod.rs` only.
 - A section label is `LABEL` `muted`, and sections are split by a 1 px `border` line inset by 6 px.
 - Destructive items go last, in `danger`.
 
+**Lists of calendars** and of task lists can be long, so in a menu or dropdown they are all drawn
+by `src/choices.rs`:
+
+- They stand under their account, with its logo, in the order of Settings › Calendars. With one
+  group there are no headings.
+- Only the list scrolls. The heading, the search and the rows below it are always in the window,
+  and the scroll handle shows at rest when there is more. The list is at most 420 px tall and its
+  rows 340 px wide; a longer name ends in "…".
+- From 8 entries there is a search on top. It has the keyboard as soon as the menu opens and takes
+  every letter, so no shortcut runs. It looks in the names and the account, without case or
+  accents, and is empty again the next time. `Esc` empties it, then closes the menu.
+- The list keeps its size while it is searched, and its place when something is ticked.
+
 ### The calendar header
 
 `[‹] [Today] [›]  December 2026 ▾  …  [calendars] [Week ▾]`. The date navigation sits beside
@@ -322,7 +338,7 @@ the dates it moves and shows in every window size. The dates are a ghost button 
 month bold, the year `muted`) that opens the small month to go to a date. `dialogs::small_month` is the same one that date
 fields drop down: today has today's marker, the picked day a 2 px `accent` ring, and the days in
 view a dot. The calendars menu
-(show, hide, subscribe, refresh) has the layers icon, so no two header icons look alike.
+(show, hide, subscribe, refresh, re-sync) has the layers icon, so no two header icons look alike.
 
 - **When the window gets narrow**, the task panel folds to its strip as soon as a day beside it
   would be under 64 px (`DAY_MIN_W`), and comes back with the room. One opened by hand stays. Under

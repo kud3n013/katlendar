@@ -91,15 +91,22 @@ impl App {
     fn calendars_menu(&mut self, ui: &mut egui::Ui, c: (Color32, Color32, Color32)) {
         let tip = tr("Calendars: show, hide, refresh");
         let b = icon_btn(ui, icons::LAYERS, 16.0, tip, c);
-        egui::Popup::menu(&b).show(|ui| {
+        // for a picture of the menu, opened once the window has its size
+        if self.frames == 40 && self.demo_menu.as_deref() == Some("calendars") {
+            egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&b));
+        }
+        let menu = egui::Popup::menu(&b);
+        // several can be ticked in one go
+        let close = egui::PopupCloseBehavior::CloseOnClickOutside;
+        menu.close_behavior(close).show(|ui| {
             let mut m = Menu::start(ui);
             m.heading(ui, tr("Calendars"));
-            let mut changed = false;
-            for cal in self.data.calendars.iter_mut() {
-                let icon = (icons::CIRCLE, Some(rgb(cal.color)));
-                changed |= m.toggle(ui, &mut cal.visible, icon, &cal.name).changed();
-            }
-            if changed {
+            let room = crate::choices::room_beside(ui.ctx(), b.rect);
+            let all = Choices::calendars(&self.data, |_| true);
+            let shows = |id| self.data.calendar(id).is_some_and(|c| c.visible);
+            let hit = all.toggles(ui, &m, room, shows);
+            if let Some(c) = hit.and_then(|id| self.data.calendar_mut(id)) {
+                c.visible = !c.visible;
                 self.commit();
             }
             m.line(ui);
@@ -109,13 +116,21 @@ impl App {
                 self.open_settings(crate::settings::Page::Calendars);
                 ui.close();
             }
-            let keys = self.menu_keys(Cmd::Refresh);
-            if m.item_keys(ui, icons::REFRESH, tr("Refresh"), &keys, false)
-                .clicked()
-            {
-                let ctx = ui.ctx().clone();
-                self.run(&ctx, Cmd::Refresh);
-                ui.close();
+            let again = tr("Reads everything from your accounts again, not only what changed. What you changed here is sent first.");
+            for (cmd, icon, label, tip) in [
+                (Cmd::Refresh, icons::REFRESH, tr("Refresh"), ""),
+                (Cmd::Resync, icons::RESYNC, tr("Re-sync"), again),
+            ] {
+                let keys = self.menu_keys(cmd);
+                let mut row = m.item_keys(ui, icon, label, &keys, false);
+                if !tip.is_empty() {
+                    row = row.on_hover_text(tip);
+                }
+                if row.clicked() {
+                    let ctx = ui.ctx().clone();
+                    self.run(&ctx, cmd);
+                    ui.close();
+                }
             }
             m.end(ui);
         });

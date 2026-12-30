@@ -6,6 +6,7 @@ use crate::icons;
 use crate::ids;
 use crate::model::*;
 use crate::motion;
+use crate::search::{search_hit, search_words};
 use crate::strings::{later, tr, trf, trn};
 use crate::theme;
 use crate::{bind_label, ics, mix, parse_bind, rgb, secrets, App, Cmd, KeyBind, COMMANDS};
@@ -19,7 +20,7 @@ mod focus;
 mod frames;
 mod general;
 mod info;
-mod logos;
+pub(crate) mod logos;
 mod maps;
 mod mcp;
 mod notifications;
@@ -130,20 +131,11 @@ const ALSO: [(&str, &str); 17] = [
     (later("Show notifications"), later("reminders alerts")),
 ];
 
-pub fn search_words(q: &str) -> Vec<String> {
-    q.to_lowercase()
-        .split_whitespace()
-        .map(String::from)
-        .collect()
-}
-
-/// Whether every word appears somewhere in `texts`, ignoring case.
-pub fn search_hit(words: &[String], texts: &[&str]) -> bool {
-    // typed with a straight apostrophe, shown with a curly one
-    // and "color" finds "colour"
-    let plain = |s: &str| s.replace('’', "'").replace("colour", "color");
-    let hay = plain(&texts.join(" ").to_lowercase());
-    words.iter().all(|w| hay.contains(&plain(w)))
+/// Whether a search finds `texts`; "color" finds "colour" too.
+fn found_in(words: &[String], texts: &[&str]) -> bool {
+    let text = texts.join(" ");
+    let us = text.replace("olour", "olor");
+    search_hit(words, &[&text, &us])
 }
 
 /// While searching: whether this item matches, drawing its page's heading
@@ -152,7 +144,7 @@ fn shown(ui: &mut egui::Ui, texts: &[&str]) -> bool {
     let Some(mut f) = ui.data(|d| d.get_temp::<Find>(find_id())) else {
         return true;
     };
-    if !search_hit(&f.words, texts) {
+    if !found_in(&f.words, texts) {
         return false;
     }
     let head = f.head.take();
@@ -235,15 +227,7 @@ fn page_result(ui: &mut egui::Ui, page: Page, title: &str, desc: &str, extra: &[
 
 /// A search field: icon, hint, and Esc clears what was typed.
 fn search_field(ui: &mut egui::Ui, text: &mut String, hint: &str, width: f32) {
-    // a field's own fill: its edge shows it on the sidebar, and the hint
-    // stays 4.5:1 on it
-    let r = ui.add(
-        egui::TextEdit::singleline(text)
-            .hint_text(format!("{}   {hint}", icons::SEARCH))
-            .font(FontId::proportional(theme::size::UI))
-            .margin(Margin::symmetric(10, 8))
-            .desired_width(width),
-    );
+    let r = ui.add(controls::search_box(text, hint).desired_width(width));
     if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
         // the first Esc empties the field; only the next one closes settings
         text.clear();
@@ -872,7 +856,7 @@ impl App {
             let (close, esc) = ctx.input(|i| {
                 (
                     i.viewport().close_requested(),
-                    i.key_pressed(egui::Key::Escape),
+                    i.key_pressed(egui::Key::Escape) && !crate::choices::is_open(&ctx),
                 )
             });
             if close || (esc && !ctx.egui_wants_keyboard_input() && self.recording.is_none()) {
