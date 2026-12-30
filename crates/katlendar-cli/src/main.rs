@@ -5,7 +5,10 @@ use katlendar_core::agent::{Client, Error as AgentError};
 use katlendar_core::api::{Answer, Collection, Command, NoteOf, Outcome, Query, Refusal};
 use katlendar_core::checklist::Spot;
 use katlendar_core::focus::{wait, FocusAction, FocusState};
+use katlendar_core::ipc::{self, ShowError, Shown};
+use katlendar_core::reminders::About;
 use katlendar_core::store::OpenError;
+use katlendar_core::strings::tr;
 use serde_json::json;
 use std::env;
 
@@ -13,6 +16,8 @@ const OK: i32 = 0;
 const USAGE: i32 = 2;
 const DATA_ERROR: i32 = 3;
 const REFUSED: i32 = 4;
+/// `show` needs the window, and no Katlendar is open
+const NOT_OPEN: i32 = 5;
 
 #[derive(Debug, PartialEq)]
 enum Request {
@@ -51,6 +56,8 @@ enum Request {
     FocusWatch {
         every: Option<u64>,
     },
+    /// bring the window forward with this open in it
+    Show(About),
 }
 
 fn subtask(command: Command) -> Request {
@@ -58,7 +65,7 @@ fn subtask(command: Command) -> Request {
 }
 
 fn usage() -> &'static str {
-    "Usage: katlendar [--json] <agenda|task|event|collections|plan|focus|doctor|serve>\n\nCommands:\n  agenda [DATE] [--days N]\n  task list [--all] [--list ID]\n  task complete ID\n  task subtasks ID    each with its number N, those under it further in\n  task tick ID N\n  task untick ID N\n  task add ID TEXT [--before N | --after N | --under N]\n  task move ID N <--before M | --after M | --under M>\n  event list [DATE] [--days N]\n  collections\n  plan [--list ID]\n  focus               the focus timer: its task, work or break, the time left\n  focus start [TASK]  for the task planned now, or for this one\n  focus <pause|continue|skip|stop>    skip ends a break early\n  focus <on|off> TASK    whether it starts by itself for a task\n  focus watch [--every SECONDS]    a line at every change, until stopped\n  doctor\n  serve [--port N]    the read-only local HTTP API, until stopped"
+    "Usage: katlendar [--json] <agenda|task|event|show|collections|plan|focus|doctor|serve>\n\nCommands:\n  agenda [DATE] [--days N]\n  task list [--all] [--list ID]\n  task complete ID\n  task subtasks ID    each with its number N, those under it further in\n  task tick ID N\n  task untick ID N\n  task add ID TEXT [--before N | --after N | --under N]\n  task move ID N <--before M | --after M | --under M>\n  event list [DATE] [--days N]\n  show <event|task> ID    open it in Katlendar's window, which must be running\n  collections\n  plan [--list ID]\n  focus               the focus timer: its task, work or break, the time left\n  focus start [TASK]  for the task planned now, or for this one\n  focus <pause|continue|skip|stop>    skip ends a break early\n  focus <on|off> TASK    whether it starts by itself for a task\n  focus watch [--every SECONDS]    a line at every change, until stopped\n  doctor\n  serve [--port N]    the read-only local HTTP API, until stopped"
 }
 
 fn parse_date(value: &str) -> Result<NaiveDate, String> {
@@ -190,6 +197,19 @@ fn parse_focus(args: &[String]) -> Result<Request, String> {
     }))
 }
 
+fn parse_show(args: &[String]) -> Result<Request, String> {
+    let (kind, id) = match args {
+        [kind, id] => (kind.as_str(), id),
+        [_, _, more, ..] => return Err(format!("unknown show argument: {more}")),
+        _ => return Err("show needs event or task, and an id".into()),
+    };
+    Ok(Request::Show(match kind {
+        "event" => About::Event(parse_id(id)?),
+        "task" => About::Task(parse_id(id)?),
+        _ => return Err(format!("show takes event or task, not {kind}")),
+    }))
+}
+
 fn parse_request(args: &[String]) -> Result<Request, String> {
     let command = args.first().ok_or_else(|| usage().to_string())?.as_str();
     let today = Local::now().date_naive();
@@ -278,6 +298,7 @@ fn parse_request(args: &[String]) -> Result<Request, String> {
             }
             Ok(Request::Plan { list })
         }
+        "show" => parse_show(&args[1..]),
         "focus" => parse_focus(&args[1..]),
         "doctor" => Ok(Request::Doctor),
         "serve" => {
@@ -572,8 +593,54 @@ fn run(request: Request, json_output: bool) -> i32 {
             Err(error) => return print_agent_error(error, json_output),
         },
         Request::FocusWatch { every } => return watch_focus(every, json_output),
+        Request::Show(item) => return show(item, json_output),
     }
     OK
+}
+
+/// Has the open window come forward with an event or a task open in it.
+/// It is not started when it is not running: how a desktop starts its apps
+/// is the caller's to know, who learns from the exit code that it has to.
+fn show(item: About, json_output: bool) -> i32 {
+    // the leave to bring a window forward, from a launcher or a bar
+    let token = std::env::var("XDG_ACTIVATION_TOKEN").ok();
+    let (code, message) = match ipc::show(item, token) {
+        Ok(Shown::NotFound) => return print_refusal(Refusal::NotFound, json_output),
+        Ok(shown @ (Shown::Opened | Shown::Asking)) => {
+            if json_output {
+                print_json(json!({"ok": true, "shown": shown}));
+            } else if shown == Shown::Asking {
+                println!(
+                    "{}",
+                    tr("Katlendar asks about unsaved changes first, then opens it.")
+                );
+            } else {
+                println!("{}", tr("Opened in Katlendar."));
+            }
+            return OK;
+        }
+        Ok(Shown::Busy) => (
+            REFUSED,
+            tr("A new block is being filled in in Katlendar. Finish or close it first.").into(),
+        ),
+        Err(ShowError::NotOpen) => (NOT_OPEN, tr("Katlendar is not open.").into()),
+        Err(ShowError::TooOld) => (
+            DATA_ERROR,
+            tr("The Katlendar that is open is an older version, which can’t do this. Close it and open it again after an update.").into(),
+        ),
+        Err(ShowError::Remote(message)) => return print_agent_error(AgentError::Remote(message), json_output),
+        Err(ShowError::Ipc(error)) => return print_agent_error(AgentError::Ipc(error), json_output),
+    };
+    print_error(message, json_output);
+    code
+}
+
+fn print_error(message: String, json_output: bool) {
+    if json_output {
+        print_json(json!({"ok": false, "error": message}));
+    } else {
+        eprintln!("{message}");
+    }
 }
 
 fn focus_now(client: &Client) -> Result<FocusState, AgentError> {
@@ -740,6 +807,23 @@ mod tests {
             "focus watch --every",
             "focus watch --every 0",
             "focus watch 5",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn parses_show() {
+        let parse =
+            |line: &str| parse_request(&line.split(' ').map(str::to_string).collect::<Vec<_>>());
+        assert_eq!(parse("show event 7"), Ok(Request::Show(About::Event(7))));
+        assert_eq!(parse("show task 7"), Ok(Request::Show(About::Task(7))));
+        for bad in [
+            "show",
+            "show event",
+            "show list 7",
+            "show task x",
+            "show task 7 8",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }

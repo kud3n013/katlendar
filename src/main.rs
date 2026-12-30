@@ -10,6 +10,8 @@ pub use katlendar_core::{
     sync, tz, worker,
 };
 pub use katlendar_core::{http, ipc, later, tr, trf, trn};
+#[cfg(not(any(windows, target_os = "macos")))]
+mod activate;
 mod ids;
 mod maps;
 mod set_aside;

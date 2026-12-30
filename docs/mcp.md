@@ -177,6 +177,43 @@ Over HTTP, `rev` counts the changes: `/v1/focus?rev=4&wait=60` answers as
 soon as it is no longer 4, or after 60 seconds (300 at most). Other requests
 are answered meanwhile.
 
+## Opening an event or a task in the window
+
+A script or a desktop widget can bring the Katlendar window forward with one
+event or task open in its editor:
+
+```sh
+katlendar-cli show event 123
+katlendar-cli show task 45
+```
+
+The ids are those of `katlendar-cli --json agenda`, `task list` and the local
+HTTP API. Each time a repeating event happens has an id of its own, so the id
+alone opens the right one. An event that can't be changed opens to be read.
+Nothing being typed is lost: an editor with unsaved changes asks about them
+first, and the item opens after Save or Discard.
+
+It needs the window, open or closed to the tray, and does not start
+Katlendar. The exit code says what came of it:
+
+| Code | Means |
+| --- | --- |
+| 0 | it is open, or opens once the person has answered about unsaved changes (`"shown": "asking"` with `--json`) |
+| 3 | the window did not answer, or is an older version that can't do this |
+| 4 | nothing has that id, or a new block is being filled in, which opening it would drop |
+| 5 | Katlendar is not open: start it, then ask again |
+
+On Wayland the desktop decides which window may come to the front. A launcher
+or bar that has an activation token passes it on as `XDG_ACTIVATION_TOKEN`.
+Without one, a window that is open on another workspace may only be marked as
+wanting attention, and the item is open when you go to it. Hyprland brings it
+forward only with a token and `misc:focus_on_activate` on, which is off by
+default. A window closed to the tray opens where you are in any case. A bar that can focus windows itself focuses Katlendar's first, then calls
+`show`, so that the editor opens last and has the keyboard.
+
+There is no MCP tool for this. An agent works in the background, and a window
+that takes the front while the person types elsewhere would be in the way.
+
 ## stdout and stderr
 
 `katlendar-mcp` reserves **stdout** for newline-delimited JSON-RPC protocol
