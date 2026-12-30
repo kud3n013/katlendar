@@ -493,8 +493,6 @@ pub struct App {
     pub update_at: Option<f64>,
     /// the notice of a newer version was closed for this session
     pub update_hidden: bool,
-    /// pacman installed this copy, so it brings the updates
-    pub from_pacman: bool,
     pub was_focused: bool,
     /// the "connect an account" form
     pub acct_server: String,
@@ -937,7 +935,6 @@ impl App {
             update: Default::default(),
             update_at: None,
             update_hidden: false,
-            from_pacman: crate::platform::from_pacman(),
             last_auto_sync: 0.0,
             last_vault_look: 0.0,
             was_focused: true,
@@ -1227,7 +1224,6 @@ impl App {
                 version: v.clone(),
                 url: crate::update::RELEASES_PAGE.into(),
             });
-            app.from_pacman |= aid.pacman;
         }
         if app.shot.is_some() && aid.show_feedback {
             app.open_feedback();

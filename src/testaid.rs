@@ -148,8 +148,6 @@ pub struct Aids {
     pub due: Option<String>,
     /// `KATLENDAR_UPDATE=<version>`: the notice that that version is out *(picture)*
     pub update: Option<String>,
-    /// `KATLENDAR_PACMAN=1` with it: as a copy pacman installed words it *(picture)*
-    pub pacman: bool,
     /// `KATLENDAR_GEO=<lat>,<lon>`: every sample place with a text is at that spot *(picture)*
     pub geo: Option<(f64, f64)>,
     /// `KATLENDAR_PICK[=<words>]`: the first place field drawn opens its
@@ -246,7 +244,6 @@ fn read(var: impl Fn(&str) -> Option<String>) -> Aids {
         say: set("SAY"),
         due: set("DUE"),
         update: set("UPDATE"),
-        pacman: set("PACMAN").is_some(),
         repeat: set("REPEAT"),
         own_colour: on("OWN_COLOUR"),
         label: set("LABEL").and_then(|v| {
