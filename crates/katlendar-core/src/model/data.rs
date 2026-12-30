@@ -1237,6 +1237,48 @@ impl Data {
         }
         n
     }
+
+    /// The events whose title holds `words`, for a search: of a repeat only
+    /// the one that runs or comes next, or its last. What is ahead comes
+    /// first, soonest on top, then what is past, latest on top.
+    pub fn find_events(&self, words: &str, now: NaiveDateTime) -> Vec<&Event> {
+        use std::collections::HashMap;
+        #[derive(PartialEq, Eq, Hash)]
+        enum Of<'a> {
+            Series(u64),
+            Server(&'a str),
+            One(u64),
+        }
+        let words = words.trim().to_lowercase();
+        // near things first: ahead before past, then by how far away
+        let order = |e: &Event| {
+            // an all-day event may be stored without a length
+            let end = match e.all_day {
+                true => e.end.max(e.start + Duration::days(1)),
+                false => e.end,
+            };
+            (end <= now, (e.start - now).num_seconds().abs())
+        };
+        let mut found: HashMap<Of, &Event> = HashMap::new();
+        for e in &self.events {
+            if words.is_empty() || !e.title.to_lowercase().contains(&words) {
+                continue;
+            }
+            let of = match (e.series, &e.uid) {
+                (Some(s), _) => Of::Series(s),
+                (_, Some(uid)) => Of::Server(uid),
+                _ => Of::One(e.id),
+            };
+            let kept = found.entry(of).or_insert(e);
+            if order(e) < order(kept) {
+                *kept = e;
+            }
+        }
+        let mut found: Vec<&Event> = found.into_values().collect();
+        found.sort_by_key(|e| (order(e), e.id));
+        found
+    }
+
     pub fn event_visible(&self, e: &Event) -> bool {
         if !self.calendar(e.calendar).map(|c| c.visible).unwrap_or(true) {
             return false;

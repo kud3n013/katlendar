@@ -1444,3 +1444,61 @@ fn a_due_question_waits_under_pointer_or_keyboard() {
         assert_eq!(h.state().data.task(tid).unwrap().due, Some(day));
     }
 }
+
+/// The arrows choose a row of the command bar, Enter takes it, and the
+/// calendar turns to the day and the hour of an event.
+#[test]
+fn the_command_bar_takes_the_marked_row() {
+    use egui_kittest::kittest::Queryable;
+    let mut app = app_with_event();
+    let noon = App::now().date().and_hms_opt(12, 0, 0).unwrap();
+    app.data.events.clear();
+    for (id, days) in [(700, -40), (701, 9), (702, 30)] {
+        app.data.events.push(Event {
+            id,
+            title: format!("Talk {id}"),
+            start: noon + Duration::days(days),
+            end: noon + Duration::days(days) + Duration::hours(1),
+            calendar: app.data.first_own_calendar(),
+            ..Default::default()
+        });
+    }
+    app.scroll_to = None;
+    app.command_bar = Some("talk".into());
+    app.command_focus = true;
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1100.0, 900.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut App| app.ui_dialogs(ui.ctx()), app);
+    h.run_steps(3);
+    // the next one is on top, the past one last; the mark stops at the ends
+    h.key_press(egui::Key::ArrowUp);
+    h.run_steps(2);
+    assert_eq!(h.state().command_mark, 0);
+    for _ in 0..2 {
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(2);
+    }
+    assert_eq!(h.state().command_mark, 2);
+    h.key_press(egui::Key::ArrowUp);
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    let app = h.state_mut();
+    assert!(app.command_bar.is_none());
+    assert_eq!(app.selected, Some(702));
+    assert!(app
+        .visible_days()
+        .contains(&(noon.date() + Duration::days(30))));
+    assert!(app.scroll_to.is_some_and(|y| y > 0.0));
+    // typing something else starts at the top again, and nothing is said so
+    app.command_bar = Some("zzz".into());
+    app.command_mark = 3;
+    app.command_focus = true;
+    h.run_steps(3);
+    h.get_by_label("Nothing found for “zzz”");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert!(h.state().command_bar.is_some());
+}
