@@ -154,7 +154,7 @@ fn shelf_of(key: &str) -> Option<Shelf> {
     }
 }
 
-/// A flat icon button: a Lucide glyph on a squircle that glows on hover.
+/// A flat icon button: a glyph of the icon font on a squircle that glows on hover.
 /// `c` is (side, muted, text) from the palette.
 pub fn icon_btn(
     ui: &mut egui::Ui,

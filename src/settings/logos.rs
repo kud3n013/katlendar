@@ -57,20 +57,17 @@ fn seen(ink: Color32, text: Color32, behind: Color32) -> Color32 {
 /// Draws a service's logo in the square `r`, or a `muted` icon for a feed or
 /// a server without one. `behind` is the colour it stands on.
 pub fn paint(ui: &egui::Ui, r: Rect, service: &str, behind: Color32, muted: Color32) {
-    let at = |at, glyph: &str, color| {
+    let glyph = |glyph: &str, color| {
         let font = FontId::proportional(r.height());
         ui.painter()
-            .text(at, Align2::CENTER_CENTER, glyph, font, color);
+            .text(r.center(), Align2::CENTER_CENTER, glyph, font, color);
     };
-    let glyph = |glyph: &str, color| at(r.center(), glyph, color);
-    // the icon font's glyphs stand a little higher than the logos
-    let icon = |icon: &str| at(r.center() + vec2(0.0, r.height() * 0.06), icon, muted);
     let text = ui.visuals().text_color();
     match layers(service, text).as_deref() {
         Some([(logo, color)]) => glyph(logo, seen(*color, text, behind)),
         Some(parts) => parts.iter().for_each(|(part, color)| glyph(part, *color)),
-        None if service == "CalDAV" => icon(icons::SERVER),
-        None => icon(icons::RSS),
+        None if service == "CalDAV" => glyph(icons::SERVER, muted),
+        None => glyph(icons::RSS, muted),
     }
 }
 

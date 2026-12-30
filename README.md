@@ -150,8 +150,8 @@ the program, data and settings are kept inside it instead.
 
 GPL-2.0 — see [LICENSE](LICENSE).
 
-The bundled [Lucide](https://lucide.dev) icon font in `assets/lucide/` is
-ISC-licensed — see [assets/lucide/LICENSE](assets/lucide/LICENSE).
+The icons are from [Tabler Icons](https://tabler.io/icons), MIT-licensed — see
+[assets/tabler/LICENSE](assets/tabler/LICENSE).
 The service logos in `assets/brands/` (shown in the settings and as the icon
 of a synced task list) are from [Simple Icons](https://simpleicons.org), CC0,
 except Google's and Microsoft's; the logos are trademarks of their owners. `assets/brands/build.py` makes the font of them.

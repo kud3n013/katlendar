@@ -1573,6 +1573,66 @@ fn an_events_buffer_is_kept_but_only_when_set() {
     assert_eq!(live.buffer, e.buffer);
 }
 
+/// A list's icon is saved as its code point, which older versions of the app
+/// read too: each must go on standing for what it did when it was picked.
+#[test]
+fn a_saved_list_icon_keeps_its_meaning() {
+    let since_the_first_beta = [
+        ("\u{e0f7}", "inbox"),
+        ("\u{e062}", "briefcase"),
+        ("\u{e0f5}", "home"),
+        ("\u{e19f}", "user"),
+        ("\u{e0f2}", "heart"),
+        ("\u{e176}", "star"),
+        ("\u{e05f}", "book"),
+        ("\u{e234}", "school"),
+        ("\u{e093}", "code"),
+        ("\u{e1c2}", "bulb"),
+        ("\u{e15c}", "shopping-cart"),
+        ("\u{e204}", "wallet"),
+        ("\u{e0d7}", "folder"),
+        ("\u{e3a1}", "barbell"),
+        ("\u{e34c}", "music"),
+        ("\u{e1de}", "plane"),
+        ("\u{e096}", "coffee"),
+        ("\u{e1b1}", "tool"),
+        ("\u{e2de}", "leaf"),
+    ];
+    let source = include_str!("../icons.rs");
+    for (icon, drawing) in since_the_first_beta {
+        assert!(crate::icons::LIST_ICONS.contains(&icon), "{drawing}");
+        let row = format!("\"{}\", // {drawing}\n", icon.escape_unicode());
+        assert!(
+            source.contains(&row),
+            "{drawing} is drawn as something else"
+        );
+        // read, shown and saved again, it is the same
+        let mut d = empty();
+        d.lists = vec![TaskList {
+            id: 1,
+            icon: icon.into(),
+            ..Default::default()
+        }];
+        d.prefs.inbox_icon = icon.into();
+        let mut back: Data = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
+        // the settings, with the Inbox's icon, are a file of their own
+        back.prefs = serde_json::from_str(&serde_json::to_string(&d.prefs).unwrap()).unwrap();
+        for id in [0, 1] {
+            assert_eq!(back.list_look(id).2, icon, "{drawing}");
+        }
+    }
+    let logos = [
+        (crate::icons::TODOIST, "\u{f8e0}"),
+        (crate::icons::NEXTCLOUD, "\u{f8e1}"),
+        (crate::icons::CLICKUP, "\u{f8e2}"),
+        (crate::icons::GITHUB, "\u{f8e3}"),
+        (crate::icons::OBSIDIAN, "\u{f8e4}"),
+        (crate::icons::PROTON, "\u{f8e5}"),
+        (crate::icons::SERVER, "\u{e153}"),
+    ];
+    assert!(logos.iter().all(|(now, then)| now == then));
+}
+
 #[test]
 fn a_synced_list_shows_its_services_logo_until_another_icon_is_picked() {
     let mut d = empty();

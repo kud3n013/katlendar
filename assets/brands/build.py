@@ -4,13 +4,13 @@ settings and as the icon of a task list that comes from that service.
 
 Each logo is a square SVG, most from Simple Icons (https://simpleicons.org,
 CC0). A path becomes a glyph at a private-use code point, sized to sit beside
-the Lucide icons. Google's and Microsoft's logos have four colours, so four
+the Tabler icons. Google's and Microsoft's logos have four colours, so four
 paths: each is a glyph of its own, and src/settings/logos.rs draws them over
 each other. Run it again after adding a logo here:
 
     python3 assets/brands/build.py
 
-and give the new code point a name in src/icons.rs.
+and give the new code point a name in crates/katlendar-core/src/icons.rs.
 """
 
 import re
@@ -28,9 +28,9 @@ LOGOS = [(0xF8E0, "todoist"), (0xF8E1, "nextcloud"), (0xF8E2, "clickup"), (0xF8E
 LOGOS += [(0xF8E6 + i, f"google.{i}") for i in range(4)]
 LOGOS += [(0xF8EA + i, f"microsoft.{i}") for i in range(4)]
 EM = 1000
-# Lucide's strokes reach the edges of its em; a filled logo the same size
-# looks heavier, so it is drawn a little smaller and centred
-SIZE, LEFT, BOTTOM = 860, 70, 50
+# an icon of assets/tabler is up to 880 wide and centred in its em; a filled
+# logo of that size looks heavier, so it is drawn a little smaller
+SIZE, LEFT, BOTTOM = 830, 85, 85
 
 
 def glyph(name):

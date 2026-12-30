@@ -81,8 +81,8 @@ pub struct TaskList {
     /// the colour its server gave it last, as a calendar's
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_color: Option<[u8; 3]>,
-    /// a Lucide glyph shown in place of the ring; empty for the ring, or
-    /// for a synced list its service's logo
+    /// one of [`crate::icons::LIST_ICONS`], shown in place of the ring; empty
+    /// for the ring, or for a synced list its service's logo
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub icon: String,
     /// the synced account it belongs to; None for one's own lists
