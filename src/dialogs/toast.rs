@@ -66,6 +66,7 @@ impl App {
         // the countdown line runs smoothly, so it repaints often
         ctx.request_repaint_after(std::time::Duration::from_millis(33));
         let (text, undo, ask_due) = (t.text.clone(), t.undo, t.ask_due);
+        let show = t.show;
         let (born, until) = (t.born, t.until);
         // fades and rises in, fades out
         let a_in = (((now - born) as f32) / motion::NORMAL.secs()).clamp(0.0, 1.0);
@@ -80,6 +81,7 @@ impl App {
             ctx.request_repaint();
         }
         let (mut do_undo, mut do_it, mut keep) = (false, false, false);
+        let mut do_show = false;
         // a warning wears a bright orange edge and sign, so it is not missed
         let mut bar = crate::controls::bar_frame(&ctx.global_style());
         if warn {
@@ -105,6 +107,17 @@ impl App {
                             );
                         }
                         ui.label(RichText::new(text).size(theme::size::BODY));
+                        if show.is_some()
+                            && ui
+                                .add(crate::controls::compact(
+                                    ui,
+                                    crate::controls::Btn::Secondary,
+                                    tr("Show"),
+                                ))
+                                .clicked()
+                        {
+                            do_show = true;
+                        }
                         if undo
                             && ui
                                 .add(crate::controls::compact(
@@ -143,7 +156,7 @@ impl App {
                             }
                         }
                     };
-                    if ask_due.is_some() {
+                    if ask_due.is_some() || show.is_some() {
                         ui.set_max_width((ctx.content_rect().width() - 64.0).max(1.0));
                         ui.horizontal_wrapped(contents);
                     } else {
@@ -163,7 +176,7 @@ impl App {
                     );
                 }
             });
-        if ask_due.is_some()
+        if (ask_due.is_some() || show.is_some())
             && a_in >= 1.0
             && (area.response.contains_pointer()
                 || ctx
@@ -172,6 +185,12 @@ impl App {
                     .is_some_and(|r| r.layer_id == area.response.layer_id))
         {
             t.paused_at = Some(now);
+        }
+        if let Some(event) = show.filter(|_| do_show) {
+            // the message stays, for its Undo
+            self.selected = Some(event);
+            self.peek = None;
+            self.bring_in_view(event);
         }
         if do_undo {
             self.do_undo(ctx);

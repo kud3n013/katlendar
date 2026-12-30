@@ -32,7 +32,7 @@ pub use leaving::*;
 pub use mirrored::*;
 pub use notify::*;
 pub use place::*;
-pub use plan::Planned;
+pub use plan::{LateTask, Planned};
 pub use prefs::*;
 pub use quick::*;
 pub use repeat::*;

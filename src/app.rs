@@ -399,6 +399,8 @@ pub struct Toast {
     pub paused_at: Option<f64>,
     pub undo: bool,
     pub ask_due: Option<AskDue>,
+    /// the event it is about, which Show selects
+    pub show: Option<u64>,
     /// something went wrong or was refused: drawn with a warning sign
     pub warn: bool,
     /// when it appeared (set on first draw), for the fade
@@ -1375,6 +1377,7 @@ impl App {
             until: f64::INFINITY,
             undo,
             ask_due: None,
+            show: None,
             warn: false,
             born: -1.0,
             at: ctx.viewport_id(),
@@ -1407,6 +1410,7 @@ impl App {
             until: f64::INFINITY,
             undo: false,
             ask_due: None,
+            show: None,
             warn: true,
             born: -1.0,
             at: ctx.viewport_id(),
@@ -2151,6 +2155,19 @@ impl App {
                 if let Some(text) = o.message() {
                     self.say(ctx, text, o.changed());
                 }
+                // the late task it names is one click away, and there is
+                // time to read about it
+                if let (
+                    Outcome::Planned {
+                        first_late: Some(l),
+                        ..
+                    },
+                    Some(t),
+                ) = (o, &mut self.toast)
+                {
+                    t.show = Some(l.event);
+                    t.life = t.life.max(12.0);
+                }
             }
             Err(why) => {
                 if let Some(text) = why.message() {
@@ -2284,6 +2301,7 @@ impl App {
             until: f64::INFINITY,
             undo,
             ask_due: Some(ask),
+            show: None,
             warn: true,
             born: -1.0,
             at: ctx.viewport_id(),
