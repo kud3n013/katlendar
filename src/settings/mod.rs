@@ -19,6 +19,7 @@ mod focus;
 mod frames;
 mod general;
 mod info;
+mod logos;
 mod maps;
 mod mcp;
 mod notifications;

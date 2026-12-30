@@ -3,6 +3,35 @@
 use super::*;
 use crate::syncing::GitHubStep;
 use crate::views::Menu;
+use eframe::egui::{Rect, Vec2};
+
+/// The kinds of calendar and task service that can be connected, by their
+/// `App::sub_kind`. All but the first are named as `Account::service` does.
+pub(super) const KINDS: [(u8, &str); 10] = [
+    (1, later("Calendar feed")),
+    (2, "CalDAV"),
+    (3, "Nextcloud"),
+    (4, "Google"),
+    (5, "Microsoft"),
+    (6, "Proton"),
+    (7, "Todoist"),
+    (8, "ClickUp"),
+    (10, "GitHub"),
+    (9, "Obsidian"),
+];
+
+/// `all` in `n` lines, none more than one longer than another.
+fn shared_lines(all: &[f32], n: usize) -> Vec<&[f32]> {
+    let (each, longer) = (all.len() / n, all.len() % n);
+    let mut rest = all;
+    (0..n)
+        .map(|i| {
+            let (line, after) = rest.split_at(each + usize::from(i < longer));
+            rest = after;
+            line
+        })
+        .collect()
+}
 
 impl App {
     pub(super) fn page_calendars(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -82,18 +111,6 @@ impl App {
             tr("Bring calendars in from a link or from an account. Pick a kind to set it up."),
         );
         // one button per kind; the chosen one shows its form below
-        const KINDS: [(u8, &str); 10] = [
-            (1, later("Calendar feed")),
-            (2, "CalDAV"),
-            (3, "Nextcloud"),
-            (4, "Google"),
-            (5, "Microsoft"),
-            (6, "Proton"),
-            (7, "Todoist"),
-            (8, "ClickUp"),
-            (10, "GitHub"),
-            (9, "Obsidian"),
-        ];
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(theme::space::ITEM, theme::space::ITEM);
             // each as wide as its name needs, and what is left of the row
@@ -107,6 +124,8 @@ impl App {
                         .layout_no_wrap(tr(l).to_string(), font.clone(), Color32::WHITE)
                         .size()
                         .x
+                        + logos::SIZE
+                        + ui.spacing().icon_spacing
                         + 2.0 * ui.spacing().button_padding.x
                 })
                 .collect();
@@ -117,26 +136,31 @@ impl App {
                 let gaps = theme::space::ITEM * (line.len() - 1) as f32;
                 ((room - gaps - line.iter().sum::<f32>()) / line.len() as f32 - 1.0).floor()
             };
-            let per_line = (1..=KINDS.len())
-                .map(|lines| KINDS.len().div_ceil(lines))
-                .find(|&per| natural.chunks(per).all(|line| extra(line) >= 0.0))
-                .unwrap_or(1);
-            let widths: Vec<f32> = natural
-                .chunks(per_line)
-                .flat_map(|line| {
-                    let more = extra(line).max(0.0);
-                    line.iter().map(move |w| w + more)
-                })
-                .collect();
+            let lines = (1..=KINDS.len())
+                .map(|n| shared_lines(&natural, n))
+                .find(|lines| lines.iter().all(|line| extra(line) >= 0.0))
+                .unwrap_or_else(|| shared_lines(&natural, KINDS.len()));
+            let mut starts = vec![];
+            let mut widths = vec![];
+            for line in lines {
+                starts.push(widths.len());
+                let more = extra(line).max(0.0);
+                widths.extend(line.iter().map(|w| w + more));
+            }
             for (i, ((kind, label), width)) in KINDS.into_iter().zip(widths).enumerate() {
-                if i > 0 && i % per_line == 0 {
+                if i > 0 && starts.contains(&i) {
                     ui.end_row();
                 }
                 let on = self.sub_kind == kind;
-                let b = egui::Button::new(RichText::new(tr(label)).size(theme::size::UI))
+                let fill = mix(side, text, if on { 0.2 } else { 0.09 });
+                let logo = egui::Atom::paint(Vec2::splat(logos::SIZE), move |ui, args| {
+                    logos::paint(ui, args.rect, label, fill, muted)
+                });
+                let name = RichText::new(tr(label)).size(theme::size::UI);
+                let b = egui::Button::new((logo, name))
                     .min_size(vec2(width, 48.0))
                     .corner_radius(theme::radius::CONTROL)
-                    .fill(mix(side, text, if on { 0.2 } else { 0.09 }))
+                    .fill(fill)
                     .stroke(Stroke::new(
                         theme::stroke::HAIR,
                         if on {
@@ -565,7 +589,7 @@ impl App {
 
     /// The accounts the person signed in to, each with its calendars.
     fn accounts_section(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let (muted, border) = (self.pal.muted, self.pal.border);
+        let (muted, border, bg) = (self.pal.muted, self.pal.border, self.pal.bg);
         let mut sync_now: Option<u64> = None;
         let mut remove: Option<u64> = None;
         let mut ask: Option<Option<u64>> = None;
@@ -651,6 +675,10 @@ impl App {
                         }
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        // where a subscription has its colour
+                        let (r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
+                        let r = Rect::from_center_size(r.center(), Vec2::splat(24.0));
+                        logos::paint(ui, r, a.service(), bg, muted);
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = theme::space::HAIR;
                             ui.add_space(theme::space::INSET);
@@ -873,6 +901,21 @@ mod tests {
                 },
                 app,
             )
+    }
+
+    #[test]
+    fn the_kinds_are_shared_out_evenly_among_their_lines() {
+        let all = [1.0; 10];
+        let lens = |n| {
+            shared_lines(&all, n)
+                .iter()
+                .map(|l| l.len())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(lens(1), [10]);
+        assert_eq!(lens(3), [4, 3, 3]);
+        assert_eq!(lens(4), [3, 3, 2, 2]);
+        assert_eq!(lens(10), [1; 10]);
     }
 
     #[test]
