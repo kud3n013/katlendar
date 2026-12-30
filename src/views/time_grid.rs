@@ -591,7 +591,9 @@ impl App {
         // the rows grow and shrink smoothly as deadlines come and go
         let head_h =
             ctx.animate_value_with_time(ids::due_head(), 44.0 + rows * CHIP_PITCH + 6.0, settle);
-        let (hrect, hresp) = ui.allocate_exact_size(vec2(full_w, head_h), Sense::click_and_drag());
+        // the pointer's only: it could do nothing with the keyboard
+        let (hrect, hresp) =
+            ui.allocate_exact_size(vec2(full_w, head_h), Sense::CLICK | Sense::DRAG);
         self.due_chips.head = Some(hrect);
         let hp = ui.painter_at(hrect);
         hp.text(
@@ -934,8 +936,10 @@ impl App {
         let gs = p.grid_start_h * 60;
         let ge = (p.grid_end_h * 60).max(gs + 60);
         let total_h = (ge - gs) as f32 / 60.0 * hh;
-        let (rect, resp) =
-            ui.allocate_exact_size(vec2(ui.available_width(), total_h), Sense::click_and_drag());
+        let (rect, resp) = ui.allocate_exact_size(
+            vec2(ui.available_width(), total_h),
+            Sense::CLICK | Sense::DRAG,
+        );
         let painter = ui.painter_at(rect);
         let x0 = rect.left() + GUTTER_W;
         let top = rect.top();

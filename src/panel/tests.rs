@@ -969,3 +969,62 @@ fn a_task_row_is_a_target_from_end_to_end() {
     let report = id(&h, "Write the monthly report");
     assert_eq!(h.state().drag_task, Some(report));
 }
+
+/// Tab walks through the panel with what has the focus always in view, also
+/// where the list has to scroll for it, and back up again.
+#[test]
+fn the_list_scrolls_to_what_has_the_keyboard() {
+    let mut h = panel(vec2(500.0, 420.0), true);
+    let mut far = 0.0_f32;
+    for back in [false, true] {
+        for press in 0..50 {
+            let shift = if back {
+                egui::Modifiers::SHIFT
+            } else {
+                egui::Modifiers::NONE
+            };
+            h.key_press_modifiers(shift, egui::Key::Tab);
+            h.run_steps(30);
+            let id = h.ctx.memory(|m| m.focused()).expect("something has it");
+            // what the list cuts off is not in the part that can be clicked
+            let r = h.ctx.read_response(id).unwrap();
+            assert!(
+                r.interact_rect.height() >= r.rect.height() - 1.0,
+                "press {press}, back {back}: {:?} of {:?}",
+                r.interact_rect,
+                r.rect
+            );
+            far = far.max(h.state().morph.scroll);
+        }
+    }
+    assert!(far > 100.0, "the list should have scrolled: {far}");
+}
+
+/// A section's heading is named, and the keyboard folds it.
+#[test]
+fn a_heading_folds_from_the_keyboard() {
+    let mut h = panel(vec2(500.0, 1400.0), true);
+    let head = |h: &Harness<'static, App>| {
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Due today")
+            .focus()
+    };
+    head(&h);
+    h.run_steps(2);
+    let folded = h.state().collapsed.len();
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert_eq!(h.state().collapsed.len(), folded + 1);
+}
+
+/// The buttons under the list lie where its hidden rows would be; giving
+/// them the keyboard leaves the list where it is.
+#[test]
+fn a_button_under_the_list_does_not_scroll_it() {
+    let mut h = panel(vec2(500.0, 420.0), true);
+    h.key_press(egui::Key::Tab);
+    h.run_steps(30);
+    let id = h.ctx.memory(|m| m.focused()).unwrap();
+    let r = h.ctx.read_response(id).unwrap().rect;
+    assert!(r.top() > h.state().morph.view.unwrap().max, "{r:?}");
+    assert_eq!(h.state().morph.scroll, 0.0);
+}

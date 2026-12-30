@@ -399,6 +399,11 @@ impl App {
             egui::Panel::left("tasks")
         };
         let mut still_open = open;
+        // the edge that is dragged, as egui names it
+        let edge = ui
+            .scope_id()
+            .with_salt(egui::IdSalt::new("tasks"))
+            .with("__resize");
         let shown = panel
             .resizable(true)
             .default_size(self.data.prefs.sidebar_w)
@@ -414,6 +419,18 @@ impl App {
                 let w = s.response.rect.width();
                 self.morph.width = w;
                 self.measure(s.response.rect, right, false);
+                // it takes the keyboard, so it shows that it has it
+                if ctx.memory(|m| m.has_focus(edge)) {
+                    let r = s.response.rect;
+                    let half = theme::stroke::FOCUS / 2.0;
+                    let x = if right {
+                        r.left() + half
+                    } else {
+                        r.right() - half
+                    };
+                    let line = Stroke::new(theme::stroke::FOCUS, self.pal.text);
+                    ui.painter().vline(x, r.y_range(), line);
+                }
                 // a width the person dragged to is kept for next time, once
                 // they let go of the edge
                 let held = ctx.input(|i| i.pointer.any_down());
@@ -1117,6 +1134,9 @@ impl App {
             if let Some(s) = space {
                 context_menu(&s, |ui| self.panel_menu(ui, false));
             }
+            if !self.morph.moving {
+                crate::controls::follow_focus(ui);
+            }
         });
         if !self.morph.moving {
             self.morph.scroll = out.state.clamped_offset().y;
@@ -1233,6 +1253,8 @@ impl App {
         );
         p.galley(g.min, galley, text);
         let resp = if cut { resp.on_hover_text(name) } else { resp };
+        focus_button(ui, &resp, name);
+        let p = ui.painter();
         let pill = Rect::from_center_size(pos2(g.right() + 18.0, r.center().y), vec2(pill_w, 18.0));
         fill_squircle(p, pill, pill.height() * 0.5, mix(side, text, 0.10));
         p.text(
