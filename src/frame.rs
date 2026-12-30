@@ -361,11 +361,7 @@ impl eframe::App for App {
                             // opened again, it starts at today
                             self.agenda_page = None;
                         }
-                        match self.view {
-                            View::Month => self.ui_month(ui),
-                            View::Agenda => self.ui_agenda(ui),
-                            _ => self.ui_time_grid(ui),
-                        }
+                        self.ui_calendar(ui);
                     },
                 );
                 // keep what was painted, in its resting place, for the next slide

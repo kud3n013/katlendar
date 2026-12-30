@@ -450,6 +450,12 @@ pub struct App {
     pub due_chips: crate::views::DueChips,
     /// the day whose all-day rows are all shown, however many
     pub all_day_open: Option<NaiveDate>,
+    /// the events the calendar drew last, for its arrow keys
+    pub blocks: Vec<crate::views::Block>,
+    /// the time the arrow keys were at last
+    pub keys_at: Option<NaiveDateTime>,
+    /// the block the keyboard showed last
+    pub keys_on: Option<u64>,
     /// the first day of the page the agenda last showed, and a day it is to
     /// scroll to
     pub agenda_page: Option<NaiveDate>,
@@ -924,6 +930,9 @@ impl App {
             due_plan: None,
             due_chips: Default::default(),
             all_day_open: None,
+            blocks: vec![],
+            keys_at: None,
+            keys_on: None,
             agenda_page: None,
             agenda_to: None,
             ctx_target: None,
