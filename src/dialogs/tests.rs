@@ -1529,3 +1529,41 @@ fn the_new_block_window_asks_before_it_drops_words() {
     assert!(h.state().create.is_none());
     assert_eq!(h.state().data.events.len(), 1);
 }
+
+/// The message after planning names a late task, and Show selects its block;
+/// the message and its Undo stay.
+#[test]
+fn show_selects_the_late_task() {
+    use egui_kittest::kittest::Queryable;
+    let mut app = app_with_event();
+    let start = App::now() + Duration::days(20);
+    app.data.event_mut(700).unwrap().start = start;
+    let outcome = crate::api::Outcome::Planned {
+        made: 2,
+        left: 0,
+        moved: 0,
+        late: 1,
+        first_late: Some(crate::model::LateTask {
+            task: 1,
+            event: 700,
+            title: "Report".into(),
+            due: App::now().date(),
+            start,
+            today: App::now().date(),
+        }),
+        more_late: 0,
+    };
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1100.0, 900.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut App| app.dlg_toast(ui.ctx()), app);
+    let ctx = h.ctx.clone();
+    h.state_mut().tell(&ctx, &Ok(outcome));
+    h.run_steps(20);
+    h.get_by_label("Show").click();
+    h.run_steps(3);
+    assert_eq!(h.state().selected, Some(700));
+    assert!(h.state().visible_days().contains(&start.date()));
+    h.get_by_label("Undo");
+}
