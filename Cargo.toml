@@ -16,7 +16,7 @@ default-members = [".", "crates/katlendar-core", "crates/katlendar-mcp", "crates
 
 [dependencies]
 katlendar-core = { path = "crates/katlendar-core" }
-eframe = { version = "=0.37.0", default-features = false, features = ["default_fonts", "system_fonts", "glow", "x11", "wayland", "clipboard"] }
+eframe = { version = "=0.38.1", default-features = false, features = ["default_fonts", "system_fonts", "glow", "x11", "wayland", "clipboard"] }
 chrono = { version = "0.4", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -24,10 +24,10 @@ ureq = "3"
 image = { version = "0.25", default-features = false, features = ["png"] }
 rfd = "0.18"
 semver = "1"
-epaint = { version = "=0.37.0", features = ["color_fonts"] }
+epaint = { version = "=0.38.1", features = ["color_fonts"] }
 # "experimental" opens egui's style hooks: a focused field's ring is drawn in the accent
-egui = { version = "=0.37.0", default-features = false, features = ["experimental"] }
-fontique = "0.11"
+egui = { version = "=0.38.1", default-features = false, features = ["experimental"] }
+fontique = "0.13"
 # reads which characters a font has; the version epaint uses
 skrifa = "0.44"
 
@@ -60,7 +60,7 @@ objc2-user-notifications = "0.3"
 
 # headless egui for the layout tests: no GPU, it reads where widgets landed
 [dev-dependencies]
-egui_kittest = { version = "=0.37.0", default-features = false }
+egui_kittest = { version = "=0.38.1", default-features = false }
 # the stand-in CalDAV server the undo tests share with the core
 tiny_http = "0.12"
 
