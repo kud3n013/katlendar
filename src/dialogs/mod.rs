@@ -1046,6 +1046,13 @@ impl App {
         changed: impl Fn(&App) -> bool,
         mut form: impl FnMut(&mut App, &mut egui::Ui) -> bool,
     ) -> Pressed {
+        // in a window that has just opened (again, from the tray) the main
+        // window comes first: an editor's own window before it would end up
+        // under it and without the keys
+        if ctx.cumulative_pass_nr() < 3 && !ctx.embed_viewports() {
+            ctx.request_repaint();
+            return Pressed::default();
+        }
         let asking = self.asking.contains(&which);
         let choosing = offer.scope.is_some() && !asking;
         let mut builder = egui::ViewportBuilder::default()

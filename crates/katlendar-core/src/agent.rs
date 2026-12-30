@@ -88,9 +88,7 @@ impl Client {
         ) {
             Ok(Response::Ask { answer }) => Ok(answer),
             Ok(Response::Error { message }) => Err(Error::Remote(message)),
-            Ok(Response::Run { .. } | Response::Preview { .. } | Response::Handover { .. }) => {
-                Err(Error::Protocol("non-ask response to ask"))
-            }
+            Ok(_) => Err(Error::Protocol("non-ask response to ask")),
             Err(error) if can_fallback(&error) => {
                 let store = Store::open()?;
                 Ok(store.ask(query))
@@ -125,9 +123,7 @@ impl Client {
         ) {
             Ok(Response::Run { result }) => result.map_err(Error::Refused),
             Ok(Response::Error { message }) => Err(Error::Remote(message)),
-            Ok(Response::Ask { .. } | Response::Preview { .. } | Response::Handover { .. }) => {
-                Err(Error::Protocol("non-run response to run"))
-            }
+            Ok(_) => Err(Error::Protocol("non-run response to run")),
             Err(error) if can_fallback(&error) => {
                 let mut store = Store::open()?;
                 store.run(command, now).map_err(|error| match error {

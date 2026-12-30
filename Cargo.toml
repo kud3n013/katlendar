@@ -28,6 +28,8 @@ epaint = { version = "=0.37.0", features = ["color_fonts"] }
 # "experimental" opens egui's style hooks: a focused field's ring is drawn in the accent
 egui = { version = "=0.37.0", default-features = false, features = ["experimental"] }
 fontique = "0.11"
+# reads which characters a font has; the version epaint uses
+skrifa = "0.44"
 
 [target.'cfg(not(any(windows, target_os = "macos")))'.dependencies]
 # the tray icon: a StatusNotifierItem over D-Bus (KDE, and GNOME with the
@@ -35,6 +37,11 @@ fontique = "0.11"
 ksni = { version = "0.3.8", default-features = false, features = ["async-io", "blocking"] }
 # notifications: the desktop's own service over D-Bus; ksni brings zbus already
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+# to bring the open window forward with another program's leave (src/activate.rs);
+# the versions winit uses
+raw-window-handle = "0.6"
+wayland-client = { version = "0.31", features = ["system"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
 # the tray icon on Windows and macOS
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]

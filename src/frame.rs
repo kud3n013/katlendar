@@ -128,6 +128,10 @@ impl eframe::App for App {
     /// A CLI or MCP request asks for one, so it is answered either way.
     /// Nothing here may draw.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(not(any(windows, target_os = "macos")))]
+        if let Some(Some(token)) = &self.come_forward {
+            crate::activate::activate(_frame, token);
+        }
         self.tray_frame(ctx);
         // a picture shows the timer only when asked to (KATLENDAR_FOCUS)
         if self.shot.is_none() {
@@ -685,6 +689,47 @@ mod tests {
         assert!(shell.app.as_ref().unwrap().quitting);
 
         drop(shell);
+        match old {
+            Some(old) => std::env::set_var("XDG_RUNTIME_DIR", old),
+            None => std::env::remove_var("XDG_RUNTIME_DIR"),
+        }
+        let _ = std::fs::remove_dir_all(&runtime);
+    }
+
+    /// A bar asks to see a task: the window comes forward with its editor
+    /// open, or, closed to the tray, `main` opens it again with the bar's
+    /// leave. An id that is not there disturbs nobody.
+    #[test]
+    fn a_shown_item_brings_the_window_forward() {
+        use crate::ipc::Shown;
+        use katlendar_core::reminders::About;
+        let _lock = RUNTIME_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let runtime = std::env::temp_dir().join(format!("katlendar-show-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&runtime);
+        std::fs::create_dir_all(&runtime).unwrap();
+        let old = std::env::var_os("XDG_RUNTIME_DIR");
+        std::env::set_var("XDG_RUNTIME_DIR", &runtime);
+
+        let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
+        app.ipc = Some(Server::bind().unwrap());
+        let task = app.data.tasks[0].id;
+        // polled as `main` does while the window is closed to the tray
+        let ask = |app: &mut App, item| {
+            let client = std::thread::spawn(move || crate::ipc::show(item, Some("token".into())));
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while !client.is_finished() && std::time::Instant::now() < until {
+                app.poll_ipc(&egui::Context::default());
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            client.join().unwrap().unwrap()
+        };
+        assert_eq!(ask(&mut app, About::Task(u64::MAX)), Shown::NotFound);
+        assert_eq!(app.come_forward, None);
+        assert_eq!(ask(&mut app, About::Task(task)), Shown::Opened);
+        assert_eq!(app.come_forward, Some(Some("token".into())));
+        assert_eq!(app.task_editor.as_ref().unwrap().task.id, task);
+
+        drop(app);
         match old {
             Some(old) => std::env::set_var("XDG_RUNTIME_DIR", old),
             None => std::env::remove_var("XDG_RUNTIME_DIR"),

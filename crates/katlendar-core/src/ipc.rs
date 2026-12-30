@@ -6,6 +6,7 @@
 //! until the app handles it through [`Server::poll`]; the thread that took
 //! it in writes the answer back.
 use crate::api::{Answer, Command, Outcome, Query, Refusal};
+use crate::reminders::About;
 use crate::strings::tr;
 use chrono::NaiveDateTime;
 use interprocess::{
@@ -91,6 +92,14 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         token: Option<String>,
     },
+    /// Bring the window to the front with the editor of one event or task
+    /// open in it, as a script or a desktop widget asks when it is clicked.
+    /// `token` is the caller's leave to do so, as in `Handover`.
+    Show {
+        item: About,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<String>,
+    },
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "response", rename_all = "snake_case")]
@@ -112,9 +121,28 @@ pub enum Response {
     Handover {
         granted: bool,
     },
+    Show {
+        shown: Shown,
+    },
     Error {
         message: String,
     },
+}
+/// What came of a [`Request::Show`]. The window comes to the front for all
+/// but `NotFound`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shown {
+    /// its editor is open
+    Opened,
+    /// an open editor has unsaved changes: the window asks about those, and
+    /// the item opens after a Save or a Discard
+    Asking,
+    /// a new block is being filled in, which opening an item would drop, so
+    /// nothing opened
+    Busy,
+    /// no event or task has that id, and nothing happened
+    NotFound,
 }
 #[derive(Debug)]
 pub enum Error {
@@ -576,6 +604,37 @@ pub fn handover(token: Option<String>) -> Handover {
         Ok(_) | Err(_) => Handover::NoAnswer,
     }
 }
+
+/// Why an item could not be shown at all; see [`show`].
+#[derive(Debug)]
+pub enum ShowError {
+    /// no Katlendar is open
+    NotOpen,
+    /// the one that is open is a version that does not know the request
+    TooOld,
+    /// it answered with an error
+    Remote(String),
+    Ipc(Error),
+}
+
+/// Asks the open window to show an event or a task; see [`Request::Show`].
+/// There is no way round a window that is not open: it is not started here.
+pub fn show(item: About, token: Option<String>) -> Result<Shown, ShowError> {
+    match request(&Request::Show { item, token }) {
+        Ok(Response::Show { shown }) => Ok(shown),
+        // how serde words a request it has no variant for
+        Ok(Response::Error { message }) if message.starts_with("unknown variant `show`") => {
+            Err(ShowError::TooOld)
+        }
+        Ok(Response::Error { message }) => Err(ShowError::Remote(message)),
+        Ok(_) => Err(ShowError::Ipc(
+            io::Error::new(io::ErrorKind::InvalidData, "another answer than asked for").into(),
+        )),
+        Err(Error::EndpointUnavailable(_)) => Err(ShowError::NotOpen),
+        Err(error) => Err(ShowError::Ipc(error)),
+    }
+}
+
 pub fn request_with_timeout(request: &Request, timeout: Duration) -> Result<Response, Error> {
     let mut stream = ConnectOptions::new()
         .name(name()?)
@@ -880,6 +939,51 @@ pub(crate) mod tests {
         }));
         drop(server);
         assert_eq!(client.join().unwrap(), Handover::Granted);
+    }
+
+    #[test]
+    fn a_show_request_reads_plainly() {
+        let of = |item| serde_json::to_value(Request::Show { item, token: None }).unwrap();
+        assert_eq!(
+            of(About::Event(5)),
+            serde_json::json!({"request": "show", "item": {"event": 5}})
+        );
+        assert_eq!(
+            of(About::Task(5)),
+            serde_json::json!({"request": "show", "item": {"task": 5}})
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn show_tells_a_closed_an_old_and_an_answering_window_apart() {
+        let _rt = runtime("show");
+        let ask = || show(About::Event(5), Some("token".into()));
+        assert!(matches!(ask(), Err(ShowError::NotOpen)));
+        let mut server = Server::bind_with_timeout(Duration::from_secs(1)).unwrap();
+        let client = std::thread::spawn(ask);
+        assert!(answer_one(&mut server, |request| {
+            assert!(
+                matches!(request, Request::Show { item: About::Event(5), token: Some(ref t) } if t == "token")
+            );
+            Response::Show {
+                shown: Shown::Asking,
+            }
+        }));
+        assert_eq!(client.join().unwrap().unwrap(), Shown::Asking);
+        // a version without the request answers what serde says of it
+        #[derive(Debug, Deserialize)]
+        #[serde(tag = "request", rename_all = "snake_case")]
+        enum Old {
+            Handover {},
+        }
+        let sent = r#"{"request":"show","item":{"event":5}}"#;
+        let message = serde_json::from_str::<Old>(sent).unwrap_err().to_string();
+        let client = std::thread::spawn(ask);
+        assert!(answer_one(&mut server, |_| Response::Error {
+            message: message.clone()
+        }));
+        assert!(matches!(client.join().unwrap(), Err(ShowError::TooOld)));
     }
 
     /// An MCP server started with a bare environment (no XDG_RUNTIME_DIR)

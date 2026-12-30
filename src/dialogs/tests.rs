@@ -1189,6 +1189,66 @@ fn opening_another_task_asks_about_unsaved_changes() {
     }
 }
 
+/// Another program asks to see an event or a task: the editors a person
+/// opens come up, and nothing being typed is lost.
+#[test]
+fn showing_an_item_opens_its_editor_and_loses_nothing() {
+    use crate::ipc::Shown;
+    use katlendar_core::reminders::About;
+    let (mut h, ids) = editing_a_task(true);
+    let app = h.state_mut();
+    app.editor = None;
+    assert_eq!(app.show_item(About::Event(u64::MAX)), Shown::NotFound);
+    assert_eq!(app.show_item(About::Task(u64::MAX)), Shown::NotFound);
+
+    // an event a month on: the calendar turns to it
+    let day = App::now().date() + Duration::days(31);
+    let e = app.data.event_mut(700).unwrap();
+    (e.start, e.end) = (midnight(day), midnight(day) + Duration::hours(1));
+    assert_eq!(app.show_item(About::Event(700)), Shown::Opened);
+    assert_eq!(app.editor.as_ref().unwrap().ev.id, 700);
+    assert!(app.visible_days().contains(&day));
+
+    // a task whose editor is open stays as it was typed; another one asks
+    assert_eq!(app.show_item(About::Task(ids[0])), Shown::Opened);
+    assert_eq!(app.task_editor.as_ref().unwrap().task.title, "Changed");
+    assert_eq!(app.show_item(About::Task(ids[1])), Shown::Asking);
+    assert_eq!(app.task_editor.as_ref().unwrap().task.title, "Changed");
+    app.task_editor = None;
+    app.open_waiting();
+    assert_eq!(app.task_editor.as_ref().unwrap().task.id, ids[1]);
+
+    // an event being changed asks as well
+    app.editor.as_mut().unwrap().ev.title = "Changed".into();
+    let other = app.data.events.iter().find(|e| e.id != 700).unwrap().id;
+    assert_eq!(app.show_item(About::Event(other)), Shown::Asking);
+    assert_eq!(app.editor.as_ref().unwrap().ev.title, "Changed");
+
+    // a new block being filled in stays, for an event and a task alike
+    (app.editor, app.task_editor) = (None, None);
+    app.waiting.clear();
+    app.open_create(App::now(), 30, egui::Rect::ZERO);
+    app.create.as_mut().unwrap().ev.title = "Half typed".into();
+    for item in [About::Event(700), About::Task(ids[0])] {
+        assert_eq!(app.show_item(item), Shown::Busy);
+        assert_eq!(app.create.as_ref().unwrap().ev.title, "Half typed");
+        assert!(app.editor.is_none() && app.task_editor.is_none());
+    }
+}
+
+/// An event that can't be changed opens to be read, as from its card.
+#[test]
+fn showing_a_read_only_event_opens_it() {
+    use crate::ipc::Shown;
+    use katlendar_core::reminders::About;
+    let (mut app, _, _) = app_with_task();
+    let cal = app.data.event(700).unwrap().calendar;
+    app.data.calendar_mut(cal).unwrap().url = Some("https://example.org/a.ics".into());
+    assert!(app.data.locked(app.data.event(700).unwrap()).is_some());
+    assert_eq!(app.show_item(About::Event(700)), Shown::Opened);
+    assert_eq!(app.editor.as_ref().unwrap().ev.id, 700);
+}
+
 #[test]
 fn opening_the_same_task_again_keeps_what_was_typed() {
     let (mut h, ids) = editing_a_task(false);

@@ -446,7 +446,10 @@ impl crate::App {
                 Msg::Ipc => {}
             }
         }
-        // Katlendar was opened again while something here is being edited
+        // Katlendar was opened again while something here is being edited, or
+        // another program asked to see an event or a task. `logic` has used
+        // the leave to come forward; where the desktop still does not let
+        // the window take the front, it is marked
         if self.come_forward.take().is_some() {
             self.show_window(ctx);
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
