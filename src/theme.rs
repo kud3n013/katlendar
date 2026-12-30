@@ -39,6 +39,17 @@ pub fn danger(dark: bool) -> Color32 {
 pub const SUCCESS: Color32 = Color32::from_rgb(0x4c, 0xc3, 0x7a);
 /// due today or soon
 pub const WARNING: Color32 = Color32::from_rgb(0xff, 0x8f, 0x1e);
+/// the same darker, so an icon reads 3:1 on a light background
+const WARNING_ON_LIGHT: Color32 = Color32::from_rgb(0xc7, 0x6b, 0x00);
+
+/// Orange for an icon that warns, on this theme's surfaces.
+pub fn warning(dark: bool) -> Color32 {
+    if dark {
+        WARNING
+    } else {
+        WARNING_ON_LIGHT
+    }
+}
 /// the line at the current time
 pub const NOW: Color32 = Color32::from_rgb(0xea, 0x43, 0x35);
 /// dark text on a light block
@@ -389,6 +400,7 @@ mod tests {
     fn contrast_matches_wcag() {
         assert!((contrast(Color32::BLACK, Color32::WHITE) - 21.0).abs() < 0.01);
         assert!((contrast(ACCENT, ON_ACCENT) - 4.6).abs() < 0.1);
+        assert!(contrast(warning(false), Color32::from_gray(0xf4)) > 3.0);
     }
 
     #[test]
