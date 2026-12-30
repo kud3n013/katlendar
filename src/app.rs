@@ -722,7 +722,8 @@ impl App {
                 remote_id: Some("901234567890".into()),
                 ..Default::default()
             });
-            // and a GitHub one, with an issue and a pull request in its list
+            // and a GitHub one, with an issue, a pull request and one to
+            // review in its list
             data.accounts.push(Account {
                 id: 950,
                 server: crate::sync::github::API.into(),
@@ -743,6 +744,7 @@ impl App {
             for (id, title, tag, kind) in [
                 (952, tr("Crash when the window closes"), "bug", "issues"),
                 (953, tr("Faster start"), "speed", "pull"),
+                (955, tr("Smaller download"), "review", "pull"),
             ] {
                 let link = format!("[sam/demo#{id}](https://github.com/sam/demo/{kind}/{id})");
                 data.tasks.push(Task {

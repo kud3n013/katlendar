@@ -24,6 +24,12 @@ struct Issue {
     open: bool,
     mine: bool,
     pull: bool,
+    /// the person's review is wanted
+    asked: bool,
+    /// who sent a review, its state and when
+    reviews: Vec<(u64, &'static str, String)>,
+    /// who was asked for a review, and when
+    asks: Vec<(u64, String)>,
 }
 
 /// What goes wrong with one request.
@@ -52,6 +58,14 @@ struct Fake {
     faults: Vec<(&'static str, Fault)>,
     /// issues left out of the list although they are in it
     skipped: Vec<u64>,
+    /// what the search has not caught up with: pull requests it still
+    /// names, and ones it does not name yet
+    still: Vec<u64>,
+    not_yet: Vec<u64>,
+    /// the search ran out of time
+    incomplete: bool,
+    /// what the clock of the reviews says
+    tick: u32,
     log: Vec<String>,
     /// where the app is installed, and whether each is suspended
     installs: Vec<bool>,
@@ -72,9 +86,82 @@ impl Fake {
             "body": "words of the issue",
         });
         if i.pull {
-            v["pull_request"] = json!({ "merged_at": null });
+            v["pull_request"] = json!({
+                "url": format!("{base}/repos/{}/pulls/{}", i.repo, i.number),
+                "merged_at": null,
+            });
         }
         v
+    }
+
+    fn clock(&mut self) -> String {
+        self.tick += 1;
+        let (h, m) = (self.tick / 60, self.tick % 60);
+        format!("2026-12-21T{h:02}:{m:02}:00Z")
+    }
+
+    /// One page of `all`, with the address of the next one.
+    fn page(&self, base: &str, url: &str, all: Vec<Value>) -> (Vec<Value>, Vec<(String, String)>) {
+        let (path, query) = url.split_once('?').unwrap();
+        let (of, rest): (Vec<&str>, Vec<&str>) =
+            query.split('&').partition(|q| q.starts_with("page="));
+        let page: usize = of.first().map_or(1, |p| p[5..].parse().unwrap());
+        let n = self.per_page.max(1);
+        let mut heads = vec![];
+        if all.len() > page * n {
+            let next = format!("{base}{path}?{}&page={}", rest.join("&"), page + 1);
+            heads.push(("Link".into(), format!("<{next}>; rel=\"next\"")));
+        }
+        let part = all.into_iter().skip((page - 1) * n).take(n).collect();
+        (part, heads)
+    }
+
+    /// What is under a pull request's address, if `path` is one.
+    fn pull(&self, base: &str, url: &str) -> Option<Answer> {
+        let path = url.split('?').next().unwrap();
+        for i in self.issues.iter().filter(|i| i.pull) {
+            if self.hidden.contains(&i.repo) {
+                continue;
+            }
+            let pull = format!("/repos/{}/pulls/{}", i.repo, i.number);
+            let person = |id: &u64| json!({"id": id, "login": "someone"});
+            let list = if path == pull {
+                let mut v = self.json(base, i);
+                // a pull request has another number than its issue
+                v["id"] = json!(5000 + i.id);
+                v["url"] = json!(format!("{base}{pull}"));
+                v.as_object_mut().unwrap().remove("pull_request");
+                let who: &[u64] = if i.asked { &[4, ME] } else { &[4] };
+                v["requested_reviewers"] = who.iter().map(person).collect();
+                v["requested_teams"] = json!([{"id": ME}]);
+                return Some((200, v.to_string(), vec![]));
+            } else if path == format!("{pull}/reviews") {
+                let one = |(who, state, at): &(u64, &str, String)| {
+                    let mut v = json!({"id": 1, "user": person(who), "state": state});
+                    if *state != "PENDING" {
+                        v["submitted_at"] = json!(at);
+                    }
+                    v
+                };
+                let mut all = vec![
+                    json!({"id": 1, "user": null, "state": "COMMENTED", "submitted_at": "2026-12-01T00:00:00Z"}),
+                ];
+                all.extend(i.reviews.iter().map(one));
+                all
+            } else if path == format!("/repos/{}/issues/{}/events", i.repo, i.number) {
+                let mut all = vec![
+                    json!({"event": "labeled", "created_at": "2026-12-01T00:00:00Z"}),
+                    json!({"event": "review_requested", "created_at": "2026-12-31T00:00:00Z", "requested_team": {"id": ME}}),
+                ];
+                all.extend(i.asks.iter().map(|(who, at)| json!({"event": "review_requested", "created_at": at, "requested_reviewer": person(who)})));
+                all
+            } else {
+                continue;
+            };
+            let (part, heads) = self.page(base, url, list);
+            return Some((200, Value::from(part).to_string(), heads));
+        }
+        None
     }
 
     fn answer(&mut self, base: &str, url: &str) -> Answer {
@@ -99,31 +186,14 @@ impl Fake {
         let (path, query) = url.split_once('?').unwrap_or((url, ""));
         if path == "/issues" {
             assert!(query.contains("filter=assigned") && query.contains("state=open"));
-            let page: usize = query
-                .split('&')
-                .find_map(|q| q.strip_prefix("page="))
-                .map_or(1, |p| p.parse().unwrap());
-            let all: Vec<&Issue> = self
+            let all: Vec<Value> = self
                 .issues
                 .iter()
                 .filter(|i| i.open && i.mine && !self.hidden.contains(&i.repo))
                 .filter(|i| !self.skipped.contains(&i.id))
-                .collect();
-            let n = self.per_page.max(1);
-            let part: Vec<Value> = all
-                .iter()
-                .skip((page - 1) * n)
-                .take(n)
                 .map(|i| self.json(base, i))
                 .collect();
-            let mut heads = vec![];
-            if all.len() > page * n {
-                let q = "filter=assigned&state=open&page";
-                heads.push((
-                    "Link".to_string(),
-                    format!("<{base}/issues?{q}={}>; rel=\"next\"", page + 1),
-                ));
-            }
+            let (part, mut heads) = self.page(base, url, all);
             if self.partial {
                 heads.push((
                     "X-GitHub-SSO".into(),
@@ -131,6 +201,28 @@ impl Fake {
                 ));
             }
             return (200, Value::from(part).to_string(), heads);
+        }
+        if path == "/search/issues" {
+            // an app that does not say which of the two it looks for is refused
+            for q in [
+                "is%3Apull-request",
+                "state%3Aopen",
+                "user-review-requested%3A%40me",
+            ] {
+                assert!(query.contains(q), "{query}");
+            }
+            let all: Vec<Value> = (self.issues.iter())
+                .filter(|i| i.pull && !self.hidden.contains(&i.repo))
+                .filter(|i| {
+                    self.still.contains(&i.id) || i.open && i.asked && !self.not_yet.contains(&i.id)
+                })
+                .map(|i| self.json(base, i))
+                .collect();
+            let count = all.len();
+            let (part, heads) = self.page(base, url, all);
+            let body =
+                json!({"total_count": count, "incomplete_results": self.incomplete, "items": part});
+            return (200, body.to_string(), heads);
         }
         if path == "/user/installations" {
             let all: Vec<Value> = (self.installs.iter())
@@ -149,6 +241,9 @@ impl Fake {
         }
         if self.deleted.iter().any(|d| d == path) {
             return no(410);
+        }
+        if let Some(answer) = self.pull(base, url) {
+            return answer;
         }
         match self
             .issues
@@ -307,6 +402,37 @@ impl App {
         t
     }
 
+    /// Someone asks the person for a review.
+    fn ask(&self, id: u64) {
+        let at = self.at(id).clock();
+        self.change(id, |i| {
+            i.asked = true;
+            i.asks.push((ME, at));
+        });
+    }
+
+    /// The person sends one, which ends the request.
+    fn review(&self, id: u64, state: &'static str) {
+        let at = self.at(id).clock();
+        self.change(id, |i| {
+            i.asked = false;
+            i.reviews.push((ME, state, at));
+        });
+    }
+
+    /// What is here from GitHub, in any list.
+    fn all(&self) -> Vec<String> {
+        let account = Some(self.d.accounts[0].id);
+        let lists = self.d.lists.iter().filter(|l| l.account == account);
+        let lists: Vec<u64> = lists.map(|l| l.id).collect();
+        let mut t: Vec<String> = (self.d.tasks.iter())
+            .filter(|t| lists.contains(&t.list))
+            .map(|t| t.title.clone())
+            .collect();
+        t.sort();
+        t
+    }
+
     fn task(&self, title: &str) -> &Task {
         let all: Vec<&Task> = self.d.tasks.iter().filter(|t| t.title == title).collect();
         assert_eq!(all.len(), 1, "{title} is here {} times", all.len());
@@ -359,6 +485,20 @@ fn issue(id: u64, title: &str) -> Issue {
         open: true,
         mine: true,
         pull: false,
+        asked: false,
+        reviews: vec![],
+        asks: vec![],
+    }
+}
+
+/// A pull request of someone else's, that waits for the person's review.
+fn request(id: u64, title: &str) -> Issue {
+    Issue {
+        pull: true,
+        mine: false,
+        asked: true,
+        asks: vec![(ME, "2026-12-20T00:00:00Z".into())],
+        ..issue(id, title)
     }
 }
 
@@ -874,4 +1014,363 @@ fn an_app_installed_nowhere_drops_no_task() {
     a.fake.lock().unwrap().hidden = repos;
     a.sync();
     assert!(a.tasks().is_empty());
+}
+
+#[test]
+fn a_request_for_a_review_comes_into_the_list_with_a_tag() {
+    let mut a = App::new(vec![
+        issue(1, "Crash"),
+        Issue {
+            labels: vec!["good first issue"],
+            ..request(2, "Look at this")
+        },
+        Issue {
+            mine: true,
+            ..request(3, "Assigned as well")
+        },
+        Issue {
+            asked: false,
+            ..request(4, "For the team or someone else")
+        },
+    ]);
+    for _ in 0..4 {
+        a.sync();
+        a.restart();
+    }
+    assert_eq!(a.all(), ["Assigned as well", "Crash", "Look at this"]);
+    assert_eq!(a.d.lists.iter().filter(|l| l.account.is_some()).count(), 1);
+    assert!(a.task("Assigned as well").tags.is_empty());
+    let t = a.task("Look at this");
+    assert_eq!(t.tags, ["review", "good-first-issue"]);
+    assert_eq!(t.notes, "[o/r#2](https://github.com/o/r/pull/2)");
+    let l = a.d.lists.iter().find(|l| l.id == t.list).unwrap();
+    assert!(l.read_only && l.error.is_none());
+    // it can't be deleted while it is wanted, nor leave its list
+    let (id, list) = (t.id, t.list);
+    let no = a.run(Command::DeleteTask { id });
+    assert!(matches!(no, Err(Refusal::Locked { why }) if why.contains("GitHub")));
+    let mut edit = a.d.task(id).unwrap().clone();
+    edit.list = 0;
+    a.run(Command::SaveTask { task: edit }).unwrap();
+    assert_eq!(a.task("Look at this").list, list);
+}
+
+#[test]
+fn a_review_sent_ends_the_task_and_a_new_request_opens_it_again() {
+    for state in ["APPROVED", "CHANGES_REQUESTED", "COMMENTED", "DISMISSED"] {
+        let mut a = App::new(vec![issue(1, "One"), request(2, "Two")]);
+        let id = a.plan("Two");
+        // one that is only begun changes nothing
+        a.change(2, |i| i.reviews.push((ME, "PENDING", String::new())));
+        a.sync();
+        assert!(!a.task("Two").done);
+        a.review(2, state);
+        a.sync();
+        a.planned("Two", id);
+        assert!(a.task("Two").done, "{state}");
+        // the search has not heard of it yet: it does not open again
+        a.fake.lock().unwrap().still = vec![2];
+        a.sync();
+        a.restart();
+        a.sync();
+        assert!(a.task("Two").done);
+        a.fake.lock().unwrap().still.clear();
+        a.sync();
+        a.ask(2);
+        a.sync();
+        a.planned("Two", id);
+        assert!(!a.task("Two").done);
+        // the second request is taken back: the first review is not its answer
+        a.change(2, |i| i.asked = false);
+        a.sync();
+        assert_eq!(a.all(), ["One"]);
+        assert_eq!(a.blocks(id), 0);
+    }
+}
+
+#[test]
+fn a_review_sent_and_wanted_again_between_two_syncs_stays_open() {
+    let mut a = App::new(vec![request(2, "Two")]);
+    let id = a.plan("Two");
+    a.review(2, "COMMENTED");
+    a.ask(2);
+    a.sync();
+    a.planned("Two", id);
+    assert!(!a.task("Two").done);
+}
+
+#[test]
+fn a_request_taken_back_leaves_and_a_closed_one_is_done() {
+    let mut a = App::new((1..=3).map(|n| request(n, &format!("R{n}"))).collect());
+    let (one, two) = (a.plan("R1"), a.plan("R2"));
+    // someone else reviewed it, which is not the person's answer
+    a.change(1, |i| {
+        i.asked = false;
+        i.reviews
+            .push((3, "APPROVED", "2026-12-21T01:00:00Z".into()));
+    });
+    a.change(2, |i| i.open = false);
+    a.sync();
+    assert_eq!(a.all(), ["R2", "R3"]);
+    assert_eq!(a.blocks(one), 0);
+    a.planned("R2", two);
+    assert!(a.task("R2").done && !a.task("R3").done);
+    a.change(2, |i| i.open = true);
+    a.sync();
+    a.planned("R2", two);
+    assert!(!a.task("R2").done, "reopened");
+}
+
+#[test]
+fn what_the_search_leaves_out_or_has_too_much_of_changes_nothing() {
+    let mut a = App::new(vec![request(1, "One"), request(2, "Two")]);
+    let id = a.plan("One");
+    {
+        let mut f = a.fake.lock().unwrap();
+        (f.not_yet, f.incomplete) = (vec![1, 2], true);
+        // still named, although closed, taken back or given to someone
+        f.issues.push(Issue {
+            open: false,
+            ..request(3, "Closed")
+        });
+        f.issues.push(Issue {
+            asked: false,
+            ..request(4, "Taken back")
+        });
+        f.still = vec![3, 4];
+    }
+    a.sync();
+    a.sync();
+    a.planned("One", id);
+    assert_eq!(a.all(), ["One", "Two"]);
+    assert!(!a.task("One").done && !a.task("Two").done);
+}
+
+#[test]
+fn a_lost_or_odd_answer_about_reviews_changes_nothing() {
+    for fault in [
+        Fault::Status(500, &[]),
+        Fault::Status(502, &[]),
+        Fault::Status(422, &[]),
+        Fault::Html,
+        Fault::Odd,
+    ] {
+        for path in [
+            "/search/issues",
+            "/repos/o/r/issues/1",
+            "/repos/o/r/pulls/1",
+            "/repos/o/r/pulls/1/reviews",
+            "/repos/o/r/issues/1/events",
+            "/repos/o/r/pulls/3",
+        ] {
+            let mut a = App::new(vec![issue(9, "Mine"), request(1, "One"), request(2, "Two")]);
+            let (one, two) = (a.plan("One"), a.plan("Two"));
+            a.review(1, "APPROVED");
+            a.fake.lock().unwrap().issues.push(request(3, "Three"));
+            a.change(9, |i| i.open = false);
+            a.fault(path, fault);
+            a.sync();
+            assert!(a.fake.lock().unwrap().faults.is_empty(), "{path} was asked");
+            a.planned("One", one);
+            a.planned("Two", two);
+            assert!(!a.task("Two").done, "{path}");
+            // what is here is looked at without the search
+            assert_eq!(a.task("One").done, !path.contains("/1"), "{path}");
+            assert!(a.d.accounts[0].error.is_some(), "{path} is told");
+            // all but the issue itself is asked apart from what is assigned,
+            // which went on and is not made to wait
+            let apart = path != "/repos/o/r/issues/1";
+            assert_eq!(a.task("Mine").done, apart, "{path}");
+            assert_eq!(a.engine.backoff.is_empty(), apart, "{path}");
+            a.sync();
+            assert_eq!(a.all(), ["Mine", "One", "Three", "Two"], "{path}");
+            assert!(a.task("One").done && !a.task("Two").done);
+            assert!(a.d.accounts[0].error.is_none());
+        }
+    }
+}
+
+#[test]
+fn a_review_that_is_assigned_too_is_one_task_whose_tag_comes_and_goes() {
+    let mut a = App::new(vec![issue(1, "One"), request(2, "Two")]);
+    let id = a.plan("Two");
+    let mut edit = a.task("Two").clone();
+    edit.tags.push("own".into());
+    a.run(Command::SaveTask { task: edit }).unwrap();
+    for _ in 0..2 {
+        a.change(2, |i| i.mine = true);
+        a.sync();
+        a.planned("Two", id);
+        assert_eq!(a.task("Two").tags, ["mine", "own"]);
+        // no longer assigned, and the search is late
+        a.change(2, |i| i.mine = false);
+        a.fake.lock().unwrap().not_yet = vec![2];
+        for _ in 0..2 {
+            a.sync();
+            a.planned("Two", id);
+            assert_eq!(a.task("Two").tags, ["mine", "own", "review"]);
+            a.fake.lock().unwrap().not_yet.clear();
+        }
+        a.restart();
+    }
+    assert_eq!(a.all(), ["One", "Two"]);
+    // reviewed, so done; then assigned, so there is something to do again
+    a.review(2, "APPROVED");
+    a.sync();
+    assert!(a.task("Two").done);
+    a.change(2, |i| i.mine = true);
+    a.sync();
+    a.planned("Two", id);
+    assert!(!a.task("Two").done);
+    // the review was given, and nothing else is left
+    a.change(2, |i| i.mine = false);
+    a.sync();
+    a.planned("Two", id);
+    assert!(a.task("Two").done);
+}
+
+#[test]
+fn the_searchs_own_limit_does_not_hold_up_what_is_assigned() {
+    let mut a = App::new(vec![issue(1, "One"), request(2, "Two")]);
+    let id = a.plan("Two");
+    let spent = &[
+        ("X-RateLimit-Remaining", "0"),
+        ("X-RateLimit-Resource", "search"),
+        ("Retry-After", "2"),
+    ];
+    a.fault("/search/issues", Fault::Status(403, spent));
+    a.sync();
+    a.planned("Two", id);
+    assert!(a.engine.backoff.is_empty());
+    let searches = |a: &App| {
+        let f = a.fake.lock().unwrap();
+        f.log.iter().filter(|l| l.starts_with("/search")).count()
+    };
+    let before = searches(&a);
+    a.change(1, |i| i.open = false);
+    a.fake.lock().unwrap().issues.push(issue(3, "Three"));
+    a.sync();
+    assert!(a.task("One").done);
+    assert_eq!(a.all(), ["One", "Three", "Two"]);
+    assert_eq!(searches(&a), before, "the search is left in peace");
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    a.sync();
+    assert_eq!(searches(&a), before + 1);
+    assert!(a.d.accounts[0].error.is_none());
+}
+
+#[test]
+fn a_list_of_reviews_from_a_test_build_joins_the_one_list() {
+    let mut a = App::new(vec![
+        issue(1, "One"),
+        request(2, "Two"),
+        request(3, "Three"),
+    ]);
+    let (one, two) = (a.plan("One"), a.plan("Two"));
+    let three = a.plan("Three");
+    let look = |a: &App| serde_json::to_value(a.d.lists.iter().find(|l| l.id == a.list)).unwrap();
+    let was = look(&a);
+    // as the test build kept them, without the tag
+    let old = a.d.new_id();
+    let mut list = a.d.lists.iter().find(|l| l.id == a.list).unwrap().clone();
+    (list.id, list.name) = (old, "GitHub reviews".into());
+    list.remote_id = Some("reviews".into());
+    a.d.lists.push(list);
+    for t in
+        a.d.tasks
+            .iter_mut()
+            .filter(|t| [two, three].contains(&t.id))
+    {
+        t.list = old;
+        t.tags.retain(|x| x != "review");
+        t.raw = t.raw.as_ref().map(|r| r.replace("\"review\"", ""));
+    }
+    // and one is here twice, after an undo
+    let mut twin = a.task("Three").clone();
+    (twin.id, twin.list, twin.due) = (a.d.new_id(), a.list, None);
+    a.d.tasks.push(twin);
+    a.restart();
+    // also when the search has nothing to say at that moment
+    a.fault("/search/issues", Fault::Status(500, &[]));
+    for _ in 0..3 {
+        a.sync();
+        a.restart();
+        assert_eq!(a.titles(), ["One", "Three", "Two"]);
+        a.planned("One", one);
+        a.planned("Two", two);
+        a.planned("Three", three);
+        assert_eq!(a.task("Two").tags, ["mine", "review"]);
+        assert!(a.d.lists.iter().all(|l| l.id != old));
+        assert_eq!(look(&a), was);
+    }
+}
+
+#[test]
+fn many_requests_and_long_histories_are_read_whole() {
+    let mut a = App::new((1..=23).map(|n| request(n, &format!("R{n:02}"))).collect());
+    a.fake.lock().unwrap().per_page = 5;
+    // the person's review, and the request it answers, are on later pages
+    a.change(7, |i| {
+        for n in 0..12 {
+            i.reviews
+                .push((3, "COMMENTED", format!("2026-12-20T01:{n:02}:00Z")));
+            i.asks.push((3, format!("2026-12-20T01:{n:02}:00Z")));
+        }
+    });
+    a.ask(7);
+    a.review(7, "APPROVED");
+    a.sync();
+    assert_eq!(a.all().len(), 23);
+    assert!(a.task("R07").done);
+    assert_eq!(
+        a.d.tasks
+            .iter()
+            .filter(|t| t.done && t.title.starts_with('R') && t.uid.is_some())
+            .count(),
+        1
+    );
+    a.ask(7);
+    a.change(7, |i| i.asked = false);
+    a.change(8, |i| i.asked = false);
+    a.sync();
+    assert_eq!(a.all().len(), 22, "8 was taken back, 7 is over for good");
+}
+
+#[test]
+fn reviews_outlive_an_app_that_sees_nothing_and_single_sign_on() {
+    let mut a = App::new(vec![request(2, "Two")]);
+    let id = a.plan("Two");
+    a.fake.lock().unwrap().partial = true;
+    a.fake.lock().unwrap().hidden = vec!["o/r".into()];
+    a.sync();
+    a.planned("Two", id);
+    a.fake.lock().unwrap().partial = false;
+    let base = a.d.accounts[0].server.clone();
+    a.engine.connect = Some(Arc::new(move |_| {
+        Ok(Box::new(GitHub::at(&base, "test_token").signed_in()))
+    }));
+    a.sync();
+    a.planned("Two", id);
+    let said = a.d.accounts[0].error.clone().unwrap();
+    assert!(said.contains("can’t see any repository"), "{said}");
+    // installed elsewhere, so this one was taken from it
+    a.fake.lock().unwrap().installs = vec![false];
+    a.sync();
+    assert!(a.all().is_empty());
+}
+
+#[test]
+fn a_renamed_repository_keeps_a_review_too() {
+    let mut a = App::new(vec![request(2, "Two")]);
+    let id = a.plan("Two");
+    a.change(2, |i| i.repo = "o/new-name".into());
+    a.fake.lock().unwrap().moved.insert(
+        "/repos/o/r/issues/2".into(),
+        "/repos/o/new-name/issues/2".into(),
+    );
+    a.review(2, "APPROVED");
+    a.sync();
+    a.planned("Two", id);
+    assert!(a.task("Two").done);
+    assert!(a.task("Two").notes.starts_with("[o/new-name#2]"));
 }
