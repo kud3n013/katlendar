@@ -565,7 +565,7 @@ impl App {
             } else if let Some(e) = &c.error {
                 ui.add(
                     egui::Label::new(
-                        RichText::new(e)
+                        RichText::new(crate::sync::plain(e))
                             .size(theme::size::LABEL)
                             .color(theme::danger(ui.visuals().dark_mode)),
                     )
@@ -728,7 +728,7 @@ impl App {
             } else if let Some(e) = &a.error {
                 ui.add(
                     egui::Label::new(
-                        RichText::new(e)
+                        RichText::new(crate::sync::plain(e))
                             .size(theme::size::LABEL)
                             .color(theme::danger(ui.visuals().dark_mode)),
                     )

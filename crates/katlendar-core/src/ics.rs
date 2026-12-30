@@ -111,7 +111,7 @@ pub fn fetch(url: &str, now: NaiveDateTime) -> Result<Feed, String> {
             }
             ureq::Error::StatusCode(404) => tr("Nothing was found at this link.").to_string(),
             ureq::Error::StatusCode(code) => trf("The server answered with error {}.", &[&code]),
-            other => trf("Could not reach the server ({}).", &[&other]),
+            other => crate::sync::unreachable(&other.to_string()),
         })?;
     let text = resp
         .body_mut()

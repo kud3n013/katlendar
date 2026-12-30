@@ -321,6 +321,10 @@ view a dot. The calendars menu
   would be under 64 px (`DAY_MIN_W`), and comes back with the room. One opened by hand stays. Under
   700 px (`COMPACT_W`) the calendar shows one day. The dates get shorter before they would touch
   the icons, and go last.
+- **While something is not synced**, a warning triangle (`theme::warning`) stands left of the
+  layers icon until a sync works. Its tooltip names each account or calendar, why, and when it was
+  last read; a click opens Settings › Calendars. An error is said in plain words; its technical
+  part stands on a second line (`sync::plain`), shown only in a tooltip there.
 - **The focus timer** stands before the layers icon on a `fill` ground, only while it runs or
   has just run out: the task's tick box and name, a ring that fills, the time left in whole
   minutes (seconds only in the last one), pause, and its menu, which can also turn it off. Where
