@@ -105,7 +105,15 @@ struct FrameBox {
 /// page. `hover` is 0..1 and brightens the block. `fade` is how far it has
 /// gone grey (finished or skipped) and how far see-through (skipped), each
 /// 0..1, so the change can fade in and out.
-fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover: f32, fade: Fade) {
+/// Gives back where its words are.
+fn draw_item(
+    p: &egui::Painter,
+    pal: &Palette,
+    it: &Item,
+    selected: bool,
+    hover: f32,
+    fade: Fade,
+) -> [Rect; 2] {
     let r = it.rect.shrink2(vec2(1.0, 0.0));
     let done = matches!(it.task, Some((_, true)));
     let is_task = it.task.is_some();
@@ -170,7 +178,13 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
     let (text, sub) = if is_task {
         (
             mix(if it.past { pal.muted } else { pal.text }, pal.muted, g),
-            pal.muted,
+            // on the darker end of a gradient's wash too
+            it.grad
+                .unwrap_or([it.color; 4])
+                .into_iter()
+                .fold(pal.muted, |c, end| {
+                    theme::readable(c, pal.text, fill_of(end))
+                }),
         )
     } else if pal.dark {
         (pal.text, theme::dark_sub(pal.text, fill))
@@ -221,8 +235,9 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
     };
     let title_font = theme::bold(theme::size::LABEL);
     let mut ty = r.top() + 2.5;
+    let mut time = Rect::NOTHING;
     if tall {
-        text_fit(
+        time = text_fit(
             &clip,
             pos2(x, r.top() + 3.0),
             Align2::LEFT_TOP,
@@ -255,7 +270,7 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
     } else {
         title_font
     };
-    text_fit(
+    let name = text_fit(
         &clip,
         pos2(tx, ty),
         Align2::LEFT_TOP,
@@ -264,6 +279,7 @@ fn draw_item(p: &egui::Painter, pal: &Palette, it: &Item, selected: bool, hover:
         text,
         r.right() - 4.0,
     );
+    [time, name]
 }
 
 /// Today's marker, the same in every view and small month: `text` on an
@@ -314,12 +330,14 @@ pub(crate) fn text_fit(
     font: FontId,
     color: Color32,
     right: f32,
-) {
+) -> Rect {
     let mut job = egui::text::LayoutJob::simple_singleline(text.into(), font, color);
     job.wrap = egui::text::TextWrapping::truncate_at_width((right - pos.x).max(0.0));
     let g = p.layout_job(job);
     let at = align.anchor_size(pos, g.size()).min;
+    let r = Rect::from_min_size(at, g.size());
     p.galley(at, g, color);
+    r
 }
 
 pub(crate) fn sample_block(

@@ -1,5 +1,6 @@
 //! What dragging does in the calendar, with the task panel beside it.
 
+use super::time_grid::line_around;
 use super::*;
 use egui_kittest::Harness;
 
@@ -268,4 +269,43 @@ fn escape_asks_before_it_drops_typed_words() {
 
 fn at_zero() -> egui::Pos2 {
     pos2(500.0, 300.0)
+}
+
+#[test]
+fn a_click_makes_a_block_of_the_usual_length() {
+    for (hour, mins) in [(15.0, 45), (23.75, 15)] {
+        let mut h = day(|app| {
+            app.data.prefs.default_task_min = 45;
+            app.scroll_to = Some((hour - 2.0) * app.data.prefs.hour_height());
+        });
+        let pos = at(&h, hour + 0.02);
+        h.input_mut().events.push(egui::Event::PointerMoved(pos));
+        h.run_steps(2);
+        button(&mut h, pos, true);
+        button(&mut h, pos, false);
+        let ev = &h.state().create.as_ref().expect("a new block").ev;
+        assert_eq!((ev.end - ev.start).num_minutes(), mins, "{hour}");
+    }
+}
+
+#[test]
+fn the_now_line_leaves_words_readable() {
+    let word = |a: f32, b: f32| Rect::from_min_max(pos2(a, 90.0), pos2(b, 105.0));
+    let gap = theme::space::TIGHT;
+    // nothing at its height
+    assert_eq!(
+        line_around(&[word(20.0, 40.0)], 120.0, 0.0, 100.0),
+        [(0.0, 100.0)]
+    );
+    assert_eq!(
+        line_around(&[word(60.0, 70.0), word(20.0, 40.0)], 100.0, 0.0, 100.0),
+        [
+            (0.0, 20.0 - gap),
+            (40.0 + gap, 60.0 - gap),
+            (70.0 + gap, 100.0)
+        ]
+    );
+    // in another day, or not there at all
+    let far = [word(120.0, 150.0), Rect::NOTHING];
+    assert_eq!(line_around(&far, 100.0, 0.0, 100.0), [(0.0, 100.0)]);
 }

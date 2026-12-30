@@ -350,7 +350,8 @@ impl App {
                     let over = hresp.hover_pos().is_some_and(|q| r.contains(q));
                     let glow =
                         ctx.animate_bool_with_time(ids::due_glow(*tid), over, motion::HOVER.secs());
-                    self.paint_deadline(&p, r, &t.title, glow);
+                    let late = t.due.is_some_and(|d| d < Self::now().date());
+                    self.paint_deadline(&p, r, &t.title, glow, late);
                     out.push((*tid, r));
                 }
                 shown.insert(*tid, (r.translate(-origin), t.title.clone(), is_gap));
@@ -378,15 +379,16 @@ impl App {
             p.multiply_opacity(
                 1.0 - ((now - since) as f32 / motion::NORMAL.secs().max(0.001)).min(1.0),
             );
-            self.paint_deadline(&p, r.translate(origin), &title, 0.0);
+            self.paint_deadline(&p, r.translate(origin), &title, 0.0, false);
             ctx.request_repaint();
         }
         self.due_chips.last = shown;
         out
     }
 
-    /// One deadline on the all-day rows: a flag and the task's title.
-    fn paint_deadline(&self, p: &egui::Painter, r: Rect, title: &str, glow: f32) {
+    /// One deadline on the all-day rows: a flag, red once it is `late`, and
+    /// the task's title.
+    fn paint_deadline(&self, p: &egui::Painter, r: Rect, title: &str, glow: f32, late: bool) {
         p.rect_filled(
             r,
             theme::radius::CHIP,
@@ -407,7 +409,7 @@ impl App {
             Align2::LEFT_CENTER,
             icons::FLAG,
             FontId::proportional(theme::size::SMALL),
-            self.pal.text,
+            if late { self.pal.danger } else { self.pal.text },
         );
         text_fit(
             &c,
@@ -1356,6 +1358,8 @@ impl App {
                     .find(|it| !it.draft && it.rect.contains(hp))
             })
             .map(|it| it.id);
+        // the words on blocks, which the now line leaves readable
+        let mut words: Vec<Rect> = vec![];
         for it in &items {
             let hovered = !it.draft
                 && self.drag.is_none()
@@ -1368,14 +1372,16 @@ impl App {
                 grey: fade_to(&ctx, ("block", it.id), done || it.skipped),
                 see_through: fade_to(&ctx, ("skip", it.id), it.skipped),
             };
-            draw_item(
+            // a block covers the words of those under it
+            words.retain(|w| !w.intersects(it.rect));
+            words.extend(draw_item(
                 &painter,
                 &self.pal,
                 it,
                 self.selected == Some(it.id) && !it.draft,
                 glow,
                 fade,
-            );
+            ));
             if !it.draft {
                 self.blocks.push(Block {
                     id: it.id,
@@ -1390,10 +1396,10 @@ impl App {
             if m >= gs && m <= ge {
                 let y = y_of(m);
                 let xa = x0 + i as f32 * col_w;
-                painter.line_segment(
-                    [pos2(xa, y), pos2(xa + col_w, y)],
-                    Stroke::new(1.5, self.pal.now),
-                );
+                for (a, b) in line_around(&words, y, xa, xa + col_w) {
+                    let line = Stroke::new(1.5, self.pal.now);
+                    painter.line_segment([pos2(a, y), pos2(b, y)], line);
+                }
                 painter.circle_filled(pos2(xa, y), 4.0, self.pal.now);
             }
         }
@@ -1699,15 +1705,17 @@ impl App {
                 } else if self.selected.is_some() {
                     self.selected = None;
                 } else if pos.x >= x0 {
-                    // one click makes a draft one grid slot long
+                    // one click makes a draft of the usual length, up to
+                    // midnight
                     let start = snap_dt(pos_to(pos), snap, -1);
                     let di = days.iter().position(|d| *d == start.date()).unwrap_or(0);
                     let s = (start - midnight(start.date())).num_minutes();
+                    let mins = p.default_task_min.min(24 * 60 - s).max(p.slot_min);
                     let block = Rect::from_min_max(
                         pos2(x0 + di as f32 * col_w, y_of(s)),
-                        pos2(x0 + (di + 1) as f32 * col_w - 8.0, y_of(s + p.slot_min)),
+                        pos2(x0 + (di + 1) as f32 * col_w - 8.0, y_of(s + mins)),
                     );
-                    self.open_create(start, p.slot_min, block);
+                    self.open_create(start, mins, block);
                 }
             }
         }
@@ -1996,4 +2004,31 @@ fn a_crowded_day_keeps_its_last_all_day_row_for_the_rest() {
     assert_eq!(days, [row(2, 0, 2), row(0, 0, 1)]);
     // opened, a day shows them all
     assert_eq!(all_day_rows(&five, &[20], usize::MAX).1, [row(5, 20, 0)]);
+}
+
+/// The parts of a level line at `y` from `x0` to `x1` that cross no words.
+pub(super) fn line_around(words: &[Rect], y: f32, x0: f32, x1: f32) -> Vec<(f32, f32)> {
+    let mut crossed: Vec<(f32, f32)> = words
+        .iter()
+        .filter(|w| w.y_range().contains(y) && w.left() < x1 && w.right() > x0)
+        .map(|w| {
+            (
+                w.left() - theme::space::TIGHT,
+                w.right() + theme::space::TIGHT,
+            )
+        })
+        .collect();
+    crossed.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut parts = vec![];
+    let mut x = x0;
+    for (a, b) in crossed {
+        if a > x {
+            parts.push((x, a));
+        }
+        x = x.max(b);
+    }
+    if x < x1 {
+        parts.push((x, x1));
+    }
+    parts
 }

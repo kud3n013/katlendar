@@ -100,7 +100,9 @@ impl App {
                                     ui.spacing_mut().item_spacing.x = theme::space::ITEM;
                                     ui.add_sized(
                                         lead,
-                                        egui::Label::new(RichText::new(icons::FLAG).color(muted)),
+                                        egui::Label::new(RichText::new(icons::FLAG).color(
+                                            if *d < today { self.pal.danger } else { muted },
+                                        )),
                                     );
                                     ui.allocate_ui_with_layout(
                                         vec2(time_w, lead.y),
