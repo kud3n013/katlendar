@@ -154,7 +154,7 @@ pub fn mcp_config_snippet(client: McpClient) -> Option<McpConfigSnippet> {
 }
 
 /// A path as one word of a shell command, quoted when it has to be.
-fn shell_word(value: &str) -> String {
+pub(crate) fn shell_word(value: &str) -> String {
     if !value.is_empty()
         && value
             .chars()

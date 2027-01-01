@@ -609,6 +609,9 @@ pub struct App {
     pub tray_tried: bool,
     /// the window is hidden to the tray (on Linux: closed, the app still running)
     pub hidden: bool,
+    /// started at login: the window is to go to the tray at once (Windows
+    /// and macOS; on Linux none is opened)
+    pub start_hidden: bool,
     /// the window closes to quit, not to hide
     pub quitting: bool,
     /// the window has just opened, the first time or again from the tray
@@ -1043,6 +1046,7 @@ impl App {
             tray: None,
             tray_tried: false,
             hidden: false,
+            start_hidden: false,
             quitting: false,
             fresh_window: true,
             after_open: None,

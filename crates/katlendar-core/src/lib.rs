@@ -6,6 +6,7 @@
 
 pub mod agent;
 pub mod api;
+pub mod autostart;
 pub mod carry;
 pub mod checklist;
 pub mod edits;
