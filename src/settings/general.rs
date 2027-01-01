@@ -1,6 +1,7 @@
 //! Settings › General and Settings › Appearance.
 
 use super::*;
+use crate::autostart;
 
 impl App {
     pub(super) fn page_general(&mut self, ui: &mut egui::Ui) {
@@ -176,6 +177,48 @@ impl App {
         row(ui, tr("Close to tray"), tr("Closing the window keeps Katlendar running in the system tray; quit from the tray icon’s menu. Where there is no tray, closing quits."), |ui| {
             switch(ui, &mut p.close_to_tray, accent);
         });
+        self.start_at_login(ui);
+    }
+
+    /// The entry the system keeps is the setting, so it is read each time:
+    /// it can be switched off in the system's own settings too.
+    fn start_at_login(&mut self, ui: &mut egui::Ui) {
+        // a picture shows the made-up data, not this computer
+        let real = self.shot.is_none();
+        let accent = self.pal.accent;
+        let (mut on, mut drawn) = (false, false);
+        let mut asked = None;
+        row(
+            ui,
+            tr("Start at login"),
+            tr("Katlendar starts in the system tray when you log in, so reminders come without opening it. Where there is no tray, its window opens."),
+            |ui| {
+                drawn = true;
+                on = real && autostart::is_on(crate::APP_ID);
+                if switch(ui, &mut on, accent).changed() && real {
+                    asked = Some(on);
+                }
+            },
+        );
+        if let Some(on) = asked {
+            if let Err(e) = autostart::set(crate::APP_ID, on) {
+                let text = trf("Start at login could not be changed: {}", &[&e]);
+                self.say_later(&ui.ctx().clone(), text);
+            }
+        }
+        // the entry does nothing by itself there, so say what does
+        if drawn && on && autostart::may_be_ignored() {
+            if let Some(command) = autostart::command() {
+                let text = trf(
+                    "Your desktop may not start programs by itself. If Katlendar is not there after you log in, have your window manager run: {}",
+                    &[&command],
+                );
+                let text = RichText::new(text)
+                    .size(theme::size::LABEL)
+                    .color(self.pal.muted);
+                ui.add(egui::Label::new(text).wrap());
+            }
+        }
     }
 
     pub(super) fn page_appearance(&mut self, ui: &mut egui::Ui) {

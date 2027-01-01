@@ -503,7 +503,7 @@ impl eframe::App for App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::api::{Command, TaskRequest};
     use crate::ipc::{Request, Response, Server};
@@ -511,7 +511,7 @@ mod tests {
 
     /// Keeps the tests that point XDG_RUNTIME_DIR at a socket of their own
     /// apart: `cargo test` runs them side by side in one process.
-    static RUNTIME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub(crate) static RUNTIME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// A window that is never drawn (hidden on another workspace) still
     /// answers a CLI or MCP command: the listener wakes it, eframe then runs

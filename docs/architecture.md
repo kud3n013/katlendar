@@ -95,6 +95,7 @@ crates/
       strings.rs        tr / trf / trn
       secrets.rs        the keyring
       platform.rs       folders, opening links
+      autostart.rs      the entry that starts Katlendar at login
       icons.rs          glyph names stored in data (list icons)
       worker.rs         named background threads
   katlendar-cli/        arguments in, a Command or Query out

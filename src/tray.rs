@@ -79,6 +79,13 @@ impl Tray {
     /// On Windows and macOS this is called on the main thread once the
     /// window's event loop runs.
     pub fn start() -> Option<Tray> {
+        Tray::try_start()
+            .map_err(|e| eprintln!("no tray icon: {e}"))
+            .ok()
+    }
+
+    /// The same, saying why there is none.
+    pub fn try_start() -> Result<Tray, String> {
         let (tx, rx) = channel();
         let shared = Arc::new(Shared {
             tx: Mutex::new(tx),
@@ -88,20 +95,15 @@ impl Tray {
             #[cfg(any(windows, target_os = "macos"))]
             rows: Mutex::new(vec![]),
         });
-        match platform_start(shared.clone()) {
-            Ok(inner) => Some(Tray {
-                shared,
-                rx,
-                #[cfg(not(any(windows, target_os = "macos")))]
-                handle: inner,
-                #[cfg(any(windows, target_os = "macos"))]
-                icon: inner,
-            }),
-            Err(e) => {
-                eprintln!("no tray icon: {e}");
-                None
-            }
-        }
+        let inner = platform_start(shared.clone())?;
+        Ok(Tray {
+            shared,
+            rx,
+            #[cfg(not(any(windows, target_os = "macos")))]
+            handle: inner,
+            #[cfg(any(windows, target_os = "macos"))]
+            icon: inner,
+        })
     }
 
     /// The window to wake when the tray has something for it.
@@ -417,6 +419,11 @@ impl crate::App {
             self.tray = Tray::start();
             if let Some(t) = &self.tray {
                 t.wake(ctx);
+            }
+            // started at login: eframe shows the window with its first
+            // frame, and it goes as soon as the tray is there
+            if std::mem::take(&mut self.start_hidden) {
+                self.hide_window(ctx);
             }
         }
         if let Some(r) = ctx.input(|i| i.viewport().inner_rect) {

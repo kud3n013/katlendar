@@ -471,3 +471,83 @@ fn the_other_words_belong_to_rows() {
         assert!(pages.contains(&format!("tr(\"{name}\")")), "{name}");
     }
 }
+
+/// The switch makes the entry the desktop reads and takes it away again,
+/// and one made for another copy is pointed at this one.
+#[cfg(not(any(windows, target_os = "macos")))]
+#[test]
+fn start_at_login_makes_and_removes_its_entry() {
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    let _lock = crate::frame::tests::RUNTIME_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("katlendar-autostart-{}", std::process::id()));
+    let before = std::env::var_os("XDG_CONFIG_HOME");
+    std::env::set_var("XDG_CONFIG_HOME", &dir);
+    let file = dir.join(format!("autostart/{}.desktop", crate::APP_ID));
+    // what starts it where the desktop does not read that file
+    let units = dir.join("systemd/user");
+    let unit = units.join(format!("{}-autostart.service", crate::APP_ID));
+    let link = units
+        .join("graphical-session.target.wants")
+        .join(unit.file_name().unwrap());
+
+    let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
+    // not a picture from here on, so the switch is a real one
+    app.shot = None;
+    let mut h = Harness::builder()
+        .with_size(vec2(1100.0, 1400.0))
+        .with_context_setup(|ctx| crate::fonts::apply(ctx, ""))
+        .with_accessibility_check(false)
+        .build_ui_state(|ui, app: &mut App| app.page_general(ui), app);
+    h.run_steps(3);
+    let y = h.get_by_label("Start at login").rect().center().y;
+    // the controls stand in a column of their own at the right
+    let x = 1100.0 - control_col(1100.0) + 12.0;
+    let mut click = || {
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerMoved(egui::pos2(x, y)));
+            h.event(egui::Event::PointerButton {
+                pos: egui::pos2(x, y),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+            h.step();
+        }
+        h.run_steps(3);
+    };
+    click();
+    let made = std::fs::read_to_string(&file);
+    let on = crate::autostart::is_on(crate::APP_ID);
+    // the link leads to the unit
+    let linked = std::fs::read_to_string(&link);
+    let _ = std::fs::write(&file, "[Desktop Entry]\nExec=/old/katlendar --hidden\n");
+    let _ = std::fs::remove_file(&link);
+    let pointed = crate::autostart::refresh(crate::APP_ID);
+    let again = std::fs::read_to_string(&file);
+    let linked_again = std::fs::read_to_string(&link);
+    click();
+    let left = file.exists() || unit.exists() || link.symlink_metadata().is_ok();
+    // off, opening Katlendar does not bring it back
+    let quiet = crate::autostart::refresh(crate::APP_ID);
+    let back = file.exists() || unit.exists();
+
+    match before {
+        Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
+        None => std::env::remove_var("XDG_CONFIG_HOME"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    let made = made.expect("the switch made no entry");
+    assert!(made.contains(" --hidden\n"), "{made}");
+    assert!(on);
+    pointed.unwrap();
+    assert_eq!(again.unwrap(), made);
+    let linked = linked.expect("the switch made no unit");
+    assert!(linked.contains(" --login\n"), "{linked}");
+    assert_eq!(linked_again.unwrap(), linked);
+    assert!(!left);
+    quiet.unwrap();
+    assert!(!back);
+}
