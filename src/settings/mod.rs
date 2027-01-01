@@ -99,7 +99,7 @@ fn finding(ui: &egui::Ui) -> bool {
 }
 
 /// Other words people type for a setting, which its name doesn't have.
-const ALSO: [(&str, &str); 17] = [
+const ALSO: [(&str, &str); 18] = [
     (
         later("Theme"),
         later("dark mode light mode night appearance"),
@@ -129,6 +129,10 @@ const ALSO: [(&str, &str); 17] = [
     (later("Automatically assign due dates"), later("deadline")),
     (later("Due dates on the calendar"), later("deadline flags")),
     (later("Show notifications"), later("reminders alerts")),
+    (
+        later("Start at login"),
+        later("autostart startup boot launch automatically"),
+    ),
 ];
 
 /// Whether a search finds `texts`; "color" finds "colour" too.

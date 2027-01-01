@@ -6,8 +6,8 @@
 // the core: data, rules, planner and sync, with no egui; re-exported so
 // `crate::model::Task` and the like read the same as before the split
 pub use katlendar_core::{
-    api, carry, checklist, edits, icons, ics, model, notes, platform, search, secrets, store,
-    strings, sync, tz, worker,
+    api, autostart, carry, checklist, edits, icons, ics, model, notes, platform, search, secrets,
+    store, strings, sync, tz, worker,
 };
 pub use katlendar_core::{http, ipc, later, tr, trf, trn};
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -155,6 +155,7 @@ fn already_open(editing: bool) {
 
 fn main() {
     let mut shot = None;
+    let mut hidden = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -165,6 +166,8 @@ fn main() {
                     std::process::exit(2);
                 }
             },
+            // what the entry for starting at login runs (see `autostart`)
+            autostart::HIDDEN => hidden = true,
             // test aid: fetch a calendar link and say what was read
             "--check-feed" => {
                 let Some(link) = args.next() else {
@@ -253,7 +256,9 @@ fn main() {
                 return;
             }
             "--help" | "-h" => {
-                println!("katlendar [--screenshot <file.png>] [--version] [--check-update]");
+                println!(
+                    "katlendar [--hidden] [--screenshot <file.png>] [--version] [--check-update]"
+                );
                 return;
             }
             other => {
@@ -262,8 +267,22 @@ fn main() {
             }
         }
     }
+    hidden &= shot.is_none();
+    let mut tray = None;
     // two copies would overwrite each other's changes; a picture saves nothing
-    let _lock = if shot.is_none() {
+    let _lock = if hidden && tray::CLOSES_TO_HIDE {
+        let Some((lock, found)) = start_in_tray() else {
+            return;
+        };
+        tray = found;
+        lock
+    } else if hidden {
+        // one that runs already is not asked to make way for this
+        match model::lock_data() {
+            Ok(lock) => lock,
+            Err(model::AlreadyOpen) => return,
+        }
+    } else if shot.is_none() {
         match lock_or_take_over() {
             Some(lock) => lock,
             None => return,
@@ -273,13 +292,32 @@ fn main() {
     };
     // Linux puts its tray icon up before the window: the window may come and
     // go while the app runs (see `tray::CLOSES_TO_HIDE`)
-    let mut tray = if shot.is_none() && tray::CLOSES_TO_HIDE {
-        tray::Tray::start()
-    } else {
-        None
-    };
+    if shot.is_none() && !hidden && tray::CLOSES_TO_HIDE {
+        tray = tray::Tray::start();
+    }
+    if shot.is_none() {
+        if let Err(e) = autostart::refresh(APP_ID) {
+            eprintln!("could not update the entry that starts Katlendar at login: {e}");
+        }
+    }
     let back: Rc<RefCell<Option<App>>> = Rc::new(RefCell::new(None));
     let mut app: Option<App> = None;
+    if hidden {
+        let mut a = App::new(None);
+        if tray.is_some() {
+            a.tray = tray.take();
+            a.hidden = true;
+            // the window's first frame does this otherwise
+            a.sync_local_api();
+            match wait_in_tray(a) {
+                Some(back) => a = back,
+                None => return,
+            }
+        } else {
+            a.start_hidden = !tray::CLOSES_TO_HIDE;
+        }
+        app = Some(a);
+    }
     loop {
         let options = window_options(shot.is_some(), app.as_ref().and_then(|a| a.window_size));
         let (prev, slot, shot, tray_in) = (app.take(), back.clone(), shot.clone(), tray.take());
@@ -311,59 +349,91 @@ fn main() {
             }
             return;
         }
-        let Some(mut a) = back.borrow_mut().take() else {
+        let Some(a) = back.borrow_mut().take() else {
             return;
         };
         // the window closed to hide: wait for the tray to ask for it again
         if !tray::CLOSES_TO_HIDE || !a.hidden || a.quitting {
             return;
         }
-        // with no window there is no `logic` to answer CLI and MCP requests
-        // or to show reminders, so the listener, the clock and the
-        // notifications wake this wait through the tray's channel instead
-        let ctx = egui::Context::default();
-        if let Some(t) = &a.tray {
-            a.wake_ipc_with(t.ipc_waker());
+        match wait_in_tray(a) {
+            Some(a) => app = Some(a),
+            None => return,
         }
-        let (msg, token) = loop {
-            // what came in (first: while the window was closing)
-            a.focus_tick(&ctx);
-            a.poll_ipc(&ctx);
-            // a request may have made room for a timer
-            a.focus_tick(&ctx);
-            a.poll_unseen(&ctx);
-            // Katlendar was opened again: it made way, saved, for the new copy
-            if a.quitting {
-                return;
-            }
-            // or, while something is being edited, it opens this one
-            if let Some(token) = a.come_forward.take() {
-                break (tray::Msg::Open, token);
-            }
-            // a notification was clicked: the window opens for it
-            if let Some(token) = a.wants_window() {
-                break (tray::Msg::Open, token);
-            }
-            let Some((msg, token)) = a.tray.as_ref().and_then(|t| t.recv()) else {
-                return;
-            };
-            if msg != tray::Msg::Ipc && !a.focus_from_tray(&ctx, msg) {
-                break (msg, token);
-            }
-        };
-        match msg {
-            tray::Msg::Quit => return,
-            tray::Msg::NewEvent => a.after_open = Some(Cmd::NewEvent),
-            tray::Msg::NewTask => a.after_open = Some(Cmd::NewTask),
-            _ => {}
-        }
-        // Wayland lets the new window come to the front with the click's token
-        if let Some(t) = token {
-            std::env::set_var("XDG_ACTIVATION_TOKEN", t);
-        }
-        a.hidden = false;
-        app = Some(a);
     }
+}
+
+/// How long a start at login waits for the desktop to put up its tray.
+const TRAY_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Started at login on Linux, possibly before the panel that holds the tray:
+/// waits for it. The data stays free meanwhile, so Katlendar can be opened
+/// by hand; `None` when it was, or ran already, and this copy is not needed.
+/// With no tray after `TRAY_WAIT` the window opens, or nobody could reach it.
+fn start_in_tray() -> Option<(Option<std::fs::File>, Option<tray::Tray>)> {
+    let until = std::time::Instant::now() + TRAY_WAIT;
+    let tray = loop {
+        if model::lock_data().is_err() {
+            return None;
+        }
+        match tray::Tray::try_start() {
+            Ok(tray) => break Some(tray),
+            Err(e) if std::time::Instant::now() >= until => {
+                eprintln!("no tray icon: {e}");
+                break None;
+            }
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(500)),
+        }
+    };
+    Some((model::lock_data().ok()?, tray))
+}
+
+/// Keeps the app going without a window until the tray or something else
+/// asks for one, and gives it back for the window to open; `None` to quit.
+fn wait_in_tray(mut a: App) -> Option<App> {
+    // with no window there is no `logic` to answer CLI and MCP requests
+    // or to show reminders, so the listener, the clock and the
+    // notifications wake this wait through the tray's channel instead
+    let ctx = egui::Context::default();
+    if let Some(t) = &a.tray {
+        a.wake_ipc_with(t.ipc_waker());
+    }
+    let (msg, token) = loop {
+        // what came in (first: while the window was closing)
+        a.focus_tick(&ctx);
+        a.poll_ipc(&ctx);
+        // a request may have made room for a timer
+        a.focus_tick(&ctx);
+        a.poll_unseen(&ctx);
+        // Katlendar was opened again: it made way, saved, for the new copy
+        if a.quitting {
+            return None;
+        }
+        // or, while something is being edited, it opens this one
+        if let Some(token) = a.come_forward.take() {
+            break (tray::Msg::Open, token);
+        }
+        // a notification was clicked: the window opens for it
+        if let Some(token) = a.wants_window() {
+            break (tray::Msg::Open, token);
+        }
+        let (msg, token) = a.tray.as_ref().and_then(|t| t.recv())?;
+        if msg != tray::Msg::Ipc && !a.focus_from_tray(&ctx, msg) {
+            break (msg, token);
+        }
+    };
+    match msg {
+        tray::Msg::Quit => return None,
+        tray::Msg::NewEvent => a.after_open = Some(Cmd::NewEvent),
+        tray::Msg::NewTask => a.after_open = Some(Cmd::NewTask),
+        _ => {}
+    }
+    // Wayland lets the new window come to the front with the click's token
+    if let Some(t) = token {
+        std::env::set_var("XDG_ACTIVATION_TOKEN", t);
+    }
+    a.hidden = false;
+    Some(a)
 }
 
 /// The main window, at `size` when it opens again.
