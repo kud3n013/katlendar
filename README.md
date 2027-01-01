@@ -61,9 +61,10 @@ Each package also holds two agent binaries beside `katlendar`:
   (`https://` or `webcal://`), refreshed automatically.
 - **Accounts**: two-way sync of calendars with Google, Microsoft 365 /
   Outlook.com, Nextcloud, other CalDAV servers and Proton, and of tasks with
-  Nextcloud, other CalDAV servers, Todoist and ClickUp. Google and Microsoft
-  sign you in on their own page in your browser; Todoist and ClickUp take an
-  API token. See [Accounts](https://katlendar.date/guide/accounts/) in the
+  Nextcloud, other CalDAV servers, Todoist and ClickUp. Issues and pull
+  requests assigned to you on GitHub come in as tasks, read-only. Google,
+  Microsoft and GitHub sign you in on their own page in your browser; Todoist
+  and ClickUp take an API token. See [Accounts](https://katlendar.date/guide/accounts/) in the
   guide.
 - **Obsidian**: the tasks in a vault's notes as a task list, both ways: notes
   tagged `#task`, `- [ ]` lines, or both. Nothing leaves your computer. See
@@ -91,7 +92,8 @@ whether a newer one is out.
 
 [docs/architecture.md](docs/architecture.md) says how the code is laid out and
 where new code goes. [docs/releasing.md](docs/releasing.md) says how to make a
-release.
+release. [docs/README.md](docs/README.md) lists every document and when to read
+it.
 
 ## Data and privacy
 

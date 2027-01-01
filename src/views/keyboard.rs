@@ -397,6 +397,12 @@ mod tests {
     #[test]
     fn a_block_picked_by_the_keyboard_is_let_go_with_it() {
         let mut h = week(View::Week);
+        // pick an event: soon after midnight the nearest stop is a due task
+        let blocks = h.state().blocks_in_order();
+        let event = blocks.iter().find(|b| matches!(b.1.at, Stop::Event(_)));
+        let event = event.unwrap().1.at;
+        h.state_mut().go_to_stop(Some(event));
+        h.run_steps(2);
         assert!(h.state().selected.is_some());
         h.ctx.memory_mut(|m| m.surrender_focus(ids::calendar()));
         h.run_steps(2);
