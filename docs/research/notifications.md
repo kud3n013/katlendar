@@ -107,7 +107,10 @@ Calendars synced before this was there are read whole once more, so their remind
   today. More than three at once become one.
 - **On quitting**, what still shows is taken back, as its buttons would do nothing any more.
 - **Starting at login** is a switch in Settings › General. It writes an autostart file, a `Run` value
-  or a launch agent (`SMAppService` wants a signed app), which runs `katlendar --hidden`.
+  or a launch agent (`SMAppService` wants a signed app), which runs `katlendar --hidden`. Hyprland, niri and
+  other window managers don't read autostart files, so on Linux a systemd user unit, tied to
+  `graphical-session.target`, stands beside it. Plain Sway, and Hyprland before 0.57 without UWSM,
+  start neither; there the page shows a command for the window manager.
 
 ### Why not a ready-made crate
 

@@ -3,6 +3,12 @@
 //! `~/.config/autostart`, Windows a value under the person's `Run` key, and
 //! macOS a launch agent.
 //!
+//! Full desktops read the Linux file, but window managers such as Hyprland
+//! don't. Those that tell systemd of their session (Hyprland from 0.57,
+//! niri, anything under UWSM) start a user unit instead, so there is one
+//! beside the file. The file stays the setting: the unit runs `--login`,
+//! which ends at once when the file is gone or switched off.
+//!
 //! The entry is the setting: nothing about it is kept in `config.json`, so
 //! what the system's own settings say and what Katlendar shows agree.
 //! `id` names the entry, so a debug build has one of its own.
@@ -13,6 +19,13 @@ use std::path::PathBuf;
 /// The option that starts Katlendar in the tray, without its window.
 pub const HIDDEN: &str = "--hidden";
 
+/// What the systemd unit runs: `HIDDEN`, as long as the entry is on.
+pub const AT_LOGIN: &str = "--login";
+
+/// How a copy started by the unit ends to be started again: the session has
+/// not handed its display to systemd yet, and only a new start would see it.
+pub const TRY_AGAIN: i32 = 75;
+
 /// Whether Katlendar starts at login.
 pub fn is_on(id: &str) -> bool {
     system::read(id).is_some_and(|e| e.on)
@@ -21,9 +34,12 @@ pub fn is_on(id: &str) -> bool {
 /// Has the program that runs now start at login, or not any more.
 pub fn set(id: &str, on: bool) -> io::Result<()> {
     if on {
-        system::write(id, &system::entry(id, &program()?)?)
+        let program = program()?;
+        system::write(id, &system::entry(id, &program)?)?;
+        unit::write(id, &program)
     } else {
-        system::remove(id)
+        system::remove(id)?;
+        unit::remove(id)
     }
 }
 
@@ -33,18 +49,27 @@ pub fn refresh(id: &str) -> io::Result<()> {
     let Some(now) = system::read(id).filter(|e| e.on) else {
         return Ok(());
     };
-    let want = system::entry(id, &program()?)?;
-    if now.text == want {
-        return Ok(());
+    let program = program()?;
+    let want = system::entry(id, &program)?;
+    if now.text != want {
+        system::write(id, &want)?;
     }
-    system::write(id, &want)
+    if !unit::is_current(id, &program) {
+        unit::write(id, &program)?;
+    }
+    Ok(())
 }
 
-/// Whether this desktop may take no notice of the entry: window managers
-/// such as Hyprland and Sway leave it to other programs to read it.
+/// Whether neither the file nor the unit may be started here: a window
+/// manager that doesn't tell systemd of its session, such as plain Sway.
 pub fn may_be_ignored() -> bool {
+    // asked with every frame, and it holds for the whole session
+    static IGNORED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     cfg!(not(any(windows, target_os = "macos")))
-        && !reads_entries(&std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default())
+        && *IGNORED.get_or_init(|| {
+            !reads_entries(&std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default())
+                && !unit::session_is_known()
+        })
 }
 
 /// Whether one of the desktops in `XDG_CURRENT_DESKTOP` is known to start
@@ -170,6 +195,137 @@ mod system {
 
     pub fn remove(id: &str) -> io::Result<()> {
         remove_file(file(id))
+    }
+}
+
+/// Linux: the systemd user unit, for sessions where nothing reads the file.
+#[cfg(not(any(windows, target_os = "macos")))]
+mod unit {
+    use super::*;
+    use std::process::{Command, Stdio};
+
+    /// What every graphical session that systemd knows of brings up.
+    const SESSION: &str = "graphical-session.target";
+
+    fn folder() -> Option<PathBuf> {
+        Some(crate::platform::config_base()?.join("systemd/user"))
+    }
+
+    fn name(id: &str) -> String {
+        format!("{id}-autostart.service")
+    }
+
+    /// The link that has the session start the unit, as `systemctl enable`
+    /// makes it.
+    fn link(id: &str) -> Option<PathBuf> {
+        Some(folder()?.join(format!("{SESSION}.wants")).join(name(id)))
+    }
+
+    pub(super) fn text(program: &str) -> String {
+        // KillMode: a browser opened from Katlendar outlives it
+        format!(
+            "[Unit]\n\
+             Description=Starts Katlendar in the system tray\n\
+             PartOf={SESSION}\n\
+             After={SESSION}\n\
+             StartLimitIntervalSec=60\n\
+             StartLimitBurst=20\n\
+             \n\
+             [Service]\n\
+             ExecStart={} {AT_LOGIN}\n\
+             RestartForceExitStatus={TRY_AGAIN}\n\
+             RestartSec=1\n\
+             KillMode=process\n\
+             Slice=app.slice\n\
+             \n\
+             [Install]\n\
+             WantedBy={SESSION}\n",
+            quoted(program)
+        )
+    }
+
+    /// A program's path as `ExecStart` takes it. A percent sign is doubled,
+    /// or it would begin a specifier; a dollar sign means nothing in it.
+    fn quoted(path: &str) -> String {
+        let path = path
+            .replace('\\', r"\\")
+            .replace('"', "\\\"")
+            .replace('%', "%%");
+        format!("\"{path}\"")
+    }
+
+    pub fn is_current(id: &str, program: &str) -> bool {
+        let found = folder().and_then(|f| std::fs::read_to_string(f.join(name(id))).ok());
+        found.is_some_and(|t| t == text(program))
+            && link(id).is_some_and(|l| l.symlink_metadata().is_ok())
+    }
+
+    pub fn write(id: &str, program: &str) -> io::Result<()> {
+        write_file(folder().map(|f| f.join(name(id))), &text(program))?;
+        let link = link(id).ok_or_else(|| io::Error::other("there is no home folder"))?;
+        if let Some(dir) = link.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        remove_file(Some(link.clone()))?;
+        std::os::unix::fs::symlink(format!("../{}", name(id)), link)?;
+        reload();
+        Ok(())
+    }
+
+    pub fn remove(id: &str) -> io::Result<()> {
+        if link(id).is_none_or(|l| l.symlink_metadata().is_err())
+            && folder().is_none_or(|f| !f.join(name(id)).exists())
+        {
+            return Ok(());
+        }
+        remove_file(link(id))?;
+        remove_file(folder().map(|f| f.join(name(id))))?;
+        reload();
+        Ok(())
+    }
+
+    /// The person's systemd may live on after they log out, and then reads
+    /// the units again only when told to. Without systemd nothing happens.
+    fn reload() {
+        crate::worker::spawn("autostart", || {
+            let _ = systemctl(&["daemon-reload"]);
+        });
+    }
+
+    pub fn session_is_known() -> bool {
+        systemctl(&["is-active", "--quiet", SESSION]).is_ok_and(|s| s.success())
+    }
+
+    fn systemctl(args: &[&str]) -> io::Result<std::process::ExitStatus> {
+        Command::new("systemctl")
+            .arg("--user")
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+    }
+}
+
+/// Windows and macOS start their entry by themselves.
+#[cfg(any(windows, target_os = "macos"))]
+mod unit {
+    use super::io;
+
+    pub fn is_current(_id: &str, _program: &str) -> bool {
+        true
+    }
+
+    pub fn write(_id: &str, _program: &str) -> io::Result<()> {
+        Ok(())
+    }
+
+    pub fn remove(_id: &str) -> io::Result<()> {
+        Ok(())
+    }
+
+    pub fn session_is_known() -> bool {
+        true
     }
 }
 
@@ -392,6 +548,14 @@ mod tests {
         assert!(system::is_on(&format!(
             "{text}X-GNOME-Autostart-enabled=true\n"
         )));
+    }
+
+    #[test]
+    fn the_unit_runs_the_program_with_the_session() {
+        let text = unit::text(r#"/my apps/50%/a$b"c\katlendar"#);
+        assert!(text.contains(r#"ExecStart="/my apps/50%%/a$b\"c\\katlendar" --login"#));
+        assert!(text.contains("\nWantedBy=graphical-session.target\n"));
+        assert!(text.contains(&format!("\nRestartForceExitStatus={TRY_AGAIN}\n")));
     }
 
     #[test]

@@ -168,6 +168,20 @@ fn main() {
             },
             // what the entry for starting at login runs (see `autostart`)
             autostart::HIDDEN => hidden = true,
+            #[cfg(not(any(windows, target_os = "macos")))]
+            autostart::AT_LOGIN => {
+                if !autostart::is_on(APP_ID) {
+                    return;
+                }
+                let has = |k| std::env::var_os(k).is_some_and(|v| !v.is_empty());
+                if !has("WAYLAND_DISPLAY") && !has("DISPLAY") {
+                    std::process::exit(autostart::TRY_AGAIN);
+                }
+                // a desktop that reads the entry too has its copy up by then,
+                // and this one goes without its icon ever showing
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                hidden = true;
+            }
             // test aid: fetch a calendar link and say what was read
             "--check-feed" => {
                 let Some(link) = args.next() else {

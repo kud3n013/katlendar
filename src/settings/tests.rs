@@ -486,6 +486,12 @@ fn start_at_login_makes_and_removes_its_entry() {
     let before = std::env::var_os("XDG_CONFIG_HOME");
     std::env::set_var("XDG_CONFIG_HOME", &dir);
     let file = dir.join(format!("autostart/{}.desktop", crate::APP_ID));
+    // what starts it where the desktop does not read that file
+    let units = dir.join("systemd/user");
+    let unit = units.join(format!("{}-autostart.service", crate::APP_ID));
+    let link = units
+        .join("graphical-session.target.wants")
+        .join(unit.file_name().unwrap());
 
     let mut app = App::new(Some(std::path::PathBuf::from("unused.png")));
     // not a picture from here on, so the switch is a real one
@@ -515,14 +521,18 @@ fn start_at_login_makes_and_removes_its_entry() {
     click();
     let made = std::fs::read_to_string(&file);
     let on = crate::autostart::is_on(crate::APP_ID);
+    // the link leads to the unit
+    let linked = std::fs::read_to_string(&link);
     let _ = std::fs::write(&file, "[Desktop Entry]\nExec=/old/katlendar --hidden\n");
+    let _ = std::fs::remove_file(&link);
     let pointed = crate::autostart::refresh(crate::APP_ID);
     let again = std::fs::read_to_string(&file);
+    let linked_again = std::fs::read_to_string(&link);
     click();
-    let left = file.exists();
+    let left = file.exists() || unit.exists() || link.symlink_metadata().is_ok();
     // off, opening Katlendar does not bring it back
     let quiet = crate::autostart::refresh(crate::APP_ID);
-    let back = file.exists();
+    let back = file.exists() || unit.exists();
 
     match before {
         Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
@@ -534,6 +544,9 @@ fn start_at_login_makes_and_removes_its_entry() {
     assert!(on);
     pointed.unwrap();
     assert_eq!(again.unwrap(), made);
+    let linked = linked.expect("the switch made no unit");
+    assert!(linked.contains(" --login\n"), "{linked}");
+    assert_eq!(linked_again.unwrap(), linked);
     assert!(!left);
     quiet.unwrap();
     assert!(!back);
